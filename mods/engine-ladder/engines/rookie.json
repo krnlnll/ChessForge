@@ -1,0 +1,12 @@
+{
+  "id": "rookie",
+  "name": "Rookie",
+  "tier": "beginner",
+  "description": "Knows how the pieces move; still misses simple tactics.",
+  "backend": {
+    "type": "internal"
+  },
+  "style": "human",
+  "elo": 800,
+  "moveTimeMs": 300
+}

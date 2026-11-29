@@ -1,0 +1,12 @@
+{
+  "id": "wall",
+  "name": "Wall",
+  "tier": "beginner",
+  "description": "Hides behind its pawns. Slow, but hard to break at this level.",
+  "backend": {
+    "type": "internal"
+  },
+  "style": "defensive",
+  "elo": 900,
+  "moveTimeMs": 300
+}

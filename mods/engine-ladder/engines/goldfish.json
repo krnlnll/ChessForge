@@ -1,0 +1,13 @@
+{
+  "id": "goldfish",
+  "name": "Goldfish",
+  "tier": "stupid",
+  "description": "Looks one move ahead at most and forgets its pieces often.",
+  "backend": {
+    "type": "internal"
+  },
+  "style": "human",
+  "elo": 400,
+  "moveTimeMs": 200,
+  "depth": 1
+}

@@ -1,0 +1,12 @@
+{
+  "id": "attacker",
+  "name": "Attacker",
+  "tier": "club",
+  "description": "Goes for the king with checks and sacrifices; punishes weak defence.",
+  "backend": {
+    "type": "internal"
+  },
+  "style": "aggressive",
+  "elo": 1750,
+  "moveTimeMs": 700
+}

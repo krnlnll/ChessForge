@@ -58,7 +58,16 @@ pub struct EngineSpec {
     /// A roundtable personality playing as this engine (rival bots): it talks.
     #[serde(default)]
     pub persona: Option<String>,
+    /// Strength-ladder tier: random, stupid, beginner, casual, club, strong or max.
+    #[serde(default)]
+    pub tier: Option<String>,
+    /// One line shown under the name (presets).
+    #[serde(default)]
+    pub description: Option<String>,
 }
+
+/// The ladder from weakest to strongest (presets carry one of these in `tier`).
+pub const TIERS: [&str; 7] = ["random", "stupid", "beginner", "casual", "club", "strong", "max"];
 
 /// Approximate ELO -> search budget. Calibrated by feel and self-play, NOT a
 /// rating system: treat the numbers as "weaker/stronger", not exact ratings.
@@ -125,7 +134,7 @@ pub struct Decision {
 }
 
 /// Material balance for `team` (own minus others), kings excluded.
-fn material_for(r: &Rules, pos: &crate::core::rules::Position, team: u8) -> i32 {
+pub(crate) fn material_for(r: &Rules, pos: &crate::core::rules::Position, team: u8) -> i32 {
     (0..r.n_cells())
         .map(|c| pos.cells[c])
         .filter(|p| !p.is_empty() && !r.kinds[p.k()].desc.royal)

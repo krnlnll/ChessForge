@@ -22,7 +22,12 @@ export interface EngineSpec {
   resignBelowCp: number;
   /** A roundtable personality playing as this engine (rival bots). */
   persona?: string | null;
+  /** Strength-ladder tier (presets): random, stupid, beginner, casual, club, strong, max. */
+  tier?: string | null;
+  description?: string | null;
 }
+
+export const TIERS = ["random", "stupid", "beginner", "casual", "club", "strong", "max"];
 
 export interface Seat { human: boolean; engine?: EngineSpec | null; /** LAN opponent's name (set by the core only). */ remote?: string | null }
 

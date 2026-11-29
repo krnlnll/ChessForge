@@ -1,0 +1,12 @@
+{
+  "id": "member",
+  "name": "Club member",
+  "tier": "club",
+  "description": "Patient: good structure, few blunders, slow plans.",
+  "backend": {
+    "type": "internal"
+  },
+  "style": "positional",
+  "elo": 1600,
+  "moveTimeMs": 700
+}

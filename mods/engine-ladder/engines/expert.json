@@ -1,0 +1,12 @@
+{
+  "id": "expert",
+  "name": "Expert",
+  "tier": "strong",
+  "description": "Rarely errs. Calculates deeper than most club players.",
+  "backend": {
+    "type": "internal"
+  },
+  "style": "default",
+  "elo": 2000,
+  "moveTimeMs": 1000
+}

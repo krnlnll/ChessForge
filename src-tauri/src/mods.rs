@@ -703,6 +703,53 @@ mod tests {
     }
 
 
+    /// Every ladder preset has a known tier, and the weak end really loses to the
+    /// strong end (material-adjudicated short games, colours alternating).
+    #[test]
+    fn engine_ladder_is_ordered_and_weak_loses_to_strong() {
+        let c = repo_mods();
+        let ladder: Vec<_> = c.engines.iter().filter(|e| e.id.starts_with("engine-ladder:")).collect();
+        assert!(ladder.len() >= 10, "{}", ladder.len());
+        for t in crate::engines::TIERS {
+            assert!(ladder.iter().any(|e| e.tier.as_deref() == Some(t)), "no preset in tier {t}");
+        }
+        assert!(ladder.iter().all(|e| e.description.as_deref().is_some_and(|d| !d.is_empty())));
+        let get = |id: &str| {
+            let mut e = ladder.iter().find(|e| e.id == format!("engine-ladder:{id}")).map(|e| (*e).clone()).unwrap();
+            e.move_time_ms = e.move_time_ms.min(60); // keep the test quick
+            e
+        };
+        let r = rules(&c, "standard");
+        let mut host = crate::engines::EngineHost::default();
+        let mut score = |weak: &crate::engines::EngineSpec, strong: &crate::engines::EngineSpec| {
+            let mut strong_points = 0.0;
+            for game in 0..4 {
+                let mut g = Game::new(r.clone());
+                let strong_side = (game % 2) as u8;
+                while g.outcome() == Outcome::Ongoing && g.moves.len() < 80 {
+                    let side = g.current().side;
+                    let spec = if side == strong_side { strong } else { weak };
+                    let input = crate::engines::SearchInput { rules: r.clone(), pos: *g.current(), history: g.history_hashes(), start_fen: None, moves: vec![] };
+                    let d = host.think(spec, &input, false, None).unwrap();
+                    g.play_uci(&d.uci).unwrap();
+                }
+                strong_points += match g.outcome() {
+                    Outcome::Win { team, .. } => if team == strong_side { 1.0 } else { 0.0 },
+                    Outcome::Draw { .. } => 0.5,
+                    Outcome::Ongoing => {
+                        let m = crate::engines::material_for(&r, g.current(), strong_side);
+                        if m > 150 { 1.0 } else if m < -150 { 0.0 } else { 0.5 }
+                    }
+                };
+            }
+            strong_points
+        };
+        let s1 = score(&get("dice"), &get("member"));
+        assert!(s1 >= 3.5, "club member vs dice scored only {s1}/4");
+        let s2 = score(&get("goldfish"), &get("expert"));
+        assert!(s2 >= 3.0, "expert vs goldfish scored only {s2}/4");
+    }
+
     #[test]
     fn the_internal_engine_plays_every_variant() {
         let c = repo_mods();

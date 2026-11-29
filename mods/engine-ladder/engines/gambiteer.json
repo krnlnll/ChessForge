@@ -1,0 +1,12 @@
+{
+  "id": "gambiteer",
+  "name": "Gambiteer",
+  "tier": "casual",
+  "description": "Loves sacrifices and open lines, sometimes more than it should.",
+  "backend": {
+    "type": "internal"
+  },
+  "style": "romantic",
+  "elo": 1350,
+  "moveTimeMs": 500
+}

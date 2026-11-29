@@ -1,0 +1,12 @@
+{
+  "id": "max",
+  "name": "Forge Max",
+  "tier": "max",
+  "description": "Full strength of the internal engine, 3 seconds a move.",
+  "backend": {
+    "type": "internal"
+  },
+  "style": "default",
+  "elo": null,
+  "moveTimeMs": 3000
+}

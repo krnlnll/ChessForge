@@ -1,0 +1,14 @@
+{
+  "id": "dice",
+  "name": "Dice",
+  "tier": "random",
+  "description": "Moves almost at random. For a first game or to test a variant's rules.",
+  "backend": {
+    "type": "internal"
+  },
+  "style": "unpredictable",
+  "elo": 400,
+  "moveTimeMs": 150,
+  "chaos": 1.0,
+  "depth": 1
+}

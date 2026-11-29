@@ -65,7 +65,7 @@ export function EnginesPanel({ catalog, onChange, onError }: { catalog: CatalogV
             </span>
           </li>
         ))}
-        {catalog.presets.map((e) => <li key={e.id}><span className="col grow"><b>{e.name}</b> <span className="hint">{t("engines.modPreset")} · {label(e.style)}</span></span><span className="tag neutral">{t("engines.mod")}</span></li>)}
+        {catalog.presets.map((e) => <li key={e.id}><span className="col grow"><b>{engineName(e)}</b> <span className="hint">{t("engines.modPreset")} · {e.tier ? `${t(`tier.${e.tier}`)} · ` : ""}{label(e.style)}{e.elo ? ` · ${e.elo}` : ""}</span></span><span className="tag neutral">{t("engines.mod")}</span></li>)}
       </ul>
       <div className="section-title"><h3>{draft.id ? t("engines.editing", { name: draft.name }) : t("engines.add")}</h3></div>
       <label>{t("engines.name")} <input value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder={t("engines.namePlaceholder")} /></label>

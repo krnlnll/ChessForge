@@ -1,0 +1,13 @@
+{
+  "id": "reckless",
+  "name": "Reckless",
+  "tier": "stupid",
+  "description": "Charges at your king and leaves pieces hanging on the way.",
+  "backend": {
+    "type": "internal"
+  },
+  "style": "aggressive",
+  "elo": 500,
+  "moveTimeMs": 200,
+  "depth": 1
+}

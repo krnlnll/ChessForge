@@ -1,0 +1,12 @@
+{
+  "id": "weekend",
+  "name": "Weekend player",
+  "tier": "casual",
+  "description": "Plays sensible moves and makes the mistakes a casual player makes.",
+  "backend": {
+    "type": "internal"
+  },
+  "style": "human",
+  "elo": 1200,
+  "moveTimeMs": 500
+}

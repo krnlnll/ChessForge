@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { Bot, ChevronLeft, ChevronRight, Copy, Film, Flag, ImageDown, LayoutGrid, Lightbulb, Lock, LockOpen, Pause, Play, RotateCw, SkipBack, SkipForward, Sparkles, User } from "lucide-react";
-import { newSpec, scoreText, type AnalysisView, type BoardView, type CatalogView, type Decision, type EngineSpec, type GameView, type MoveClass, type Seat, type Style, type TimeControl } from "./api";
+import { newSpec, scoreText, TIERS, type AnalysisView, type BoardView, type CatalogView, type Decision, type EngineSpec, type GameView, type MoveClass, type Seat, type Style, type TimeControl } from "./api";
 import { ClassBadge } from "./review";
 import { TimeControlPicker } from "./clock";
 import type { Prefs } from "./App";
-import { boardDesc, boardName, engineName, styleDesc, styleLabel, t, teamName } from "./i18n";
+import { boardDesc, boardName, engineDesc, engineName, styleDesc, styleLabel, t, teamName } from "./i18n";
 import { Pick, Slider, Toggle } from "./ui";
 import { tourSignal } from "./Tutorial";
 
@@ -202,6 +202,20 @@ function SeatEditor({ catalog, seat, team, color, standard, index, onChange }: {
 }) {
   const all = [...catalog.engines, ...catalog.presets];
   const usable = all.filter((e) => standard || e.backend.type === "internal");
+  const ladder = usable.filter((x) => x.tier && TIERS.includes(x.tier)).sort((a, b) => TIERS.indexOf(a.tier!) - TIERS.indexOf(b.tier!) || (a.elo ?? 9999) - (b.elo ?? 9999));
+  const others = usable.filter((x) => !ladder.includes(x));
+  const card = (x: EngineSpec) => {
+    const st = catalog.styles.find((s) => s.id === x.style);
+    const sub = x.tier
+      ? `${t(`tier.${x.tier}`)}${x.tier === "random" ? "" : ` · ${x.elo ? t("seat.approxElo", { elo: x.elo }) : t("seat.fullStrength")}`}`
+      : `${x.backend.type === "uci" ? "UCI · " : ""}${st ? styleLabel(st.id, st.label) : x.style}${x.elo ? ` · ${x.elo}` : ""}`;
+    return (
+      <span key={x.id} title={engineDesc(x) || undefined} style={{ display: "contents" }}>
+        <Pick selected={!seat.human && e.id === x.id} title={engineName(x)} preview={<EngineGlyph e={x} />} sub={sub}
+          onClick={() => pick({ human: false, engine: { ...x } })} />
+      </span>
+    );
+  };
   const e = seat.engine ?? newSpec();
   const set = (x: Partial<EngineSpec>) => onChange({ human: false, engine: { ...e, ...x } });
   const style = catalog.styles.find((s) => s.id === e.style);
@@ -215,15 +229,13 @@ function SeatEditor({ catalog, seat, team, color, standard, index, onChange }: {
       <div className="section-title"><h3><span className="swatch" style={{ background: color }} /> {tn}</h3><span className="hint">{seat.human ? t("seat.human") : engineName(e)}</span></div>
       <div className="cards" data-tour={`seat-${index}`} role="group" aria-label={t("seat.player", { team: tn })}>
         <Pick selected={seat.human} title={t("seat.human")} sub={t("seat.youPlay")} preview={<EngineGlyph e={null} />} onClick={() => pick({ human: true, engine: null })} />
-        {usable.map((x) => {
-          const st = catalog.styles.find((s) => s.id === x.style);
-          return (
-            <Pick key={x.id} selected={!seat.human && e.id === x.id} title={engineName(x)} preview={<EngineGlyph e={x} />}
-              sub={`${x.backend.type === "uci" ? "UCI · " : ""}${st ? styleLabel(st.id, st.label) : x.style}${x.elo ? ` · ${x.elo}` : ""}`}
-              onClick={() => pick({ human: false, engine: { ...x } })} />
-          );
-        })}
+        {others.map(card)}
       </div>
+      {ladder.length > 0 && (<>
+        <p className="eyebrow">{t("seat.ladder")}</p>
+        <div className="cards" role="group" aria-label={`${t("seat.ladder")} · ${tn}`}>{ladder.map(card)}</div>
+        <p className="hint">{!seat.human && e.tier && engineDesc(e) ? `${engineName(e)}: ${engineDesc(e)} ` : ""}{t("seat.eloHint")}</p>
+      </>)}
       {!seat.human && (
         <div className="stack tight">
           <p className="eyebrow">{t("seat.style")}</p>

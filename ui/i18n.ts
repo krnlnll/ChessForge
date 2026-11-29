@@ -35,7 +35,8 @@ export function tx(key: string, fallback: string, vars?: Record<string, string |
 
 // ---- data coming from boards, pieces, styles and the Rust core ----
 /** Built-in engine names are translated; user-named engines stay as typed. */
-export const engineName = (e: { id: string; name: string }) => (e.id === "internal" ? t("engine.internalName") : e.name);
+export const engineName = (e: { id: string; name: string }) => (e.id === "internal" ? t("engine.internalName") : tx(`engine.${e.id}.name`, e.name));
+export const engineDesc = (e: { id: string; description?: string | null }) => tx(`engine.${e.id}.desc`, e.description ?? "");
 export const teamName = (name: string) => tx(`team.${name}`, name);
 export const boardName = (id: string, name: string) => tx(`board.${id}.name`, name);
 export const boardDesc = (id: string, d: string) => tx(`board.${id}.desc`, d);

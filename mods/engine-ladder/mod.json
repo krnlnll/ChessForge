@@ -1,0 +1,21 @@
+{
+  "id": "engine-ladder",
+  "name": "Engine ladder",
+  "version": "1.0.0",
+  "author": "ChessForge",
+  "description": "Twelve internal-engine presets from almost random to full strength. Pure data: copy one to make your own.",
+  "engines": [
+    "engines/dice.json",
+    "engines/goldfish.json",
+    "engines/reckless.json",
+    "engines/rookie.json",
+    "engines/wall.json",
+    "engines/weekend.json",
+    "engines/gambiteer.json",
+    "engines/member.json",
+    "engines/attacker.json",
+    "engines/expert.json",
+    "engines/technician.json",
+    "engines/max.json"
+  ]
+}

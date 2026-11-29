@@ -1,0 +1,12 @@
+{
+  "id": "technician",
+  "name": "Technician",
+  "tier": "strong",
+  "description": "Simplifies into good endgames and grinds them out.",
+  "backend": {
+    "type": "internal"
+  },
+  "style": "capablanca",
+  "elo": 2200,
+  "moveTimeMs": 1200
+}
