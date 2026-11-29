@@ -1152,5 +1152,11 @@
   "book.ecoPh": "ECO",
   "book.movesPh": "1. e4 e5 2. Nf3 Nc6 3. Bb5",
   "error.bookLine": "Book line “{name}”: {error}",
-  "error.pgnMove": "Move {n} ({move}) is not legal here"
+  "error.pgnMove": "Move {n} ({move}) is not legal here",
+  "engines.clone": "Clone and tweak",
+  "engines.cloneX": "Clone {name}",
+  "engines.copyOf": "{name} (copy)",
+  "engines.description": "Description",
+  "engines.descriptionPlaceholder": "One line shown under the name (optional)",
+  "engines.howTo": "Two ways, no code: pick a UCI program (.exe) with the folder button or paste its path, press Test, then Save — or press Clone on any engine above, change style, Elo, time or depth, and Save. Saved engines appear in New game and in Tournaments."
 }

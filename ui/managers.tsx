@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
-import { Eye, FolderOpen, FlaskConical, Pencil, RefreshCw, Trash } from "lucide-react";
+import { CopyPlus, Eye, FolderOpen, FlaskConical, Pencil, RefreshCw, Trash } from "lucide-react";
 import { Comparison, Leaderboard, StyleDuel, SwissRounds } from "./compete";
 import { api, newSpec, type Format, type BookMove, type CatalogView, type EngineProbe, type EngineSpec, type Stats, type Style, type TournamentState } from "./api";
-import { boardName, engineName, pieceName, reasonText, styleLabel, t } from "./i18n";
+import { boardName, engineDesc, engineName, pieceName, reasonText, styleLabel, t } from "./i18n";
 import { Slider, Toggle } from "./ui";
 import { BookEditor } from "./data";
 
@@ -53,6 +53,14 @@ export function EnginesPanel({ catalog, onChange, onError }: { catalog: CatalogV
     }
   }
   const limit = probe ? (probe.supportsElo ? "UCI_Elo" : probe.supportsSkill ? "Skill Level" : t("engines.noLimit")) : "";
+  // Copy any engine (yours or a mod preset) into the form as a new one, to tweak and save.
+  const clone = (e: EngineSpec) => {
+    setDraft({ ...e, id: "", name: t("engines.copyOf", { name: engineName(e) }), description: engineDesc(e) || null, persona: null });
+    setProbe(null);
+  };
+  const cloneBtn = (e: EngineSpec) => (
+    <button className="btn icon small ghost" data-tip={t("engines.clone")} aria-label={t("engines.cloneX", { name: engineName(e) })} onClick={() => clone(e)}><CopyPlus size={15} /></button>
+  );
   return (
     <div className="stack">
       <div className="section-title"><h3>{t("engines.configured")}</h3><span className="hint">{catalog.engines.length + catalog.presets.length}</span></div>
@@ -61,15 +69,18 @@ export function EnginesPanel({ catalog, onChange, onError }: { catalog: CatalogV
           <li key={e.id}>
             <span className="col grow"><b>{engineName(e)}</b> <span className="hint mono">{e.backend.type === "uci" ? e.backend.path : t("engines.internal")} · {label(e.style)}{e.elo ? ` · ${e.elo}` : ""}</span></span>
             <span className="row">
+              {cloneBtn(e)}
               <button className="btn icon small ghost" aria-label={t("engines.edit", { name: e.name })} onClick={() => setDraft({ ...e })}><Pencil size={15} /></button>
               <button className="btn icon small ghost danger" aria-label={t("engines.remove", { name: e.name })} onClick={async () => onChange(await api.deleteEngine(e.id))}><Trash size={15} /></button>
             </span>
           </li>
         ))}
-        {catalog.presets.map((e) => <li key={e.id}><span className="col grow"><b>{engineName(e)}</b> <span className="hint">{t("engines.modPreset")} · {e.tier ? `${t(`tier.${e.tier}`)} · ` : ""}{label(e.style)}{e.elo ? ` · ${e.elo}` : ""}</span></span><span className="tag neutral">{t("engines.mod")}</span></li>)}
+        {catalog.presets.map((e) => <li key={e.id}><span className="col grow"><b>{engineName(e)}</b> <span className="hint">{t("engines.modPreset")} · {e.tier ? `${t(`tier.${e.tier}`)} · ` : ""}{label(e.style)}{e.elo ? ` · ${e.elo}` : ""}</span></span><span className="row">{cloneBtn(e)}<span className="tag neutral">{t("engines.mod")}</span></span></li>)}
       </ul>
       <div className="section-title"><h3>{draft.id ? t("engines.editing", { name: draft.name }) : t("engines.add")}</h3></div>
+      <p className="hint">{t("engines.howTo")}</p>
       <label>{t("engines.name")} <input value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder={t("engines.namePlaceholder")} /></label>
+      <label>{t("engines.description")} <input value={draft.description ?? ""} maxLength={160} onChange={(e) => set({ description: e.target.value || null })} placeholder={t("engines.descriptionPlaceholder")} /></label>
       <label>{t("engines.backend")}
         <select value={draft.backend.type} onChange={(e) => set({ backend: e.target.value === "uci" ? { type: "uci", path: "" } : { type: "internal" } })}>
           <option value="internal">{t("engines.backendInternal")}</option>
@@ -97,6 +108,7 @@ export function EnginesPanel({ catalog, onChange, onError }: { catalog: CatalogV
       <Toggle label={t("engines.limitElo")} checked={draft.elo != null} onChange={(v) => set({ elo: v ? 1500 : null })} />
       {draft.elo != null && <Slider label={t("seat.elo")} min={400} max={3000} step={50} value={draft.elo} onChange={(v) => set({ elo: v })} />}
       <Slider label={t("seat.timePerMove")} min={50} max={10000} step={50} value={draft.moveTimeMs} onChange={(v) => set({ moveTimeMs: v })} format={(v) => t("unit.seconds", { v: (v / 1000).toFixed(2) })} />
+      <Slider label={t("seat.maxDepth")} min={0} max={30} value={draft.depth ?? 0} onChange={(v) => set({ depth: v || null })} format={(v) => (v ? String(v) : t("seat.auto"))} />
       <Toggle label={t("engines.useBook")} checked={draft.useBook} onChange={(v) => set({ useBook: v })} />
       <button className="btn primary" onClick={save} disabled={!draft.name || (uci && draft.backend.type === "uci" && !draft.backend.path)}>{t("engines.save")}</button>
     </div>

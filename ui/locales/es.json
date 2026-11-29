@@ -1152,5 +1152,11 @@
   "book.ecoPh": "ECO",
   "book.movesPh": "1. e4 e5 2. Nf3 Nc6 3. Bb5",
   "error.bookLine": "Línea del libro «{name}»: {error}",
-  "error.pgnMove": "La jugada {n} ({move}) no es legal aquí"
+  "error.pgnMove": "La jugada {n} ({move}) no es legal aquí",
+  "engines.clone": "Clonar y ajustar",
+  "engines.cloneX": "Clonar {name}",
+  "engines.copyOf": "{name} (copia)",
+  "engines.description": "Descripción",
+  "engines.descriptionPlaceholder": "Una línea bajo el nombre (opcional)",
+  "engines.howTo": "Dos formas, sin código: elige un programa UCI (.exe) con el botón de carpeta o pega su ruta, pulsa Probar y luego Guardar; o pulsa Clonar en cualquier motor de arriba, cambia estilo, Elo, tiempo o profundidad, y Guardar. Los motores guardados aparecen en Nueva partida y en Torneos."
 }
