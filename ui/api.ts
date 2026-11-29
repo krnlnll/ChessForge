@@ -27,6 +27,9 @@ export interface EngineSpec {
 export interface Seat { human: boolean; engine?: EngineSpec | null; /** LAN opponent's name (set by the core only). */ remote?: string | null }
 
 export type Veil = "off" | "ghost" | "blind";
+export interface Annotation { comment: string; nag: string | null; arrows: [string, string, string][]; circles: [string, string][] }
+export interface VisualStats { games: number; heat: number[]; openings: { eco: string; name: string; games: number; wins: number; draws: number; losses: number }[]; months: { month: string; games: number; score: number }[] }
+export interface CorrView { view: GameView; white: string; black: string; plies: number }
 export interface LevelView { id: string; rival: string; elo: number; fen: string | null; color: number; goal: "win" | "draw"; done: boolean; unlocked: boolean; reward: string | null }
 export interface SrsCard { kind: "puzzle" | "opening"; item: string; ease: number; intervalDays: number; due: number; reps: number; lapses: number }
 export interface DailyStatus { today: { puzzles: number; opening: number; endgame: number }; goals: [number, number, number]; done: boolean; streak: number; bestStreak: number; due: number; cards: number; puzzle: number | null; opening: string | null; endgame: string }
@@ -92,6 +95,8 @@ export interface GameView {
   variant: string[];
   /** Fog of war: cells the viewing side can see (null = everything). */
   fog?: boolean[] | null;
+  /** Your annotations by ply (0 = before the first move). */
+  notes?: Record<number, Annotation>;
 }
 
 /** `LegalView.from` of a drop from the hand (Crazyhouse). */
@@ -280,6 +285,10 @@ export const api = {
   settingsSet: (key: string, value: string) => invoke<void>("settings_set", { key, value }),
   roundtableCouncil: (voices: string[], msEach: number) => invoke<RtLine[]>("roundtable_council", { voices, msEach }),
   roundtableStop: () => invoke<void>("roundtable_stop"),
+  annotate: (ply: number, note: Annotation) => invoke<GameView>("annotate", { ply, note }),
+  statsVisual: () => invoke<VisualStats>("stats_visual"),
+  corrExport: (path: string, white: string, black: string) => invoke<void>("corr_export", { path, white, black }),
+  corrImport: (path: string) => invoke<CorrView>("corr_import", { path }),
   campaignList: () => invoke<LevelView[]>("campaign_list"),
   campaignStart: (id: string) => invoke<GameView>("campaign_start", { id }),
   dailyStatus: () => invoke<DailyStatus>("daily_status"),

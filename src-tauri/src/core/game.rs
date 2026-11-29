@@ -199,6 +199,12 @@ impl Game {
     }
 
     pub fn pgn(&self, tags: &[(&str, String)]) -> String {
+        self.pgn_with(tags, &Default::default())
+    }
+
+    /// PGN with annotations: symbols as NAGs ($1..$6), comments and drawings
+    /// (`[%cal]` / `[%csl]`) after each move; ply 0's comment before the first move.
+    pub fn pgn_with(&self, tags: &[(&str, String)], notes: &crate::core::annot::Notes) -> String {
         let mut s = String::new();
         let mut all: Vec<(String, String)> = tags.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
         all.push(("Result".into(), self.result_tag()));
@@ -223,12 +229,25 @@ impl Game {
         s.push('\n');
         let n = self.rules.n_teams();
         let mut line = String::new();
+        if let Some(c) = notes.get(&0).and_then(|a| a.comment_pgn()) {
+            line.push_str(&format!("{{{}}} ", c));
+        }
         for (i, m) in self.moves.iter().enumerate() {
             if i % n == 0 {
                 line.push_str(&format!("{}. ", i / n + 1));
+            } else if notes.get(&i).and_then(|a| a.comment_pgn()).is_some() {
+                line.push_str(&format!("{}... ", i / n + 1));
             }
             line.push_str(&m.san);
             line.push(' ');
+            if let Some(a) = notes.get(&(i + 1)) {
+                if let Some(k) = a.nag.as_deref().and_then(crate::core::annot::nag_number) {
+                    line.push_str(&format!("${} ", k));
+                }
+                if let Some(c) = a.comment_pgn() {
+                    line.push_str(&format!("{{{}}} ", c));
+                }
+            }
         }
         line.push_str(&self.result_tag());
         s.push_str(&line);

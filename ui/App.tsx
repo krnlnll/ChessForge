@@ -13,6 +13,7 @@ import { ChatCard } from "./chat";
 import { Avatar, personaName, RoundtableCard, useRoundtableEvents } from "./roundtable";
 import { isTrain, TrainCard, type TrainActions, type TrainMode } from "./training";
 import { RivalsPanel } from "./rivals";
+import { AnnotCard, ANN_COLORS, CorrCard, emptyNote, VisualStatsCard } from "./annot";
 import { LanBar, LanPanel } from "./lan";
 import { Welcome } from "./welcome";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
@@ -559,6 +560,12 @@ export default function App() {
     for (const c of learn.hint.boxCells) marks.blocks.push({ cell: c, color: "var(--hl-box)" });
     for (const c of learn.hint.keyCells) marks.blocks.push({ cell: c, color: "var(--hl-key)" });
   }
+  // Your drawings for this move (right-click on the board).
+  const here = view.notes?.[view.cursor];
+  if (here) {
+    for (const [a, b, c] of here.arrows) marks.arrows.push({ from: parseSq(a, view.width), to: parseSq(b, view.width), color: ANN_COLORS[c] ?? ANN_COLORS.G, width: 11, opacity: 0.8 });
+    marks.rings = here.circles.map(([a, c]) => ({ cell: parseSq(a, view.width), color: ANN_COLORS[c] ?? ANN_COLORS.G }));
+  }
   if (rtFocus) {
     const [a, b] = uciCells(rtFocus, view.width);
     marks.arrows.push({ from: a, to: b, color: "var(--accent)", width: 13, opacity: 0.85 });
@@ -746,6 +753,20 @@ export default function App() {
                   <Board view={view} pieces={pieces} art={art} rot={prefs.rot} interactive={interactive || premoving} coords={prefs.coords} marks={marks} showLegal={prefs.showLegal}
                     legal={!interactive && premoving ? premoveHints ?? [] : undefined}
                     dropKind={interactive ? dropKind : null} onDropDone={() => setDropKind(null)}
+                    onAnnotate={view.fog ? undefined : async (from, to, color) => {
+                      const ply = view.cursor;
+                      const note = view.notes?.[ply] ?? emptyNote();
+                      const sq = (c: number) => `${"abcdefghijklmnop"[c % view.width]}${Math.floor(c / view.width) + 1}`;
+                      const next = { ...note, arrows: [...note.arrows], circles: [...note.circles] };
+                      if (from === to) {
+                        const i = next.circles.findIndex(([a, c]) => a === sq(from) && c === color);
+                        if (i >= 0) next.circles.splice(i, 1); else next.circles.push([sq(from), color]);
+                      } else {
+                        const i = next.arrows.findIndex(([a, b, c]) => a === sq(from) && b === sq(to) && c === color);
+                        if (i >= 0) next.arrows.splice(i, 1); else next.arrows.push([sq(from), sq(to), color]);
+                      }
+                      try { setView(await api.annotate(ply, next)); } catch (e) { fail(e); }
+                    }}
                     onMove={async (uci) => {
                       if (learn?.kind === "puzzle") {
                         try {
@@ -857,6 +878,7 @@ export default function App() {
           {!lanLive && catalog.personalities.length > 1 && (
             <RoundtableCard catalog={catalog} view={view} feed={rtFeed} setFeed={setRtFeed} focus={rtFocus} setFocus={setRtFocus} onError={fail} />
           )}
+          {!view.fog && <AnnotCard view={view} onView={setView} onError={fail} />}
           <AnalysisCard catalog={catalog} view={view} analysis={fresh} analyzing={analyzing} prefs={prefs} setPrefs={setPrefs} chat={chatLog} decision={decision} onAnalyze={() => runAnalysis(view)} />
           {!lanLive && <OpeningCard view={view} canPlay={interactive} onPlay={(uci) => act(api.play(uci, !humanTurn)).then((ok) => { if (ok && humanTurn) setPaused(false); })} />}
           <MovesCard view={view} classes={classes} exporting={exporting} onExport={async (kind) => {
@@ -904,6 +926,10 @@ export default function App() {
           }} />}
         {shown === "database" && <>
           <GamesBrowser boards={catalog.boards} onError={fail} onOpened={(v) => { setView(v); setAnalysis(null); setReview(null); setLearn(null); setPaused(true); setDrawer(null); }} />
+          <hr className="divider" />
+          <VisualStatsCard onError={fail} />
+          <hr className="divider" />
+          <CorrCard toast={toast} onError={fail} onOpened={(v) => { setView(v); setAnalysis(null); setReview(null); setLearn(null); setPaused(true); setDrawer(null); }} />
           <hr className="divider" />
           <StatsPanel admin={!!license?.admin} onError={fail} />
         </>}

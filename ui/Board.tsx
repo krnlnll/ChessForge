@@ -10,7 +10,8 @@ export interface Arrow {
 }
 export interface Block { cell: number; color: string; dashed?: boolean }
 export interface Dot { cell: number; label: string; color: string }
-export interface Marks { arrows: Arrow[]; blocks: Block[]; dots: Dot[] }
+export interface Ring { cell: number; color: string }
+export interface Marks { arrows: Arrow[]; blocks: Block[]; dots: Dot[]; rings?: Ring[] }
 
 const S = 100;
 const LIFT = 1.14;
@@ -32,11 +33,14 @@ interface Props {
   /** Crazyhouse: piece id selected in the hand; its drop squares become targets. */
   dropKind?: string | null;
   onDropDone?: () => void;
+  /** Right-click drawing: an arrow (drag) or a circle (same square); colour from modifier keys. */
+  onAnnotate?: (from: number, to: number, color: "G" | "R" | "B" | "Y") => void;
 }
 
 interface Drag { cell: number; pointerId: number; x0: number; y0: number; moved: boolean; wasSelected: boolean; el: SVGGElement | null }
 
-export function Board({ view, pieces, art, rot, interactive, onMove, marks, coords, showLegal, legal, dropKind, onDropDone }: Props) {
+export function Board({ view, pieces, art, rot, interactive, onMove, marks, coords, showLegal, legal, dropKind, onDropDone, onAnnotate }: Props) {
+  const annoFrom = useRef<number | null>(null);
   const [sel, setSel] = useState<number | null>(null);
   const [promo, setPromo] = useState<LegalView[] | null>(null);
   const [dragCell, setDragCell] = useState<number | null>(null);
@@ -175,6 +179,11 @@ export function Board({ view, pieces, art, rot, interactive, onMove, marks, coor
   }
 
   function onPointerDown(e: React.PointerEvent<SVGSVGElement>) {
+    if (e.button === 2 && onAnnotate) {
+      const [ax, ay] = svgPoint(e);
+      annoFrom.current = cellAt(ax, ay);
+      return;
+    }
     if (e.button !== 0 || !interactive) return;
     if (promo) {
       setPromo(null);
@@ -256,7 +265,18 @@ export function Board({ view, pieces, art, rot, interactive, onMove, marks, coor
       aria-label={t("board.aria", { board: boardName(view.boardId, view.boardName), team: teamName(view.teams[view.side]?.name ?? "") })}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
-      onPointerUp={(e) => endDrag(e, false)}
+      onPointerUp={(e) => {
+        if (e.button === 2 && onAnnotate && annoFrom.current !== null) {
+          const [ax, ay] = svgPoint(e);
+          const to = cellAt(ax, ay) ?? annoFrom.current;
+          const color = e.shiftKey ? "R" : e.ctrlKey ? "B" : e.altKey ? "Y" : "G";
+          onAnnotate(annoFrom.current, to, color);
+          annoFrom.current = null;
+          return;
+        }
+        endDrag(e, false);
+      }}
+      onContextMenu={(e) => { if (onAnnotate) e.preventDefault(); }}
       onPointerCancel={(e) => endDrag(e, true)}
       tabIndex={0}
       onKeyDown={onKey}
@@ -291,6 +311,10 @@ export function Board({ view, pieces, art, rot, interactive, onMove, marks, coor
       {marks.blocks.map((b, i) => {
         const [x, y] = pos(b.cell);
         return <rect key={`b${i}`} x={x * S + 4} y={y * S + 4} width={S - 8} height={S - 8} rx={8} style={{ fill: b.color }} className={`mark-block${b.dashed ? " dashed" : ""}`} />;
+      })}
+      {(marks.rings ?? []).map((r, i) => {
+        const [x, y] = centre(r.cell);
+        return <circle key={`ring${i}`} cx={x} cy={y} r={S * 0.44} className="ann-ring" style={{ stroke: r.color }} />;
       })}
       {view.check.map((c) => {
         const [x, y] = centre(c);

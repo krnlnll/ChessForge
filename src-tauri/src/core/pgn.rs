@@ -11,6 +11,8 @@ pub struct PgnGame {
     pub tags: Vec<(String, String)>,
     pub sans: Vec<String>,
     pub result: String,
+    /// Annotations by ply (0 = before the first move): comments, symbols, drawings.
+    pub notes: crate::core::annot::Notes,
 }
 
 impl PgnGame {
@@ -34,7 +36,13 @@ pub fn parse_pgn(text: &str) -> Vec<PgnGame> {
             return;
         }
         let t = std::mem::take(tok);
-        if depth > 0 || t.starts_with('$') {
+        if depth > 0 {
+            return;
+        }
+        if let Some(n) = t.strip_prefix('$') {
+            if let Some(sym) = n.parse::<u8>().ok().and_then(crate::core::annot::nag_symbol) {
+                cur.notes.entry(cur.sans.len()).or_default().nag = Some(sym.to_string());
+            }
             return;
         }
         if RESULTS.contains(&t.as_str()) {
@@ -47,7 +55,13 @@ pub fn parse_pgn(text: &str) -> Vec<PgnGame> {
         if t.is_empty() {
             return;
         }
+        // A symbol glued to the move ("e4!?") is an annotation too.
+        let body = t.trim_end_matches(['!', '?']);
+        let sym = &t[body.len()..];
         cur.sans.push(t.to_string());
+        if crate::core::annot::nag_number(sym).is_some() {
+            cur.notes.entry(cur.sans.len()).or_default().nag = Some(sym.to_string());
+        }
     };
     while let Some(c) = chars.next() {
         match c {
@@ -70,10 +84,15 @@ pub fn parse_pgn(text: &str) -> Vec<PgnGame> {
             }
             '{' => {
                 flush(&mut token, &mut cur, depth);
+                let mut body = String::new();
                 for d in chars.by_ref() {
                     if d == '}' {
                         break;
                     }
+                    body.push(d);
+                }
+                if depth == 0 && (in_moves || !cur.tags.is_empty()) {
+                    cur.notes.entry(cur.sans.len()).or_default().read_comment(&body);
                 }
             }
             ';' => {

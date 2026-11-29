@@ -1,6 +1,7 @@
 /* ChessForge design system. Every component reads these tokens; theme presets
    (ui/themes.ts and mod themes) override the semantic ones. See docs/DESIGN_TOKENS.md. */
 :root {
+  --ann-g: #1b7a3a; --ann-r: #c0392b; --ann-b: #1f63b5; --ann-y: #d39b00;
   /* Palette: grayscale ramp + one neutral blue-gray accent. */
   --ink: #111111; --paper: #ffffff;
   --g-50: #f5f5f5; --g-100: #e5e5e5; --g-200: #cfcfcf; --g-400: #9a9a9a; --g-600: #5c5c5c; --g-700: #4a4a4a; --g-800: #262626; --g-900: #1a1a1a;
@@ -588,3 +589,19 @@ h4.sub { font-size: var(--fs-1); text-transform: uppercase; letter-spacing: .06e
 
 /* ---- fog of war ---- */
 .fog-cell { fill: var(--g-800); opacity: .72; pointer-events: none; }
+
+/* ---- annotations, visual stats ---- */
+.ann-ring { fill: none; stroke-width: 7; opacity: .85; pointer-events: none; }
+.ann-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--text-dim); margin-left: 3px; vertical-align: super; }
+textarea { width: 100%; font: inherit; resize: vertical; border: 1px solid var(--panel-border); border-radius: var(--r-sm); padding: var(--sp-2); background: var(--field-bg); color: var(--text); }
+.vs-grid { display: grid; grid-template-columns: minmax(160px, 220px) 1fr; gap: var(--sp-4); align-items: start; }
+.vs-heat { margin: 0; }
+.heat { display: grid; grid-template-columns: repeat(8, 1fr); aspect-ratio: 1; border: 1px solid var(--panel-border); border-radius: var(--r-sm); overflow: hidden; }
+.heat-cell { background: var(--surface-2); outline: 1px solid color-mix(in srgb, var(--panel-border) 50%, transparent); }
+.heat-legend { display: flex; align-items: center; gap: var(--sp-2); }
+.heat-legend i { flex: 1; height: 8px; border-radius: 4px; background: linear-gradient(90deg, var(--surface-2), var(--text)); }
+.wdl { display: inline-flex; width: 110px; height: 10px; border-radius: 5px; overflow: hidden; vertical-align: middle; gap: 2px; background: var(--panel-bg); }
+.wdl i { display: block; min-width: 0; }
+.wdl .w { background: var(--text); }
+.wdl .d { background: var(--g-400); }
+.wdl .l { background: var(--g-200); }

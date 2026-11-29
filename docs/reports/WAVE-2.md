@@ -393,3 +393,49 @@ Each section below was built, tested and exercised live (CDP-driven app windows)
 **Honest notes:**
 - In fog the internal engine sees the whole board (it is not playing with hidden information).
 - Variants use the internal engine only.
+
+---
+
+## Games & data — annotations, visual stats, correspondence
+
+**Files:**
+- New: `core/annot.rs` (`Annotation`, NAGs, `[%cal]` / `[%csl]` read and write).
+- `core/game.rs` (`pgn_with`), `core/pgn.rs` (keeps comments, `$n` NAGs and suffix symbols like `e4!?`), `profile.rs` (`visual`, `month_of`).
+- `app.rs`: `annotate`, `stats_visual`, `corr_export` / `corr_import`; notes in the session and the view; annotated PGN on export and when a game is recorded; notes reloaded with stored or PGN games.
+- UI: `ui/annot.tsx` (new), `Board.tsx` (right-click drawing, rings), `panels.tsx` (symbols and a comment dot in the move list), `App.tsx`, `api.ts`, styles, locales.
+
+**What it does**
+- **Annotations:**
+  - **Drawing:** right-click the board: drag for an arrow, click for a circle. Colour by key: none = green, Shift red, Ctrl blue, Alt yellow. Doing the same again removes it.
+  - **"Tus notas" card:** a symbol (! ? !! ?? !? ?!) and a comment for the current move (or before the first move).
+  - Everything is saved per move and written into the PGN the standard way, `2. Nf3 $5 {[%cal Gf1b5] [%csl Re5] Jugada natural}`, so other chess programs read it.
+  - Our parser reads it back, and also reads other programs' `e4!?` style.
+  - Annotations are off in fog of war.
+- **Visual stats** (Database drawer):
+  - a heat map of the squares you move to (single-hue scale with a legend and per-square tooltip);
+  - your results by opening (ECO name, W/D/L bar plus numbers);
+  - score by month.
+  - Results come from the stored result, so resignations and timeouts count. A bug found live here was fixed: all games showed as draws.
+- **Correspondence without a network:**
+  - "Guardar mi jugada como archivo…" writes a small `.cfcorr` (board, start, moves, names, notes).
+  - The other person opens it with "Abrir un archivo recibido…", plays, and sends it back.
+  - Every move is replayed and checked on opening: an illegal move is reported by its number, and a foreign or oversized file is refused.
+
+**Verified**
+- Rust:
+  - `annotations_clean_and_round_trip_through_comments`;
+  - `annotated_pgn_round_trips` (out to PGN and back, identical; suffix symbols from other programs);
+  - `visual_stats_count_squares_openings_and_months` (local months across a timezone, W/D/L from scores);
+  - `correspondence_files_round_trip_and_are_checked` (moves and notes survive; "move 3 in the file is illegal (g1g3)"; foreign file refused; wrong extension refused).
+- Live:
+  - After 1.e4 e5 2.Nf3: right-drag f1→b5 drew a green arrow, Shift-click on e5 a red circle, and Ctrl-drag b1→c3 a blue arrow; repeating it removed it.
+  - The "!?" chip and the comment "Jugada natural" gave "Nf3!?" in the move list.
+  - `export_pgn` gave `1. e4 e5 2. Nf3 $5 {[%cal Gf1b5] [%csl Re5] Jugada natural} *`.
+  - Correspondence round trip: "Ana – Luis, 3 plies, e4 e5 Nf3", note kept.
+  - Visual stats over your 19 games: C44 4/0/4, C20 3/0/3…; November 42 %.
+  - No console errors.
+- Screenshots: `s2i-annotations.png`, `s2i-visual-stats.png`.
+
+**Honest notes:**
+- The save/open dialogs were not clicked through; the same commands were called with a path.
+- Variations (side lines) in imported PGNs are still skipped.

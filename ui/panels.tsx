@@ -141,7 +141,7 @@ export function MovesCard({ view, onGoto, onType, classes, onExport, exporting }
               <span className="num">{r.num}.</span>
               {r.plies.map((p) => (
                 <button key={p.i} className={`mv${view.cursor === p.i + 1 ? " cur" : ""}`} onClick={() => onGoto(p.i + 1)}>
-                  {p.san}{classes?.get(p.i + 1) && classes.get(p.i + 1) !== "good" && <ClassBadge c={classes.get(p.i + 1)!} />}
+                  {p.san}{view.notes?.[p.i + 1]?.nag ?? ""}{view.notes?.[p.i + 1]?.comment ? <span className="ann-dot" title={view.notes[p.i + 1].comment} aria-label={t("ann.hasComment")} /> : null}{classes?.get(p.i + 1) && classes.get(p.i + 1) !== "good" && <ClassBadge c={classes.get(p.i + 1)!} />}
                 </button>
               ))}
               {Array.from({ length: n - r.plies.length }, (_, k) => <span key={`e${k}`} />)}

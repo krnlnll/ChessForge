@@ -264,6 +264,102 @@ pub fn score_for(result: &str, my_team_name: &str) -> f64 {
     }
 }
 
+// ------------------------------------------------------------ visual stats
+
+#[derive(Debug, Clone, Serialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OpeningRow {
+    pub eco: String,
+    pub name: String,
+    pub games: u32,
+    pub wins: u32,
+    pub draws: u32,
+    pub losses: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MonthRow {
+    /// "2026-11"
+    pub month: String,
+    pub games: u32,
+    /// Your score in %, 0..100.
+    pub score: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct VisualStats {
+    pub games: u32,
+    /// How often you moved a piece to each square (index = cell, a1 = 0), standard boards.
+    pub heat: Vec<u32>,
+    pub openings: Vec<OpeningRow>,
+    pub months: Vec<MonthRow>,
+}
+
+/// Year-month of a local timestamp (days since 1970 → civil date).
+pub fn month_of(ts: i64, tz_offset_min: i64) -> String {
+    let days = (ts - tz_offset_min * 60).div_euclid(86_400);
+    // Howard Hinnant's civil-from-days.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{:04}-{:02}", y, m)
+}
+
+/// Stats from your games: (game, your team, timestamp, your score 1 / 0.5 / 0
+/// from the stored result, which also knows resignations and timeouts).
+/// Opening names come from the bundled ECO list.
+pub fn visual(games: &[(Game, u8, i64, f64)], tz_offset_min: i64) -> VisualStats {
+    let mut v = VisualStats { heat: vec![0; 64], ..Default::default() };
+    let mut openings: Vec<OpeningRow> = Vec::new();
+    let mut months: Vec<(String, u32, f64)> = Vec::new();
+    for (g, me, ts, score) in games {
+        let score = *score;
+        if g.rules.n_cells() != 64 {
+            continue;
+        }
+        v.games += 1;
+        for m in g.moves.iter().filter(|m| m.team == *me) {
+            v.heat[m.mv.to as usize] += 1;
+        }
+        if let Some(o) = crate::core::eco::opening_of(g) {
+            let row = match openings.iter_mut().find(|r| r.name == o.name) {
+                Some(r) => r,
+                None => {
+                    openings.push(OpeningRow { eco: o.eco.clone(), name: o.name.clone(), ..Default::default() });
+                    openings.last_mut().expect("just pushed")
+                }
+            };
+            row.games += 1;
+            match score {
+                s if s >= 1.0 => row.wins += 1,
+                s if s <= 0.0 => row.losses += 1,
+                _ => row.draws += 1,
+            }
+        }
+        let month = month_of(*ts, tz_offset_min);
+        match months.iter_mut().find(|m| m.0 == month) {
+            Some(m) => {
+                m.1 += 1;
+                m.2 += score;
+            }
+            None => months.push((month, 1, score)),
+        }
+    }
+    openings.sort_by(|a, b| b.games.cmp(&a.games).then(a.name.cmp(&b.name)));
+    openings.truncate(12);
+    v.openings = openings;
+    months.sort_by(|a, b| a.0.cmp(&b.0));
+    v.months = months.into_iter().map(|(month, games, pts)| MonthRow { month, games, score: 100.0 * pts / games as f64 }).collect();
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -272,6 +368,31 @@ mod tests {
 
     fn g(elo: u32, score: f64) -> RatedGame {
         RatedGame { ts: 0, opponent: "bot".into(), opponent_elo: elo, score }
+    }
+
+    #[test]
+    fn visual_stats_count_squares_openings_and_months() {
+        assert_eq!(month_of(1_795_917_600, 0), "2026-11");
+        assert_eq!(month_of(1_793_491_200, 0), "2026-11", "Nov 1st 00:00 UTC");
+        assert_eq!(month_of(1_793_491_200, 180), "2026-10", "still October in UTC-3");
+        let rules = Arc::new(crate::core::standard_rules());
+        let mk = |moves: &[&str]| {
+            let mut g = Game::new(rules.clone());
+            for m in moves {
+                g.play_uci(m).unwrap();
+            }
+            g
+        };
+        let ruy = mk(&["e2e4", "e7e5", "g1f3", "b8c6", "f1b5"]);
+        let mate = mk(&["f2f3", "e7e5", "g2g4", "d8h4"]);
+        let v = visual(&[(ruy.clone(), 0, 1_795_917_600, 0.5), (ruy, 1, 1_795_917_600, 0.0), (mate, 1, 1_793_000_000, 1.0)], 0);
+        assert_eq!(v.games, 3);
+        let e4 = rules.parse_sq("e4").unwrap();
+        let e5 = rules.parse_sq("e5").unwrap();
+        assert_eq!((v.heat[e4], v.heat[e5]), (1, 2), "e4 once as White; e5 in both games as Black");
+        assert!(v.openings.iter().any(|o| o.eco == "C60" && (o.games, o.wins, o.draws, o.losses) == (2, 0, 1, 1)), "{:?}", v.openings);
+        assert_eq!(v.months.len(), 2);
+        assert_eq!(v.months[0].score, 100.0, "the fool's mate month: you were Black and won");
     }
 
     #[test]

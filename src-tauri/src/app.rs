@@ -56,6 +56,8 @@ pub struct Session {
     pub training: Training,
     /// What the board shows (blindfold / ghost pieces); kept across games.
     pub veil: crate::training::Veil,
+    /// Annotations on the current game, by ply.
+    pub notes: crate::core::annot::Notes,
 }
 
 /// Per-game training state (reset whenever the session game is replaced).
@@ -233,7 +235,7 @@ impl Inner {
         let rules = Arc::new(crate::core::standard_rules());
         let mut ai = default_engine();
         ai.elo = Some(1500);
-        let session = Session { game: Game::new(rules.clone()), seats: vec![Seat { human: true, engine: None, remote: None }, Seat { human: false, engine: Some(ai), remote: None }], gen: 0, god_lock: false, recorded: false, clock: None, trainer: None, lan: None, chat: vec![], banter: Default::default(), move_clocks: vec![], training: Default::default(), veil: Default::default() };
+        let session = Session { game: Game::new(rules.clone()), seats: vec![Seat { human: true, engine: None, remote: None }, Seat { human: false, engine: Some(ai), remote: None }], gen: 0, god_lock: false, recorded: false, clock: None, trainer: None, lan: None, chat: vec![], banter: Default::default(), move_clocks: vec![], training: Default::default(), veil: Default::default(), notes: Default::default() };
         let mut rc = HashMap::new();
         rc.insert("standard".to_string(), rules);
         Ok(Inner {
@@ -411,6 +413,8 @@ pub struct GameView {
     variant: Vec<&'static str>,
     /// Fog of war: the cells the viewing side can see (None = everything).
     fog: Option<Vec<bool>>,
+    /// Your annotations by ply (comments, symbols, arrows, circles).
+    notes: crate::core::annot::Notes,
 }
 
 #[derive(Clone, Serialize)]
@@ -422,6 +426,7 @@ pub struct HandView {
 
 pub(crate) fn game_view(s: &Session) -> GameView {
     let mut v = view_of(&s.game, &s.seats, s.god_lock, s.gen, s.clock.as_ref());
+    v.notes = s.notes.clone();
     apply_fog(s, &mut v);
     // Visibility is decided here, not in the UI: blindfold hides every piece,
     // ghost mode keeps only the team colour. Moves are still checked normally.
@@ -512,6 +517,7 @@ fn view_of(g: &Game, seats: &[Seat], god_lock: bool, gen: u64, clock: Option<&Cl
         .filter_map(|(on, v)| on.then_some(v))
         .collect(),
         fog: None,
+        notes: Default::default(),
     }
 }
 
@@ -542,6 +548,7 @@ pub(crate) fn maybe_record(inner: &Inner, s: &mut Session) {
         tags.push(("Black", seats[1].clone()));
     }
     let mut rec = GameRecord::from_game(&s.game, seats, serde_json::to_string(&s.seats).unwrap_or_default(), &tags);
+    rec.pgn = s.game.pgn_with(&tags, &s.notes);
     if s.clock.is_some() && s.move_clocks.len() == s.game.moves.len() {
         rec.clocks = serde_json::to_string(&s.move_clocks).ok();
     }
@@ -731,6 +738,7 @@ pub fn setup_start(state: State<'_, AppState>, board_id: String, setup: Setup, s
     crate::lan::drop_link(inner, &mut s, "the other player left the game");
     s.chat.clear();
     s.training = Training::default();
+    s.notes.clear();
     s.clock = time_control.map(|tc| Clock::new(tc, rules.n_teams()));
     s.game = Game::from_position(rules, pos);
     s.seats = seats;
@@ -887,6 +895,7 @@ pub fn puzzle_load(state: State<'_, AppState>, id: i64) -> Res<GameView> {
     crate::lan::drop_link(inner, &mut s, "the other player left the game");
     s.chat.clear();
     s.training = Training::default();
+    s.notes.clear();
     s.clock = None;
     s.trainer = None;
     s.seats = vec![Seat { human: true, engine: None, remote: None }; rules.n_teams()];
@@ -978,6 +987,7 @@ pub fn trainer_start(state: State<'_, AppState>, team: u8, source: Option<String
     crate::lan::drop_link(inner, &mut s, "the other player left the game");
     s.chat.clear();
     s.training = Training::default();
+    s.notes.clear();
     s.clock = None;
     s.seats = vec![Seat { human: true, engine: None, remote: None }; 2];
     s.game = Game::new(rules);
@@ -1124,6 +1134,7 @@ pub fn endgame_start(state: State<'_, AppState>, kind: String, index: usize) -> 
     crate::lan::drop_link(inner, &mut s, "the other player left the game");
     s.chat.clear();
     s.training = Training::default();
+    s.notes.clear();
     s.clock = None;
     s.trainer = None;
     s.seats = vec![Seat { human: true, engine: None, remote: None }, Seat { human: false, engine: Some(defender), remote: None }];
@@ -1259,6 +1270,7 @@ pub fn new_game(state: State<'_, AppState>, board_id: String, seats: Vec<Seat>, 
     crate::lan::drop_link(inner, &mut s, "the other player left the game");
     s.chat.clear();
     s.training = Training::default();
+    s.notes.clear();
     s.clock = time_control.map(|tc| Clock::new(tc, rules.n_teams()));
     s.trainer = None;
     s.game = Game::new(rules);
@@ -1600,7 +1612,7 @@ pub fn export_pgn(state: State<'_, AppState>) -> String {
         tags.push(("White", seats[0].clone()));
         tags.push(("Black", seats[1].clone()));
     }
-    s.game.pgn(&tags)
+    s.game.pgn_with(&tags, &s.notes)
 }
 
 // ---- engine manager ----
@@ -1913,6 +1925,7 @@ pub fn continue_last(state: State<'_, AppState>) -> Res<GameView> {
     crate::lan::drop_link(inner, &mut s, "the other player left the game");
     s.chat.clear();
     s.training = Training::default();
+    s.notes.clear();
     s.clock = None;
     s.trainer = None;
     s.seats = l.seats;
@@ -1974,12 +1987,21 @@ pub fn pgn_read(state: State<'_, AppState>, path: String) -> Res<Vec<PgnSummary>
         .collect())
 }
 
+/// Keep the annotations read from a PGN with the game just loaded.
+fn with_notes(inner: &Inner, notes: crate::core::annot::Notes, _v: GameView) -> GameView {
+    let mut s = lock(&inner.session);
+    let n = s.game.moves.len();
+    s.notes = notes.into_iter().filter(|(p, a)| *p <= n && !a.is_empty()).collect();
+    game_view(&s)
+}
+
 fn load_into_session(inner: &Inner, game: Game) -> GameView {
     let mut s = lock(&inner.session);
     interrupt(inner, &mut s);
     crate::lan::drop_link(inner, &mut s, "the other player left the game");
     s.chat.clear();
     s.training = Training::default();
+    s.notes.clear();
     s.clock = None;
     s.trainer = None;
     s.seats = vec![Seat { human: true, engine: None, remote: None }; game.rules.n_teams()];
@@ -1995,7 +2017,8 @@ pub fn pgn_open(state: State<'_, AppState>, path: String, index: usize) -> Res<G
     let games = read_pgn_file(&path)?;
     let g = games.get(index).ok_or("no such game in the file")?;
     let game = crate::core::pgn::replay(inner.rules_for("standard")?, g)?;
-    Ok(load_into_session(inner, game))
+    let v = load_into_session(inner, game);
+    Ok(with_notes(inner, g.notes.clone(), v))
 }
 
 #[derive(Serialize)]
@@ -2050,7 +2073,8 @@ pub fn stored_open(state: State<'_, AppState>, id: i64) -> Res<GameView> {
     let rules = inner.rules_for(&board)?;
     let g = crate::core::pgn::parse_pgn(&pgn).into_iter().next().ok_or("the stored game could not be read")?;
     let game = crate::core::pgn::replay(rules, &g)?;
-    Ok(load_into_session(inner, game))
+    let v = load_into_session(inner, game);
+    Ok(with_notes(inner, g.notes.clone(), v))
 }
 
 #[derive(Serialize)]
@@ -2265,6 +2289,148 @@ pub fn settings_set(state: State<'_, AppState>, key: String, value: String) -> R
     Ok(())
 }
 
+// ---- visual stats ----
+
+#[tauri::command]
+pub fn stats_visual(state: State<'_, AppState>) -> Res<crate::profile::VisualStats> {
+    let inner = &state.0;
+    let tz = lock(&inner.db).get("tzOffset").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+    let rows: HashMap<i64, (i64, String)> = lock(&inner.db).human_games().into_iter().map(|g| (g.id, (g.ts, g.result))).collect();
+    let games: Vec<(Game, u8, i64, f64)> = my_games(inner)?
+        .into_iter()
+        .filter_map(|(id, g, me, _)| {
+            let (ts, result) = rows.get(&id)?;
+            let team = g.rules.teams.get(me as usize)?.name.clone();
+            Some((g, me, *ts, crate::profile::score_for(result, &team)))
+        })
+        .collect();
+    Ok(crate::profile::visual(&games, tz))
+}
+
+// ---- correspondence without a network: a small file per move ----
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CorrFile {
+    app: String,
+    kind: String,
+    version: u32,
+    board_id: String,
+    #[serde(default)]
+    layout: Option<Vec<String>>,
+    #[serde(default)]
+    start_fen: Option<String>,
+    moves: Vec<String>,
+    white: String,
+    black: String,
+    #[serde(default)]
+    notes: crate::core::annot::Notes,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CorrView {
+    view: GameView,
+    white: String,
+    black: String,
+    /// Moves played so far.
+    plies: usize,
+}
+
+/// Save the current game as a correspondence file (send it however you like).
+#[tauri::command]
+pub fn corr_export(state: State<'_, AppState>, path: String, white: String, black: String) -> Res<()> {
+    corr_write(&state.0, &path, &white, &black)
+}
+
+fn corr_write(inner: &Inner, path: &str, white: &str, black: &str) -> Res<()> {
+    if !path.to_ascii_lowercase().ends_with(".cfcorr") {
+        return Err("a correspondence file must end in .cfcorr".into());
+    }
+    let s = lock(&inner.session);
+    let g = &s.game;
+    if g.rules.n_teams() != 2 {
+        return Err("correspondence needs a 2-player board".into());
+    }
+    let clean = |x: &str| x.chars().filter(|c| !c.is_control()).take(40).collect::<String>();
+    let file = CorrFile {
+        app: "ChessForge".into(),
+        kind: "correspondence".into(),
+        version: 1,
+        board_id: g.rules.board.id.clone(),
+        layout: g.rules.board.random_back_rank.then(|| g.rules.board.layout.clone()),
+        start_fen: g.start_fen.clone().filter(|f| Some(f.clone()) != to_fen(&g.rules, &g.rules.start)),
+        moves: g.moves.iter().map(|m| m.uci.clone()).collect(),
+        white: clean(white),
+        black: clean(black),
+        notes: s.notes.clone(),
+    };
+    let json = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
+    std::fs::write(path, json).map_err(|e| format!("{}: {}", path, e))
+}
+
+/// Open a correspondence file: every move is replayed and checked by the core;
+/// you continue the game on this computer (both sides are human seats).
+#[tauri::command]
+pub fn corr_import(state: State<'_, AppState>, path: String) -> Res<CorrView> {
+    corr_read(&state.0, &path)
+}
+
+fn corr_read(inner: &Inner, path: &str) -> Res<CorrView> {
+    let meta = std::fs::metadata(path).map_err(|e| format!("{}: {}", path, e))?;
+    if meta.len() > 1_000_000 {
+        return Err("this is not a ChessForge correspondence file".into());
+    }
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {}", path, e))?;
+    let f: CorrFile = serde_json::from_str(&text).map_err(|_| "this is not a ChessForge correspondence file".to_string())?;
+    if f.app != "ChessForge" || f.kind != "correspondence" || f.version != 1 || f.moves.len() > 2_000 {
+        return Err("this is not a ChessForge correspondence file".into());
+    }
+    let rules = rules_with_layout(inner, &f.board_id, &f.layout)?;
+    if rules.n_teams() != 2 {
+        return Err("correspondence needs a 2-player board".into());
+    }
+    let mut game = match &f.start_fen {
+        Some(fen) => Game::from_position(rules.clone(), from_fen(&rules, fen)?),
+        None => Game::new(rules.clone()),
+    };
+    for (i, m) in f.moves.iter().enumerate() {
+        game.play_uci(m).map_err(|_| format!("move {} in the file is illegal ({})", i + 1, m))?;
+    }
+    let plies = game.moves.len();
+    let mut s = lock(&inner.session);
+    interrupt(inner, &mut s);
+    crate::lan::drop_link(inner, &mut s, "the other player left the game");
+    s.chat.clear();
+    s.training = Training::default();
+    s.clock = None;
+    s.trainer = None;
+    s.seats = vec![Seat { human: true, engine: None, remote: None }; 2];
+    s.game = game;
+    s.recorded = false;
+    s.notes = f.notes.into_iter().filter(|(p, a)| *p <= plies && !a.is_empty()).map(|(p, a)| (p, a.cleaned(|sq| rules.parse_sq(sq).is_some()))).collect();
+    Ok(CorrView { view: game_view(&s), white: f.white, black: f.black, plies })
+}
+
+// ---- annotations ----
+
+/// Set (or clear, when empty) the annotation of `ply` (0 = before the first move).
+#[tauri::command]
+pub fn annotate(state: State<'_, AppState>, ply: usize, note: crate::core::annot::Annotation) -> Res<GameView> {
+    let mut s = lock(&state.0.session);
+    if ply > s.game.moves.len() {
+        return Err("there is no such move".into());
+    }
+    let r = s.game.rules.clone();
+    let note = note.cleaned(|sq| r.parse_sq(sq).is_some());
+    if note.is_empty() {
+        s.notes.remove(&ply);
+    } else {
+        s.notes.insert(ply, note);
+    }
+    Ok(game_view(&s))
+}
+
 // ---- training: daily plan, spaced repetition, guess the move, calculate, veil, repertoire ----
 
 /// Today's day number in the user's timezone (offset sent by the UI at start).
@@ -2361,6 +2527,7 @@ pub fn campaign_start(state: State<'_, AppState>, id: String) -> Res<GameView> {
     crate::lan::drop_link(inner, &mut s, "the other player left the game");
     s.chat.clear();
     s.training = Training::default();
+    s.notes.clear();
     s.clock = None;
     s.trainer = None;
     s.seats = seats;
@@ -2438,6 +2605,7 @@ pub fn srs_opening_load(state: State<'_, AppState>, item: String) -> Res<GameVie
     crate::lan::drop_link(inner, &mut s, "the other player left the game");
     s.chat.clear();
     s.training = Training::default();
+    s.notes.clear();
     s.clock = None;
     s.trainer = None;
     s.seats = vec![Seat { human: true, engine: None, remote: None }; 2];
@@ -2549,6 +2717,7 @@ pub fn guess_start(state: State<'_, AppState>, game_id: Option<i64>, side: u8) -
     crate::lan::drop_link(inner, &mut s, "the other player left the game");
     s.chat.clear();
     s.training = Training::default();
+    s.notes.clear();
     s.clock = None;
     s.trainer = None;
     s.seats = vec![Seat { human: true, engine: None, remote: None }; 2];
@@ -2628,6 +2797,7 @@ pub fn calc_start(state: State<'_, AppState>) -> Res<CalcView> {
         crate::lan::drop_link(inner, &mut s, "the other player left the game");
         s.chat.clear();
         s.training = Training::default();
+    s.notes.clear();
         s.clock = None;
         s.trainer = None;
         s.seats = vec![Seat { human: true, engine: None, remote: None }; 2];
@@ -2990,6 +3160,39 @@ mod campaign_tests {
         Inner::new(Paths { data: base, mod_dirs: vec![mods, user_mods.clone()], user_mods }).unwrap()
     }
 
+    /// A correspondence file carries the game and its notes; a tampered file is refused.
+    #[test]
+    fn correspondence_files_round_trip_and_are_checked() {
+        let inner = instance("corr");
+        {
+            let mut s = lock(&inner.session);
+            s.game = Game::new(inner.rules_for("standard").unwrap());
+            for m in ["e2e4", "c7c5", "g1f3"] {
+                s.game.play_uci(m).unwrap();
+            }
+            s.notes.insert(3, crate::core::annot::Annotation { comment: "Open Sicilian next".into(), ..Default::default() });
+        }
+        let dir = std::env::temp_dir().join(format!("cf-corr-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("game.cfcorr");
+        let p = path.to_str().unwrap();
+        assert!(corr_write(&inner, dir.join("x.txt").to_str().unwrap(), "A", "B").is_err(), "extension checked");
+        corr_write(&inner, p, "Ana", "Luis").unwrap();
+        let other = instance("corr2");
+        let v = corr_read(&other, p).unwrap();
+        assert_eq!((v.plies, v.white.as_str(), v.black.as_str()), (3, "Ana", "Luis"));
+        let s = lock(&other.session);
+        assert_eq!(s.game.moves.iter().map(|m| m.uci.as_str()).collect::<Vec<_>>(), ["e2e4", "c7c5", "g1f3"]);
+        assert_eq!(s.notes[&3].comment, "Open Sicilian next");
+        drop(s);
+        // An illegal move in the file is reported by number; a foreign file is refused.
+        let text = std::fs::read_to_string(&path).unwrap().replace("g1f3", "g1g3");
+        std::fs::write(&path, text).unwrap();
+        assert_eq!(corr_read(&other, p).err().as_deref(), Some("move 3 in the file is illegal (g1g3)"));
+        std::fs::write(&path, r#"{"hello": 1}"#).unwrap();
+        assert_eq!(corr_read(&other, p).err().as_deref(), Some("this is not a ChessForge correspondence file"));
+    }
+
     /// Winning a level marks it done, opens the next and shows its reward theme;
     /// losing does not; switching seats abandons the level.
     #[test]
@@ -3003,6 +3206,7 @@ mod campaign_tests {
             s.game = Game::new(inner.rules_for("standard").unwrap());
             s.seats = vec![Seat { human: true, engine: None, remote: None }, Seat { human: false, engine: Some(default_engine()), remote: None }];
             s.training = Training::default();
+    s.notes.clear();
             s.training.campaign = Some(level);
             for m in moves {
                 s.game.play_uci(m).unwrap();

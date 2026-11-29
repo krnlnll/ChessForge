@@ -308,6 +308,7 @@ fn install(inner: &Inner, s: &mut Session, rules: Arc<Rules>, link: LanLink) {
     s.game = Game::new(rules);
     s.seats = seats;
     s.recorded = false;
+    s.notes.clear();
     s.lan = Some(link);
 }
 
