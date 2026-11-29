@@ -52,6 +52,42 @@ pub struct Session {
     pub banter: crate::roundtable::Banter,
     /// The mover's remaining clock after each ply of the current game (timed games).
     pub move_clocks: Vec<Option<i64>>,
+    /// Training modes and state for the current game.
+    pub training: Training,
+    /// What the board shows (blindfold / ghost pieces); kept across games.
+    pub veil: crate::training::Veil,
+}
+
+/// Per-game training state (reset whenever the session game is replaced).
+#[derive(Default)]
+pub struct Training {
+    /// Opening trainer checks your moves against your repertoire, not the book.
+    pub repertoire: bool,
+    /// In-book moves made in this trainer session (the daily plan counts 5).
+    pub trainer_hits: u32,
+    /// A guided endgame is running, and whether today's plan already counted it.
+    pub endgame: bool,
+    pub counted: bool,
+    /// An opening card being drilled ("<fen>|<team>").
+    pub drill: Option<String>,
+    pub guess: Option<GuessState>,
+    pub calc: Option<CalcState>,
+}
+
+pub struct GuessState {
+    moves: Vec<String>,
+    side: u8,
+    idx: usize,
+    score: u32,
+    max: u32,
+    white: String,
+    black: String,
+}
+
+pub struct CalcState {
+    line: Vec<String>,
+    final_pos: crate::core::rules::Position,
+    history: Vec<u64>,
 }
 
 /// Monotonic milliseconds for the clocks (never wall-clock time, so system clock
@@ -195,7 +231,7 @@ impl Inner {
         let rules = Arc::new(crate::core::standard_rules());
         let mut ai = default_engine();
         ai.elo = Some(1500);
-        let session = Session { game: Game::new(rules.clone()), seats: vec![Seat { human: true, engine: None, remote: None }, Seat { human: false, engine: Some(ai), remote: None }], gen: 0, god_lock: false, recorded: false, clock: None, trainer: None, lan: None, chat: vec![], banter: Default::default(), move_clocks: vec![] };
+        let session = Session { game: Game::new(rules.clone()), seats: vec![Seat { human: true, engine: None, remote: None }, Seat { human: false, engine: Some(ai), remote: None }], gen: 0, god_lock: false, recorded: false, clock: None, trainer: None, lan: None, chat: vec![], banter: Default::default(), move_clocks: vec![], training: Default::default(), veil: Default::default() };
         let mut rc = HashMap::new();
         rc.insert("standard".to_string(), rules);
         Ok(Inner {
@@ -380,7 +416,21 @@ pub struct HandView {
 }
 
 pub(crate) fn game_view(s: &Session) -> GameView {
-    view_of(&s.game, &s.seats, s.god_lock, s.gen, s.clock.as_ref())
+    let mut v = view_of(&s.game, &s.seats, s.god_lock, s.gen, s.clock.as_ref());
+    // Visibility is decided here, not in the UI: blindfold hides every piece,
+    // ghost mode keeps only the team colour. Moves are still checked normally.
+    match s.veil {
+        crate::training::Veil::Off => {}
+        crate::training::Veil::Blind => {
+            v.cells.iter_mut().for_each(|c| *c = None);
+            v.fen = None;
+        }
+        crate::training::Veil::Ghost => {
+            v.cells.iter_mut().flatten().for_each(|c| c.piece = "ghost".into());
+            v.fen = None;
+        }
+    }
+    v
 }
 
 /// View of any game (the session's, or a tournament game being watched).
@@ -672,6 +722,7 @@ pub fn setup_start(state: State<'_, AppState>, board_id: String, setup: Setup, s
     interrupt(inner, &mut s);
     crate::lan::drop_link(inner, &mut s, "the other player left the game");
     s.chat.clear();
+    s.training = Training::default();
     s.clock = time_control.map(|tc| Clock::new(tc, rules.n_teams()));
     s.game = Game::from_position(rules, pos);
     s.seats = seats;
@@ -827,6 +878,7 @@ pub fn puzzle_load(state: State<'_, AppState>, id: i64) -> Res<GameView> {
     interrupt(inner, &mut s);
     crate::lan::drop_link(inner, &mut s, "the other player left the game");
     s.chat.clear();
+    s.training = Training::default();
     s.clock = None;
     s.trainer = None;
     s.seats = vec![Seat { human: true, engine: None, remote: None }; rules.n_teams()];
@@ -850,7 +902,29 @@ pub async fn puzzle_attempt(state: State<'_, AppState>, id: i64, uci: String) ->
         let p = lock(&inner.db).puzzles().into_iter().find(|p| p.id == id).ok_or("puzzle not found")?;
         let rules = inner.rules_for(&p.board_id)?;
         let attempt = crate::learn::check_attempt(&rules, &p, &uci, &mut EngineHost::default())?;
-        lock(&inner.db).puzzle_result(id, attempt.correct)?;
+        {
+            let db = lock(&inner.db);
+            db.puzzle_result(id, attempt.correct)?;
+            // Spaced repetition: a miss schedules the puzzle again; a hit on a
+            // scheduled puzzle pushes it further out.
+            let item = id.to_string();
+            let now = crate::chat::now_secs() as i64;
+            match db.srs_get("puzzle", &item) {
+                Some(mut c) => {
+                    c.review(attempt.correct, now);
+                    db.srs_put(&c)?;
+                }
+                None if !attempt.correct => {
+                    let mut c = crate::training::Card::new("puzzle", &item, now);
+                    c.review(false, now);
+                    db.srs_put(&c)?;
+                }
+                None => {}
+            }
+        }
+        if attempt.correct {
+            daily_bump(&inner, "puzzles");
+        }
         let mut s = lock(&inner.session);
         if attempt.correct && s.game.positions[0].hash == from_fen(&rules, &p.fen)?.hash && s.game.cursor == 0 {
             s.game.play_uci(&uci)?;
@@ -888,17 +962,19 @@ fn book_lines(inner: &Inner, g: &Game) -> Vec<(String, i64, i64)> {
 
 /// Start drilling your repertoire as `team` (standard chess).
 #[tauri::command]
-pub fn trainer_start(state: State<'_, AppState>, team: u8) -> Res<GameView> {
+pub fn trainer_start(state: State<'_, AppState>, team: u8, source: Option<String>) -> Res<GameView> {
     let inner = &state.0;
     let rules = inner.rules_for("standard")?;
     let mut s = lock(&inner.session);
     interrupt(inner, &mut s);
     crate::lan::drop_link(inner, &mut s, "the other player left the game");
     s.chat.clear();
+    s.training = Training::default();
     s.clock = None;
     s.seats = vec![Seat { human: true, engine: None, remote: None }; 2];
     s.game = Game::new(rules);
     s.trainer = Some(team.min(1));
+    s.training.repertoire = source.as_deref() == Some("repertoire");
     s.recorded = true;
     Ok(game_view(&s))
 }
@@ -911,10 +987,30 @@ pub fn trainer_move(state: State<'_, AppState>, uci: String) -> Res<TrainerMove>
     if s.trainer != Some(s.game.current().side) {
         return Err("it is not your move in the trainer".into());
     }
-    let known = book_lines(inner, &s.game);
+    let team = s.game.current().side;
+    let known = if s.training.repertoire { rep_lines(inner, &s.game, team) } else { book_lines(inner, &s.game) };
+    let fen = to_fen(&s.game.rules, s.game.current());
     s.game.play_uci(&uci)?;
     let played = s.game.moves.last().map(|m| m.san.clone()).unwrap_or_default();
     let in_book = known.iter().any(|(san, _, _)| *san == played);
+    if in_book {
+        s.training.trainer_hits += 1;
+        if s.training.trainer_hits == 5 {
+            daily_bump(inner, "opening");
+        }
+    } else if !known.is_empty() && !s.training.repertoire {
+        // A wrong turn in your book becomes a spaced-repetition card.
+        if let Some(fen) = fen {
+            let item = format!("{}|{}", fen, team);
+            let db = lock(&inner.db);
+            if db.srs_get("opening", &item).is_none() {
+                let now = crate::chat::now_secs() as i64;
+                let mut c = crate::training::Card::new("opening", &item, now);
+                c.review(false, now);
+                db.srs_put(&c)?;
+            }
+        }
+    }
     Ok(TrainerMove { view: game_view(&s), in_book, known })
 }
 
@@ -933,6 +1029,16 @@ pub fn trainer_reply(state: State<'_, AppState>) -> Res<TrainerReply> {
     let Some(me) = s.trainer else { return Err("the opening trainer is not running".into()) };
     if s.game.current().side == me || s.game.outcome() != Outcome::Ongoing {
         return Ok(TrainerReply { view: game_view(&s), out_of_book: false });
+    }
+    // From your repertoire when practising it (any stored reply), else from your book.
+    if s.training.repertoire {
+        let pos = s.game.current().hash;
+        let replies = lock(&inner.db).rep_moves(me, pos);
+        if !replies.is_empty() {
+            let pick = &replies[(Rng::from_time().next_u64() % replies.len() as u64) as usize].0;
+            s.game.play_uci(pick)?;
+            return Ok(TrainerReply { view: game_view(&s), out_of_book: false });
+        }
     }
     let input = search_input(&s.game);
     match book_pick(inner, &input) {
@@ -1009,10 +1115,12 @@ pub fn endgame_start(state: State<'_, AppState>, kind: String, index: usize) -> 
     interrupt(inner, &mut s);
     crate::lan::drop_link(inner, &mut s, "the other player left the game");
     s.chat.clear();
+    s.training = Training::default();
     s.clock = None;
     s.trainer = None;
     s.seats = vec![Seat { human: true, engine: None, remote: None }, Seat { human: false, engine: Some(defender), remote: None }];
     s.game = Game::from_position(rules, pos);
+    s.training.endgame = true;
     s.recorded = true;
     Ok(game_view(&s))
 }
@@ -1087,6 +1195,7 @@ pub fn new_game(state: State<'_, AppState>, board_id: String, seats: Vec<Seat>, 
     interrupt(inner, &mut s);
     crate::lan::drop_link(inner, &mut s, "the other player left the game");
     s.chat.clear();
+    s.training = Training::default();
     s.clock = time_control.map(|tc| Clock::new(tc, rules.n_teams()));
     s.trainer = None;
     s.game = Game::new(rules);
@@ -1147,6 +1256,7 @@ pub(crate) fn play_local(inner: &Inner, uci: &str, god_override: bool) -> Res<Ga
     crate::lan::local_move(inner, &mut s, ply, uci);
     s.recorded = false;
     maybe_record(inner, &mut s);
+    endgame_done(inner, &mut s);
     persist_last(inner, &s);
     Ok(game_view(&s))
 }
@@ -1249,6 +1359,7 @@ pub async fn engine_move(state: State<'_, AppState>) -> Res<EngineMoveResult> {
         }
         s.recorded = false;
         maybe_record(&inner, &mut s);
+        endgame_done(&inner, &mut s);
         persist_last(&inner, &s);
         let banter = if decision.resign { vec![] } else { banter_lines(&inner, &mut s, side, &decision) };
         Ok(EngineMoveResult { view: game_view(&s), decision: Some(decision), applied: true, banter })
@@ -1310,6 +1421,7 @@ pub fn resign(state: State<'_, AppState>, team: u8) -> GameView {
         }
         s.recorded = false;
         maybe_record(inner, &mut s);
+        endgame_done(inner, &mut s);
     }
     game_view(&s)
 }
@@ -1732,6 +1844,7 @@ pub fn continue_last(state: State<'_, AppState>) -> Res<GameView> {
     interrupt(inner, &mut s);
     crate::lan::drop_link(inner, &mut s, "the other player left the game");
     s.chat.clear();
+    s.training = Training::default();
     s.clock = None;
     s.trainer = None;
     s.seats = l.seats;
@@ -1798,6 +1911,7 @@ fn load_into_session(inner: &Inner, game: Game) -> GameView {
     interrupt(inner, &mut s);
     crate::lan::drop_link(inner, &mut s, "the other player left the game");
     s.chat.clear();
+    s.training = Training::default();
     s.clock = None;
     s.trainer = None;
     s.seats = vec![Seat { human: true, engine: None, remote: None }; game.rules.n_teams()];
@@ -2046,7 +2160,7 @@ pub fn read_svg(path: String) -> Res<String> {
     Ok(crate::mods::sanitize_svg(&text))
 }
 
-const SETTING_KEYS: [&str; 9] = ["updateEnabled", "updateRepo", "pruneCap", "ui", "lanEnabled", "chatSave", "banter", "llmEndpoint", "llmModel"];
+const SETTING_KEYS: [&str; 10] = ["updateEnabled", "updateRepo", "pruneCap", "ui", "lanEnabled", "chatSave", "banter", "llmEndpoint", "llmModel", "tzOffset"];
 
 #[tauri::command]
 pub fn settings_get(state: State<'_, AppState>) -> HashMap<String, String> {
@@ -2061,6 +2175,9 @@ pub fn settings_set(state: State<'_, AppState>, key: String, value: String) -> R
     }
     if key == "pruneCap" && value.parse::<u32>().map(|v| v < 10).unwrap_or(true) {
         return Err("pruneCap must be a number >= 10".into());
+    }
+    if key == "tzOffset" && value.parse::<i64>().map(|v| !(-900..=900).contains(&v)).unwrap_or(true) {
+        return Err("tzOffset must be minutes between -900 and 900".into());
     }
     if key == "llmEndpoint" && !value.is_empty() {
         crate::llm::check_endpoint(&value)?;
@@ -2078,6 +2195,412 @@ pub fn settings_set(state: State<'_, AppState>, key: String, value: String) -> R
         crate::lan::leave(&state.0, "the other player left the game");
     }
     Ok(())
+}
+
+// ---- training: daily plan, spaced repetition, guess the move, calculate, veil, repertoire ----
+
+/// Today's day number in the user's timezone (offset sent by the UI at start).
+fn today(inner: &Inner) -> i64 {
+    let tz = lock(&inner.db).get("tzOffset").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+    crate::training::local_day(crate::chat::now_secs() as i64, tz)
+}
+
+fn daily_bump(inner: &Inner, kind: &str) {
+    let day = today(inner);
+    if let Err(e) = lock(&inner.db).daily_add(day, kind) {
+        eprintln!("daily plan: {}", e);
+    }
+}
+
+/// A guided endgame that has ended counts once for today's plan.
+fn endgame_done(inner: &Inner, s: &mut Session) {
+    if s.training.endgame && !s.training.counted && s.game.outcome() != Outcome::Ongoing {
+        s.training.counted = true;
+        daily_bump(inner, "endgame");
+    }
+}
+
+fn rep_lines(inner: &Inner, g: &Game, side: u8) -> Vec<(String, i64, i64)> {
+    lock(&inner.db).rep_moves(side, g.current().hash).into_iter().map(|(_, san, _)| (san, 0, 0)).collect()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyStatus {
+    today: crate::training::DayProgress,
+    goals: [u32; 3],
+    done: bool,
+    streak: u32,
+    best_streak: u32,
+    /// Spaced-repetition cards due now / in total.
+    due: usize,
+    cards: i64,
+    /// Suggestions: a puzzle to do, an opening card due, an endgame for today.
+    puzzle: Option<i64>,
+    opening: Option<String>,
+    endgame: &'static str,
+}
+
+#[tauri::command]
+pub fn daily_status(state: State<'_, AppState>) -> DailyStatus {
+    let inner = &state.0;
+    let day = today(inner);
+    let db = lock(&inner.db);
+    let now = crate::chat::now_secs() as i64;
+    let (due, cards) = db.srs_due(now, 200);
+    let complete = db.daily_complete_days();
+    let progress = db.daily_get(day);
+    let puzzle = due.iter().find(|c| c.kind == "puzzle").and_then(|c| c.item.parse().ok()).or_else(|| db.puzzles().iter().find(|p| !p.solved).map(|p| p.id));
+    let kinds: Vec<&'static str> = crate::learn::ENDGAMES.iter().map(|(k, _)| *k).collect();
+    DailyStatus {
+        done: progress.complete(),
+        today: progress,
+        goals: [crate::training::GOAL_PUZZLES, crate::training::GOAL_OPENING, crate::training::GOAL_ENDGAME],
+        streak: crate::training::streak(&complete, day),
+        best_streak: crate::training::best_streak(&complete),
+        due: due.len(),
+        cards,
+        puzzle,
+        opening: due.iter().find(|c| c.kind == "opening").map(|c| c.item.clone()),
+        endgame: kinds[(day.rem_euclid(kinds.len() as i64)) as usize],
+    }
+}
+
+#[tauri::command]
+pub fn srs_due_list(state: State<'_, AppState>) -> Vec<crate::training::Card> {
+    lock(&state.0.db).srs_due(crate::chat::now_secs() as i64, 50).0
+}
+
+fn parse_opening_item(item: &str) -> Res<(String, u8)> {
+    let (fen, team) = item.rsplit_once('|').ok_or("unknown card")?;
+    Ok((fen.to_string(), team.parse::<u8>().map_err(|_| "unknown card")?.min(1)))
+}
+
+/// Load an opening card: the position where you left your book; you play `team`.
+#[tauri::command]
+pub fn srs_opening_load(state: State<'_, AppState>, item: String) -> Res<GameView> {
+    let inner = &state.0;
+    let (fen, _) = parse_opening_item(&item)?;
+    let rules = inner.rules_for("standard")?;
+    let pos = from_fen(&rules, &fen)?;
+    let mut s = lock(&inner.session);
+    interrupt(inner, &mut s);
+    crate::lan::drop_link(inner, &mut s, "the other player left the game");
+    s.chat.clear();
+    s.training = Training::default();
+    s.clock = None;
+    s.trainer = None;
+    s.seats = vec![Seat { human: true, engine: None, remote: None }; 2];
+    s.game = Game::from_position(rules, pos);
+    s.training.drill = Some(item);
+    s.recorded = true;
+    Ok(game_view(&s))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrillResult {
+    correct: bool,
+    /// Your book moves at the position (SAN).
+    book: Vec<String>,
+    view: GameView,
+}
+
+/// Answer an opening card: any move from your book counts.
+#[tauri::command]
+pub fn srs_opening_attempt(state: State<'_, AppState>, uci: String) -> Res<DrillResult> {
+    let inner = &state.0;
+    let mut s = lock(&inner.session);
+    let item = s.training.drill.clone().ok_or("there is no card being drilled")?;
+    if s.game.cursor != 0 {
+        return Err("there is no card being drilled".into());
+    }
+    let book: Vec<String> = book_lines(inner, &s.game).into_iter().map(|(san, _, _)| san).collect();
+    let r = s.game.rules.clone();
+    let pos = *s.game.current();
+    let legal = r.legal_moves(&pos);
+    let mv = legal.iter().copied().find(|&m| r.uci(m) == uci).ok_or_else(|| format!("illegal move {}", uci))?;
+    let correct = book.contains(&san(&r, &pos, mv, &legal));
+    {
+        let db = lock(&inner.db);
+        let now = crate::chat::now_secs() as i64;
+        let mut c = db.srs_get("opening", &item).unwrap_or_else(|| crate::training::Card::new("opening", &item, now));
+        c.review(correct, now);
+        db.srs_put(&c)?;
+    }
+    if correct {
+        s.game.play_uci(&uci)?;
+        daily_bump(inner, "opening");
+    }
+    Ok(DrillResult { correct, book, view: game_view(&s) })
+}
+
+/// A stored standard game, replayed (by id, or a random one with enough moves).
+fn pick_game(inner: &Inner, id: Option<i64>, min_plies: i64) -> Res<(Game, String, String)> {
+    let rules = inner.rules_for("standard")?;
+    let pgn = match id {
+        Some(id) => lock(&inner.db).game_pgn(id).ok_or("game not found")?,
+        None => lock(&inner.db).random_game(min_plies).map(|(_, p)| p).ok_or("there is no stored game long enough")?,
+    };
+    let parsed = crate::core::pgn::parse_pgn(&pgn);
+    let pg = parsed.first().ok_or("game not found")?;
+    let g = crate::core::pgn::replay(rules, pg)?;
+    let tag = |k: &str| pg.tags.iter().find(|(t, _)| t == k).map(|(_, v)| v.clone()).unwrap_or_default();
+    Ok((g, tag("White"), tag("Black")))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuessView {
+    view: GameView,
+    side: u8,
+    score: u32,
+    max: u32,
+    idx: usize,
+    total: usize,
+    white: String,
+    black: String,
+    /// The last guess (none right after starting).
+    last: Option<GuessLast>,
+    done: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuessLast {
+    yours: String,
+    real: String,
+    best: Option<String>,
+    points: u32,
+}
+
+/// Play the game's own moves until it is `side`'s turn (or the game ends).
+fn guess_advance(s: &mut Session) -> Res<()> {
+    let Some(g) = s.training.guess.as_mut() else { return Ok(()) };
+    while g.idx < g.moves.len() && s.game.current().side != g.side {
+        s.game.play_uci(&g.moves[g.idx])?;
+        g.idx += 1;
+    }
+    Ok(())
+}
+
+fn guess_view(s: &Session, last: Option<GuessLast>) -> GuessView {
+    let g = s.training.guess.as_ref().expect("guess running");
+    GuessView { view: game_view(s), side: g.side, score: g.score, max: g.max, idx: g.idx, total: g.moves.len(), white: g.white.clone(), black: g.black.clone(), last, done: g.idx >= g.moves.len() }
+}
+
+/// Guess the move: replay a stored game; at each of `side`'s turns you guess.
+#[tauri::command]
+pub fn guess_start(state: State<'_, AppState>, game_id: Option<i64>, side: u8) -> Res<GuessView> {
+    let inner = &state.0;
+    let (full, white, black) = pick_game(inner, game_id, 20)?;
+    let mut s = lock(&inner.session);
+    interrupt(inner, &mut s);
+    crate::lan::drop_link(inner, &mut s, "the other player left the game");
+    s.chat.clear();
+    s.training = Training::default();
+    s.clock = None;
+    s.trainer = None;
+    s.seats = vec![Seat { human: true, engine: None, remote: None }; 2];
+    s.game = Game::from_position(full.rules.clone(), full.positions[0]);
+    s.recorded = true;
+    s.training.guess = Some(GuessState { moves: full.moves.iter().map(|m| m.uci.clone()).collect(), side: side.min(1), idx: 0, score: 0, max: 0, white, black });
+    guess_advance(&mut s)?;
+    Ok(guess_view(&s, None))
+}
+
+#[tauri::command]
+pub async fn guess_move(state: State<'_, AppState>, uci: String) -> Res<GuessView> {
+    let inner = state.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (input, real) = {
+            let s = lock(&inner.session);
+            let g = s.training.guess.as_ref().ok_or("guess the move is not running")?;
+            if g.idx >= g.moves.len() || s.game.current().side != g.side || !s.game.at_tip() {
+                return Err("it is not your turn to guess".to_string());
+            }
+            (search_input(&s.game), g.moves[g.idx].clone())
+        };
+        let r = input.rules.clone();
+        let legal = r.legal_moves(&input.pos);
+        let to_san = |u: &str| legal.iter().copied().find(|&m| r.uci(m) == u).map(|m| san(&r, &input.pos, m, &legal));
+        let yours = to_san(&uci).ok_or_else(|| format!("illegal move {}", uci))?;
+        let mut spec = default_engine();
+        spec.move_time_ms = 300;
+        let best = EngineHost::default().think(&spec, &input, true, None).ok().map(|d| d.uci);
+        let points = crate::training::guess_points(&uci, &real, best.as_deref());
+        let last = GuessLast { yours, real: to_san(&real).unwrap_or_default(), best: best.as_deref().and_then(to_san), points };
+        let mut s = lock(&inner.session);
+        let g = s.training.guess.as_mut().ok_or("guess the move is not running")?;
+        g.score += points;
+        g.max += 2;
+        g.idx += 1;
+        s.game.play_uci(&real)?;
+        guess_advance(&mut s)?;
+        Ok(guess_view(&s, Some(last)))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalcView {
+    view: GameView,
+    /// The moves to play in your head (SAN), from the frozen position.
+    line: Vec<String>,
+    /// Who moves after the line.
+    to_move: u8,
+}
+
+/// Calculate 3 moves: a frozen position from a stored game and the next three
+/// moves as text; find the best move in the final position without seeing it.
+#[tauri::command]
+pub fn calc_start(state: State<'_, AppState>) -> Res<CalcView> {
+    let inner = &state.0;
+    for _ in 0..8 {
+        let (full, _, _) = pick_game(inner, None, 20)?;
+        let n = full.moves.len();
+        if n < 16 {
+            continue;
+        }
+        let k = 8 + (Rng::from_time().next_u64() as usize % (n - 12));
+        let final_pos = full.positions[k + 3];
+        let tail = Game::from_position(full.rules.clone(), final_pos);
+        if tail.outcome() != Outcome::Ongoing || tail.legal().is_empty() {
+            continue;
+        }
+        let line: Vec<String> = full.moves[k..k + 3].iter().map(|m| m.san.clone()).collect();
+        let ucis: Vec<String> = full.moves[k..k + 3].iter().map(|m| m.uci.clone()).collect();
+        let history = full.positions[..=k + 3].iter().map(|p| p.hash).collect();
+        let mut s = lock(&inner.session);
+        interrupt(inner, &mut s);
+        crate::lan::drop_link(inner, &mut s, "the other player left the game");
+        s.chat.clear();
+        s.training = Training::default();
+        s.clock = None;
+        s.trainer = None;
+        s.seats = vec![Seat { human: true, engine: None, remote: None }; 2];
+        s.game = Game::from_position(full.rules.clone(), full.positions[k]);
+        s.recorded = true;
+        s.training.calc = Some(CalcState { line: ucis, final_pos, history });
+        return Ok(CalcView { view: game_view(&s), line, to_move: final_pos.side });
+    }
+    Err("there is no stored game long enough".into())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalcResult {
+    points: u32,
+    yours: String,
+    best: String,
+    /// Moves within 60 centipawns of the best (SAN, up to three).
+    good: Vec<String>,
+    /// The board now shows the line played out.
+    view: GameView,
+}
+
+#[tauri::command]
+pub async fn calc_answer(state: State<'_, AppState>, answer: String) -> Res<CalcResult> {
+    let inner = state.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (rules, pos, history) = {
+            let s = lock(&inner.session);
+            let c = s.training.calc.as_ref().ok_or("calculate is not running")?;
+            (s.game.rules.clone(), c.final_pos, c.history.clone())
+        };
+        let legal = rules.legal_moves(&pos);
+        let clean = |x: &str| x.trim().trim_end_matches(['+', '#', '!', '?']).to_string();
+        let mv = legal
+            .iter()
+            .copied()
+            .find(|&m| rules.uci(m) == answer.trim() || clean(&san(&rules, &pos, m, &legal)) == clean(&answer))
+            .ok_or_else(|| format!("illegal move {}", answer.trim()))?;
+        let input = SearchInput { rules: rules.clone(), pos, history, start_fen: None, moves: vec![] };
+        let mut spec = default_engine();
+        spec.move_time_ms = 600;
+        let d = EngineHost::default().think(&spec, &input, true, None)?;
+        let ranked: Vec<(String, i32)> = d.ranked.iter().map(|m| (m.uci.clone(), m.score)).collect();
+        let to_san = |u: &str| legal.iter().copied().find(|&m| rules.uci(m) == u).map(|m| san(&rules, &pos, m, &legal)).unwrap_or_default();
+        let points = crate::training::calc_points(&rules.uci(mv), &ranked);
+        let top = ranked.first().map(|r| r.1).unwrap_or(0);
+        let good = ranked.iter().filter(|(_, s)| top - s <= 60).take(3).map(|(u, _)| to_san(u)).collect();
+        let mut s = lock(&inner.session);
+        let c = s.training.calc.take().ok_or("calculate is not running")?;
+        for u in &c.line {
+            s.game.play_uci(u)?;
+        }
+        Ok(CalcResult { points, yours: san(&rules, &pos, mv, &legal), best: ranked.first().map(|r| to_san(&r.0)).unwrap_or_default(), good, view: game_view(&s) })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Board visibility for training: "off", "ghost" (pieces without identity) or "blind".
+#[tauri::command]
+pub fn set_veil(state: State<'_, AppState>, mode: crate::training::Veil) -> GameView {
+    let mut s = lock(&state.0.session);
+    s.veil = mode;
+    game_view(&s)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepMove {
+    uci: String,
+    san: String,
+    note: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepView {
+    /// Your stored moves at the current position.
+    here: Vec<RepMove>,
+    /// Moves in this repertoire.
+    total: i64,
+    /// The move that led here (can be added), if any.
+    last: Option<String>,
+}
+
+fn rep_view(inner: &Inner, s: &Session, side: u8) -> RepView {
+    let db = lock(&inner.db);
+    let g = &s.game;
+    RepView {
+        here: db.rep_moves(side, g.current().hash).into_iter().map(|(uci, san, note)| RepMove { uci, san, note }).collect(),
+        total: db.rep_count(side),
+        last: (g.cursor > 0).then(|| g.moves[g.cursor - 1].san.clone()),
+    }
+}
+
+/// Add the move that led to the board position to your repertoire for `side`.
+#[tauri::command]
+pub fn rep_add(state: State<'_, AppState>, side: u8, note: String) -> Res<RepView> {
+    let inner = &state.0;
+    let s = lock(&inner.session);
+    if !s.game.rules.standard {
+        return Err("the repertoire is for standard chess".into());
+    }
+    let k = s.game.cursor.checked_sub(1).ok_or("play or select the move to add first")?;
+    let m = &s.game.moves[k];
+    let note: String = note.chars().filter(|c| !c.is_control()).take(200).collect();
+    lock(&inner.db).rep_add(side.min(1), s.game.positions[k].hash, &m.uci, &m.san, note.trim())?;
+    Ok(rep_view(inner, &s, side.min(1)))
+}
+
+#[tauri::command]
+pub fn rep_here(state: State<'_, AppState>, side: u8) -> RepView {
+    let s = lock(&state.0.session);
+    rep_view(&state.0, &s, side.min(1))
+}
+
+#[tauri::command]
+pub fn rep_delete(state: State<'_, AppState>, side: u8, uci: String) -> Res<RepView> {
+    let inner = &state.0;
+    let s = lock(&inner.session);
+    lock(&inner.db).rep_delete(side.min(1), s.game.current().hash, &uci)?;
+    Ok(rep_view(inner, &s, side.min(1)))
 }
 
 // ---- your rating and weakness map (profile.rs) ----

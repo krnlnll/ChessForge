@@ -24,6 +24,15 @@ export interface EngineSpec {
 
 export interface Seat { human: boolean; engine?: EngineSpec | null; /** LAN opponent's name (set by the core only). */ remote?: string | null }
 
+export type Veil = "off" | "ghost" | "blind";
+export interface SrsCard { kind: "puzzle" | "opening"; item: string; ease: number; intervalDays: number; due: number; reps: number; lapses: number }
+export interface DailyStatus { today: { puzzles: number; opening: number; endgame: number }; goals: [number, number, number]; done: boolean; streak: number; bestStreak: number; due: number; cards: number; puzzle: number | null; opening: string | null; endgame: string }
+export interface DrillResult { correct: boolean; book: string[]; view: GameView }
+export interface GuessView { view: GameView; side: number; score: number; max: number; idx: number; total: number; white: string; black: string; last: { yours: string; real: string; best: string | null; points: number } | null; done: boolean }
+export interface CalcView { view: GameView; line: string[]; toMove: number }
+export interface CalcResult { points: number; yours: string; best: string; good: string[]; view: GameView }
+export interface RepView { here: { uci: string; san: string; note: string }[]; total: number; last: string | null }
+
 export interface RatingPoint { ts: number; rating: number; opponent: string; opponentElo: number; score: number }
 export interface MyRating { rating: number | null; games: number; provisional: boolean; performance20: number | null; history: RatingPoint[]; unrated: number; wins: number; draws: number; losses: number }
 export interface PhaseStat { phase: string; moves: number; avgLoss: number; errors: number; per10: number }
@@ -227,7 +236,7 @@ export const api = {
   puzzlesList: () => invoke<Puzzle[]>("puzzles_list"),
   puzzleLoad: (id: number) => invoke<GameView>("puzzle_load", { id }),
   puzzleAttempt: (id: number, uci: string) => invoke<{ attempt: PuzzleAttempt; view: GameView }>("puzzle_attempt", { id, uci }),
-  trainerStart: (team: number) => invoke<GameView>("trainer_start", { team }),
+  trainerStart: (team: number, source: "book" | "repertoire" = "book") => invoke<GameView>("trainer_start", { team, source }),
   trainerMove: (uci: string) => invoke<TrainerMove>("trainer_move", { uci }),
   trainerReply: () => invoke<{ view: GameView; outOfBook: boolean }>("trainer_reply"),
   explainPly: (ply: number) => invoke<Note[]>("explain_ply", { ply }),
@@ -264,6 +273,18 @@ export const api = {
   settingsSet: (key: string, value: string) => invoke<void>("settings_set", { key, value }),
   roundtableCouncil: (voices: string[], msEach: number) => invoke<RtLine[]>("roundtable_council", { voices, msEach }),
   roundtableStop: () => invoke<void>("roundtable_stop"),
+  dailyStatus: () => invoke<DailyStatus>("daily_status"),
+  srsDueList: () => invoke<SrsCard[]>("srs_due_list"),
+  srsOpeningLoad: (item: string) => invoke<GameView>("srs_opening_load", { item }),
+  srsOpeningAttempt: (uci: string) => invoke<DrillResult>("srs_opening_attempt", { uci }),
+  guessStart: (gameId: number | null, side: number) => invoke<GuessView>("guess_start", { gameId, side }),
+  guessMove: (uci: string) => invoke<GuessView>("guess_move", { uci }),
+  calcStart: () => invoke<CalcView>("calc_start"),
+  calcAnswer: (answer: string) => invoke<CalcResult>("calc_answer", { answer }),
+  setVeil: (mode: Veil) => invoke<GameView>("set_veil", { mode }),
+  repAdd: (side: number, note: string) => invoke<RepView>("rep_add", { side, note }),
+  repHere: (side: number) => invoke<RepView>("rep_here", { side }),
+  repDelete: (side: number, uci: string) => invoke<RepView>("rep_delete", { side, uci }),
   profileRating: () => invoke<MyRating>("profile_rating"),
   profileWeakness: () => invoke<Weakness>("profile_weakness"),
   profileAnalyze: (maxGames: number) => invoke<Weakness>("profile_analyze", { maxGames }),

@@ -565,3 +565,16 @@ h4.sub { font-size: var(--fs-1); text-transform: uppercase; letter-spacing: .06e
 .lan-bar { gap: var(--sp-2); }
 .lan-bar p { margin: 0; display: flex; align-items: center; gap: var(--sp-2); }
 .lan-offer { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+
+/* ---- training ---- */
+.ghost-piece { stroke-width: 3; }
+.streak { display: inline-flex; align-items: center; gap: 4px; }
+.daily li, .srs li { display: flex; align-items: center; gap: var(--sp-2); }
+.daily li.done { color: var(--text-dim); }
+.coords-board { display: grid; grid-template-columns: repeat(8, 1fr); width: min(100%, 240px); aspect-ratio: 1; border: 1px solid var(--panel-border); border-radius: var(--r-sm); overflow: hidden; }
+.coords-sq { border: 0; padding: 0; background: var(--sq-light); cursor: pointer; }
+.coords-sq.dark { background: var(--sq-dark, var(--g-400)); }
+.coords-sq:disabled { cursor: default; }
+.coords-sq:not(:disabled):hover { box-shadow: inset 0 0 0 2px var(--accent); }
+.coords-ask { font-weight: 600; }
+.calc-line { font-family: var(--mono); font-size: 1.05rem; }

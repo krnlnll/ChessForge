@@ -224,3 +224,66 @@ Each section below was built, tested and exercised live (CDP-driven app windows)
 - Spectators don't receive the players' chat.
 - A spectator who joins after the game ended sees the final position but not how it ended (resignation, time).
 - Tested on one PC with three windows, not on separate machines.
+
+---
+
+## Training — spaced repetition, guess the move, visualization, daily plan, repertoire
+
+**Files:**
+- New: `src-tauri/src/training.rs` (cards, daily plan, streaks, scoring, veil).
+- `data.rs`: tables `srs`, `daily`, `repertoire`, and `random_game`.
+- `app.rs`:
+  - commands `daily_status`, `srs_due_list`, `srs_opening_load/attempt`, `guess_start/move`, `calc_start/answer`, `set_veil`, `rep_add/here/delete`;
+  - `trainer_start(source)`, per-game `Training` state, and hooks in puzzles, the trainer, endgames and resign;
+  - setting `tzOffset`, so "today" is your local day.
+- `core`: none.
+- UI: `ui/training.tsx` (new), `learn.tsx`, `App.tsx`, `Board.tsx` (ghost discs), `api.ts`, `i18n.ts` ("illegal move X" is now translated), styles, locales.
+
+**What it does (all scoring, scheduling and visibility in Rust):**
+- **Spaced repetition:** a small SM-2 variant.
+  - A missed puzzle, or a wrong turn in your opening book, becomes a card.
+  - A miss brings it back in 10 min; right answers push it to 1 day, then 3, then × ease.
+  - Opening cards are drilled on the position; any move from your book counts.
+- **Daily plan and streak:** 2 puzzles + 1 opening (5 in-book trainer moves, or a correct card) + 1 endgame (one that ends).
+  - It uses your local calendar day.
+  - The streak counts complete days and survives until today ends. The best streak is kept.
+  - Each row has a "Go" button.
+- **Guess the move:** replays a random stored game.
+  - You guess each move of one side: 2 points for the real move, 1 for the engine's choice (0.3 s search).
+  - Then the real move is played.
+- **Calculate 3 moves:** a frozen position from a stored game plus the next 3 moves as text.
+  - You type the best move of the final position (SAN or UCI).
+  - It is graded against a 0.6 s engine ranking: best = 2, within 60 cp = 1. Then the line is played out on the board.
+- **Visualization:**
+  - **Ghost pieces** keep only the team colour; **blindfold** hides every piece and the FEN. The core sends the hidden view.
+  - Engine arrows are hidden while veiled.
+  - A 30-second **coordinates game** (click the named square, either orientation, best score kept).
+- **Your repertoire:**
+  - Add the move on the board to your White or Black repertoire, with a note; list or remove the moves at the current position.
+  - **Practise:** your moves must match, and replies come from your repertoire (falling back to your book).
+
+**Verified**
+- Rust:
+  - `training::cards_grow_on_success_and_come_back_after_a_miss`;
+  - `local_days_and_streaks` (UTC−3 at 02:00 UTC is still yesterday; broken and alive streaks; best streak);
+  - `guess_and_calc_scoring`;
+  - `data::training_tables_round_trip` (due cards, the daily plan completing a day, rejecting a bad task name, repertoire add/note/delete per side).
+  - All 86 Rust tests pass.
+- Live (window A):
+  - The plan started at 0/2, 0/1, 0/1.
+  - Puzzle solved: 2/2.
+  - Trainer: playing h4 against a book of "e4 Nc3 c4 d4 d3 Na3 f3" created a card. Drilling it: a3 ✗ (the book was shown), e4 ✓, opening 1/1.
+  - An endgame from the plan, resigned: 1/1. The day was complete, with a streak of 1.
+  - Guess (UI): "Nc3: en la partida fue c4; el motor prefería c4", 0/6 after three guesses.
+  - Calculate (UI): the line "Qb5 Na7 Qa6", then "¡Nc6 es la mejor jugada!".
+  - Ghost: 32 discs. Blindfold: 0 pieces drawn and the FEN hidden.
+  - Coordinates: 3✓ 1✗.
+  - Repertoire: 1.e4 e5 stored. Practising as White, e4 was "En tu libro" and the reply e5 came from the repertoire; d4 was reported as outside it.
+  - No console errors.
+- Screenshots: `s2f-daily.png`, `s2f-guess.png`, `s2f-calc.png`, `s2f-ghost.png`, `s2f-repertoire.png`.
+
+**Honest notes:**
+- Guess and Calculate need stored games of 20+ plies; your imported or played games are used.
+- Engine judgements come from short searches.
+- In the live test the "wrong" puzzle answer was as good as the solution, so it counted as solved. The card path for a real miss is covered by the Rust tests, not live.
+- The practice card still says "libro" when practising the repertoire.

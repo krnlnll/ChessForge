@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Activity, Cpu, Database, GraduationCap, Moon, Network, PanelLeftClose, PanelLeftOpen, Palette, Puzzle, Settings, ShieldCheck, Sun, Swords, Trophy } from "lucide-react";
-import { api, errText, newSpec, scoreText, type AnalysisView, type CatalogView, type Decision, type GameView, type LanStatus, type RtLine, type LegalView, type LicenseStatus, type MoveClass, type Note, type PieceView, type Puzzle as PuzzleData, type Review, type Seat, type TimeControl, type TournamentState } from "./api";
+import { api, errText, newSpec, scoreText, type AnalysisView, type CatalogView, type Decision, type GameView, type LanStatus, type RtLine, type Veil, type LegalView, type LicenseStatus, type MoveClass, type Note, type PieceView, type Puzzle as PuzzleData, type Review, type Seat, type TimeControl, type TournamentState } from "./api";
 import { ClockFace } from "./clock";
 import { PositionEditor } from "./editor";
 import { CLS, EndCard, ReviewCard, reviewMatches } from "./review";
@@ -11,6 +11,7 @@ import { GamesBrowser, OpeningCard } from "./data";
 import { exportGif, exportPng } from "./exporter";
 import { ChatCard } from "./chat";
 import { RoundtableCard, useRoundtableEvents } from "./roundtable";
+import { isTrain, TrainCard, type TrainActions, type TrainMode } from "./training";
 import { LanBar, LanPanel } from "./lan";
 import { Welcome } from "./welcome";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
@@ -111,7 +112,7 @@ export default function App() {
   const [premove, setPremove] = useState<string | null>(null);
   const [premoveHints, setPremoveHints] = useState<LegalView[] | null>(null);
   const [dropKind, setDropKind] = useState<string | null>(null);
-  const [learn, setLearn] = useState<LearnMode | null>(null);
+  const [learn, setLearn] = useState<LearnMode | TrainMode | null>(null);
   const [hinting, setHinting] = useState(false);
   const [notes, setNotes] = useState<Note[] | null>(null);
   const [teaching, setTeaching] = useState(false);
@@ -124,6 +125,7 @@ export default function App() {
   const [rtFeed, setRtFeedState] = useState<RtLine[]>([]);
   const [rtFocus, setRtFocus] = useState<string | null>(null);
   const [lanSt, setLanSt] = useState<LanStatus | null>(null);
+  const [veil, setVeil] = useState<Veil>("off");
   const [area, setArea] = useState({ w: 0, h: 0 });
   const busy = useRef(false);
   // Roundtable feed: council lines, engine banter and tournament banter (newest last, capped).
@@ -158,6 +160,7 @@ export default function App() {
         const [c, v, s, lic] = await Promise.all([api.catalog(), api.state(), api.settingsGet(), api.licenseStatus()]);
         setCatalog(c);
         setView(v);
+        api.settingsSet("tzOffset", String(new Date().getTimezoneOffset())).catch(() => undefined);
         setLicense(lic);
         if (s.ui) {
           try {
@@ -378,10 +381,10 @@ export default function App() {
       } catch (e) { fail(e); }
     }, 450);
   }, [fail]);
-  const startTrainer = useCallback(async (team: number) => {
+  const startTrainer = useCallback(async (team: number, repertoire = false) => {
     setDrawer(null);
     setPaused(true);
-    if (await act(api.trainerStart(team))) {
+    if (await act(api.trainerStart(team, repertoire ? "repertoire" : "book"))) {
       setLearn({ kind: "trainer", team, last: null, outOfBook: false, deviations: 0, inBook: 0 });
       if (team === 1) trainerReply();
     }
@@ -393,6 +396,32 @@ export default function App() {
       setPaused(false);
     }
   }, [act]);
+  const trainAct: TrainActions = {
+    puzzleById: async (id) => {
+      const p = (await api.puzzlesList().catch(() => [] as PuzzleData[])).find((x) => x.id === id);
+      if (p) startPuzzle(p);
+    },
+    drill: async (item) => {
+      setDrawer(null);
+      setPaused(true);
+      if (await act(api.srsOpeningLoad(item))) setLearn({ kind: "drill", item, result: null });
+    },
+    endgame: (kind) => startEndgame(kind, Math.floor(Math.random() * 3)),
+    trainer: (team, rep) => startTrainer(team, rep),
+    guess: async (side) => {
+      setDrawer(null);
+      setPaused(true);
+      try { const g = await api.guessStart(null, side); setView(g.view); setLearn({ kind: "guess", g }); } catch (e) { fail(e); }
+    },
+    calc: async () => {
+      setDrawer(null);
+      setPaused(true);
+      try { const c = await api.calcStart(); setView(c.view); setLearn({ kind: "calc", c, result: null }); } catch (e) { fail(e); }
+    },
+    veil: async (v) => {
+      try { setView(await api.setVeil(v)); setVeil(v); } catch (e) { fail(e); }
+    },
+  };
   useEffect(() => {
     const lanLive = !!view && view.outcome.type === "ongoing" && view.seats.some((s) => s.remote);
     if (!prefs.teacher || !view || view.cursor === 0 || learn?.kind === "puzzle" || lanLive) { setNotes(null); return; }
@@ -457,7 +486,8 @@ export default function App() {
   const godAllowed = !humanTurn && !seat?.remote && paused && !view.godLock;
   const trainerWaiting = learn?.kind === "trainer" && view.side !== learn.team;
   const puzzleDone = learn?.kind === "puzzle" && !!learn.result?.correct;
-  const interactive = view.outcome.type === "ongoing" && (humanTurn || godAllowed) && !trainerWaiting && !puzzleDone;
+  const interactive = view.outcome.type === "ongoing" && (humanTurn || godAllowed) && !trainerWaiting && !puzzleDone
+    && learn?.kind !== "calc" && !(learn?.kind === "guess" && learn.g.done) && !(learn?.kind === "drill" && !!learn.result);
   const lanLive = view.outcome.type === "ongoing" && view.seats.some((s) => s.remote);
 
   const fresh = analysis && analysis.hash === view.hash ? analysis : null;
@@ -470,7 +500,8 @@ export default function App() {
       marks.arrows.push({ from: a, to: b, color: "var(--mark-trail)", width: 8, opacity: 0.45 });
     }
   }
-  if (fresh && fresh.ranked.length) {
+  // Veiled boards (ghost / blindfold) hide engine marks too: arrows would give the pieces away.
+  if (fresh && fresh.ranked.length && veil === "off") {
     const best = fresh.ranked[0];
     const worst = fresh.ranked[fresh.ranked.length - 1];
     // Colour-blind mode: Okabe-Ito colours plus shape (head) and pattern (dash) and a halo.
@@ -695,6 +726,22 @@ export default function App() {
                           return r.attempt.correct;
                         } catch (e) { fail(e); return false; }
                       }
+                      if (learn?.kind === "drill") {
+                        try {
+                          const r = await api.srsOpeningAttempt(uci);
+                          setView(r.view);
+                          setLearn({ ...learn, result: r });
+                          return r.correct;
+                        } catch (e) { fail(e); return false; }
+                      }
+                      if (learn?.kind === "guess") {
+                        try {
+                          const g = await api.guessMove(uci);
+                          setView(g.view);
+                          setLearn({ kind: "guess", g });
+                          return true;
+                        } catch (e) { fail(e); return false; }
+                      }
                       if (learn?.kind === "trainer") {
                         try {
                           const r = await api.trainerMove(uci);
@@ -726,7 +773,22 @@ export default function App() {
 
         <aside className={`side${prefs.sideOpen ? "" : " closed"}`} aria-label={t("game.panel")} inert={!prefs.sideOpen}>
           {watching && <LiveCard live={live} st={tourState} onExit={() => { setWatching(false); setLive(null); }} />}
-          {learn && (
+          {learn && isTrain(learn) && (
+            <TrainCard mode={learn} onClose={() => setLearn(null)}
+              onAgain={async () => {
+                if (learn.kind === "guess") trainAct.guess(learn.g.side);
+                else if (learn.kind === "calc") trainAct.calc();
+                else {
+                  const next = (await api.srsDueList().catch(() => [])).find((c) => c.kind === "opening" && c.item !== learn.item);
+                  if (next) trainAct.drill(next.item); else setLearn(null);
+                }
+              }}
+              onAnswer={async (text) => {
+                if (learn.kind !== "calc") return;
+                try { const r = await api.calcAnswer(text); setView(r.view); setLearn({ ...learn, result: r }); } catch (e) { fail(e); }
+              }} />
+          )}
+          {learn && !isTrain(learn) && (
             <LearnCard mode={learn} hinting={hinting} onClose={() => setLearn(null)} onNextPuzzle={nextPuzzle}
               onRetry={() => learn.kind === "puzzle" && setLearn({ ...learn, result: null })}
               onShowSolution={() => learn.kind === "puzzle" && setLearn({ ...learn, reveal: true })}
@@ -793,7 +855,8 @@ export default function App() {
           timeControl={prefs.timeControl} setTimeControl={(tc) => setPrefs({ timeControl: tc })} />}
         {shown === "engines" && <EnginesPanel catalog={catalog} onChange={(engines) => setCatalog({ ...catalog, engines })} onError={fail} />}
         {shown === "tournaments" && <TournamentPanel catalog={catalog} onError={fail} onWatch={() => { setWatching(true); setDrawer(null); }} />}
-        {shown === "learn" && <LearnPanel onPuzzle={startPuzzle} onTrainer={startTrainer} onEndgame={startEndgame} teacher={prefs.teacher} setTeacher={(v) => setPrefs({ teacher: v })} onError={fail}
+        {shown === "learn" && <LearnPanel onPuzzle={startPuzzle} onTrainer={(team) => startTrainer(team)} onEndgame={startEndgame} teacher={prefs.teacher} setTeacher={(v) => setPrefs({ teacher: v })} onError={fail}
+          act={trainAct} veil={veil} view={view}
           onOpenGame={async (id, ply) => {
             try {
               await api.storedOpen(id);

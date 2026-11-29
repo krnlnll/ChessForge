@@ -14,6 +14,7 @@ pub mod review;
 pub mod llm;
 pub mod roundtable;
 pub mod tournament;
+pub mod training;
 
 use tauri::Manager;
 
@@ -84,6 +85,18 @@ pub fn run() {
             app::profile_rating,
             app::profile_weakness,
             app::profile_analyze,
+            app::daily_status,
+            app::srs_due_list,
+            app::srs_opening_load,
+            app::srs_opening_attempt,
+            app::guess_start,
+            app::guess_move,
+            app::calc_start,
+            app::calc_answer,
+            app::set_veil,
+            app::rep_add,
+            app::rep_here,
+            app::rep_delete,
             app::chat_list,
             app::chat_send,
             app::lan_status,

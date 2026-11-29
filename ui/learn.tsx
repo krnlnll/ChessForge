@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { BookOpen, Crown, GraduationCap, Lightbulb, Puzzle as PuzzleIcon, RotateCcw, SkipForward, X } from "lucide-react";
 import { ProfileCard } from "./profile";
-import { api, type EndgameHint, type Note, type PieceView, type Puzzle, type PuzzleAttempt, type TrainerMove } from "./api";
+import { DailyCard, MoreTraining, type TrainActions } from "./training";
+import { type GameView, type Veil, api, type EndgameHint, type Note, type PieceView, type Puzzle, type PuzzleAttempt, type TrainerMove } from "./api";
 import { pieceName, t, teamName } from "./i18n";
 import { ClassBadge } from "./review";
 import { Toggle } from "./ui";
@@ -26,9 +27,10 @@ export function noteText(n: Note, pieces: Map<string, PieceView>): string {
   return t(n.key, p);
 }
 
-export function LearnPanel({ onPuzzle, onTrainer, onEndgame, teacher, setTeacher, onError, onOpenGame }: {
+export function LearnPanel({ onPuzzle, onTrainer, onEndgame, teacher, setTeacher, onError, onOpenGame, act, veil, view }: {
   onPuzzle: (p: Puzzle) => void; onTrainer: (team: number) => void; onEndgame: (kind: string, index: number) => void;
   teacher: boolean; setTeacher: (v: boolean) => void; onError: (e: unknown) => void; onOpenGame: (id: number, ply: number) => void;
+  act: TrainActions; veil: Veil; view: GameView;
 }) {
   const [puzzles, setPuzzles] = useState<Puzzle[] | null>(null);
   const [scan, setScan] = useState<{ done: number; total: number } | null>(null);
@@ -43,6 +45,8 @@ export function LearnPanel({ onPuzzle, onTrainer, onEndgame, teacher, setTeacher
   const next = puzzles?.find((p) => !p.solved);
   return (
     <>
+      <DailyCard act={act} onError={onError} />
+      <hr className="divider" />
       <ProfileCard onOpenGame={onOpenGame} onError={onError} />
       <hr className="divider" />
       <div className="stack">
@@ -101,6 +105,8 @@ export function LearnPanel({ onPuzzle, onTrainer, onEndgame, teacher, setTeacher
         <Toggle label={t("learn.teacherToggle")} checked={teacher} onChange={setTeacher} />
         <p className="hint">{t("learn.teacherHint")}</p>
       </div>
+      <hr className="divider" />
+      <MoreTraining act={act} veil={veil} view={view} onError={onError} />
     </>
   );
 }

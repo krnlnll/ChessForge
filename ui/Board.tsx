@@ -337,7 +337,9 @@ export function Board({ view, pieces, art, rot, interactive, onMove, marks, coor
         const style = { transform: home(c), color, ["--pc-outline" as string]: outlineFor(color) };
         return (
           <g key={keys.get(c)} data-cell={c} className={`piece${cell!.frozen ? " frozen" : ""}${dragCell === c ? " dragging" : ""}`} style={style}>
-            {markup ? (
+            {cell!.piece === "ghost" ? (
+              <circle cx={S / 2} cy={S / 2} r={S * 0.3} className="ghost-piece" style={{ fill: color, stroke: outlineFor(color) }} />
+            ) : markup ? (
               <svg x={4} y={4} width={S - 8} height={S - 8} viewBox="0 0 100 100" dangerouslySetInnerHTML={{ __html: svgInner(markup) }} />
             ) : (
               <text x={S / 2} y={S / 2 + 14} textAnchor="middle" className="glyph">{pv?.symbol ?? "?"}</text>

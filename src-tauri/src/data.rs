@@ -200,7 +200,10 @@ impl Db {
                  best_score INTEGER, class TEXT, side INTEGER, solved INTEGER DEFAULT 0, attempts INTEGER DEFAULT 0, ts INTEGER, UNIQUE(game_id, fen));
              CREATE TABLE IF NOT EXISTS puzzle_scan (game_id INTEGER PRIMARY KEY);
              CREATE TABLE IF NOT EXISTS ratings (name TEXT PRIMARY KEY, rating REAL NOT NULL, games INTEGER NOT NULL);
-             CREATE TABLE IF NOT EXISTS rating_history (id INTEGER PRIMARY KEY, ts INTEGER, name TEXT, rating REAL);",
+             CREATE TABLE IF NOT EXISTS rating_history (id INTEGER PRIMARY KEY, ts INTEGER, name TEXT, rating REAL);
+             CREATE TABLE IF NOT EXISTS srs (kind TEXT, item TEXT, ease REAL, interval REAL, due INTEGER, reps INTEGER, lapses INTEGER, PRIMARY KEY(kind, item));
+             CREATE TABLE IF NOT EXISTS daily (day INTEGER PRIMARY KEY, puzzles INTEGER DEFAULT 0, opening INTEGER DEFAULT 0, endgame INTEGER DEFAULT 0);
+             CREATE TABLE IF NOT EXISTS repertoire (side INTEGER, pos INTEGER, mv TEXT, san TEXT, note TEXT, PRIMARY KEY(side, pos, mv));",
         )
         .map_err(|e| e.to_string())?;
         // Columns added after the first release: opening name / ECO per game.
@@ -364,6 +367,88 @@ impl Db {
             )
             .map(|n| n > 0)
             .map_err(|e| e.to_string())
+    }
+
+    // ---------- training: spaced repetition, daily plan, repertoire ----------
+
+    pub fn srs_get(&self, kind: &str, item: &str) -> Option<crate::training::Card> {
+        self.conn
+            .query_row("SELECT kind,item,ease,interval,due,reps,lapses FROM srs WHERE kind=?1 AND item=?2", [kind, item], |r| {
+                Ok(crate::training::Card { kind: r.get(0)?, item: r.get(1)?, ease: r.get(2)?, interval_days: r.get(3)?, due: r.get(4)?, reps: r.get(5)?, lapses: r.get(6)? })
+            })
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    pub fn srs_put(&self, c: &crate::training::Card) -> Result<(), String> {
+        self.conn
+            .execute("INSERT OR REPLACE INTO srs(kind,item,ease,interval,due,reps,lapses) VALUES(?1,?2,?3,?4,?5,?6,?7)", params![c.kind, c.item, c.ease, c.interval_days, c.due, c.reps, c.lapses])
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Cards due at `now`, oldest first, and how many cards exist in total.
+    pub fn srs_due(&self, now: i64, limit: i64) -> (Vec<crate::training::Card>, i64) {
+        let total = self.conn.query_row("SELECT COUNT(*) FROM srs", [], |r| r.get(0)).unwrap_or(0);
+        let Ok(mut st) = self.conn.prepare("SELECT kind,item,ease,interval,due,reps,lapses FROM srs WHERE due<=?1 ORDER BY due LIMIT ?2") else { return (vec![], total) };
+        let due = st
+            .query_map(params![now, limit], |r| Ok(crate::training::Card { kind: r.get(0)?, item: r.get(1)?, ease: r.get(2)?, interval_days: r.get(3)?, due: r.get(4)?, reps: r.get(5)?, lapses: r.get(6)? }))
+            .map(|it| it.filter_map(|x| x.ok()).collect())
+            .unwrap_or_default();
+        (due, total)
+    }
+
+    pub fn daily_add(&self, day: i64, kind: &str) -> Result<(), String> {
+        let col = match kind {
+            "puzzles" => "puzzles",
+            "opening" => "opening",
+            "endgame" => "endgame",
+            _ => return Err("unknown daily task".into()),
+        };
+        self.conn
+            .execute(&format!("INSERT INTO daily(day,{col}) VALUES(?1,1) ON CONFLICT(day) DO UPDATE SET {col}={col}+1"), [day])
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn daily_get(&self, day: i64) -> crate::training::DayProgress {
+        self.conn
+            .query_row("SELECT puzzles,opening,endgame FROM daily WHERE day=?1", [day], |r| Ok(crate::training::DayProgress { puzzles: r.get(0)?, opening: r.get(1)?, endgame: r.get(2)? }))
+            .unwrap_or_default()
+    }
+
+    /// Days on which the whole daily plan was done.
+    pub fn daily_complete_days(&self) -> Vec<i64> {
+        use crate::training::{GOAL_ENDGAME, GOAL_OPENING, GOAL_PUZZLES};
+        let Ok(mut st) = self.conn.prepare("SELECT day FROM daily WHERE puzzles>=?1 AND opening>=?2 AND endgame>=?3") else { return vec![] };
+        st.query_map(params![GOAL_PUZZLES, GOAL_OPENING, GOAL_ENDGAME], |r| r.get(0)).map(|it| it.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+    }
+
+    pub fn rep_add(&self, side: u8, pos: u64, mv: &str, san: &str, note: &str) -> Result<(), String> {
+        self.conn
+            .execute("INSERT INTO repertoire(side,pos,mv,san,note) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(side,pos,mv) DO UPDATE SET note=?5", params![side, pos as i64, mv, san, note])
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn rep_delete(&self, side: u8, pos: u64, mv: &str) -> Result<(), String> {
+        self.conn.execute("DELETE FROM repertoire WHERE side=?1 AND pos=?2 AND mv=?3", params![side, pos as i64, mv]).map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    /// Repertoire moves (uci, san, note) stored for `side` at a position.
+    pub fn rep_moves(&self, side: u8, pos: u64) -> Vec<(String, String, String)> {
+        let Ok(mut st) = self.conn.prepare("SELECT mv,san,note FROM repertoire WHERE side=?1 AND pos=?2 ORDER BY san") else { return vec![] };
+        st.query_map(params![side, pos as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map(|it| it.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+    }
+
+    pub fn rep_count(&self, side: u8) -> i64 {
+        self.conn.query_row("SELECT COUNT(*) FROM repertoire WHERE side=?1", [side], |r| r.get(0)).unwrap_or(0)
+    }
+
+    /// A random stored standard game with at least `min_plies` (id, pgn).
+    pub fn random_game(&self, min_plies: i64) -> Option<(i64, String)> {
+        self.conn.query_row("SELECT id, pgn FROM games WHERE board_id='standard' AND plies>=?1 ORDER BY RANDOM() LIMIT 1", [min_plies], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok().flatten()
     }
 
     pub fn puzzles(&self) -> Vec<Puzzle> {
@@ -613,6 +698,38 @@ mod tests {
         db.license_init().unwrap();
         assert!(db.license_verify(&key), "init is idempotent");
         assert!(db.get("license.hash").unwrap() != key);
+    }
+
+    #[test]
+    fn training_tables_round_trip() {
+        use crate::training::{streak, Card};
+        let db = Db::memory().unwrap();
+        // Spaced repetition: a missed card is due soon, a known one later.
+        let mut c = Card::new("puzzle", "3", 1_000);
+        c.review(false, 1_000);
+        db.srs_put(&c).unwrap();
+        let mut o = Card::new("opening", "fen|0", 1_000);
+        o.review(true, 1_000);
+        db.srs_put(&o).unwrap();
+        let (due, total) = db.srs_due(1_000 + 700, 10);
+        assert_eq!((due.len(), total), (1, 2));
+        assert_eq!(db.srs_get("puzzle", "3").unwrap(), c);
+        // Daily plan: two puzzles + one opening + one endgame completes the day.
+        for k in ["puzzles", "puzzles", "opening", "endgame"] {
+            db.daily_add(500, k).unwrap();
+        }
+        db.daily_add(499, "puzzles").unwrap();
+        assert!(db.daily_add(500, "x; DROP TABLE daily").is_err());
+        assert!(db.daily_get(500).complete() && !db.daily_get(499).complete());
+        assert_eq!(streak(&db.daily_complete_days(), 501), 1);
+        // Repertoire: add, note update, list, delete.
+        db.rep_add(0, 42, "e2e4", "e4", "main line").unwrap();
+        db.rep_add(0, 42, "e2e4", "e4", "best by test").unwrap();
+        db.rep_add(0, 42, "d2d4", "d4", "").unwrap();
+        assert_eq!(db.rep_moves(0, 42), vec![("d2d4".into(), "d4".into(), "".into()), ("e2e4".into(), "e4".into(), "best by test".into())]);
+        assert!(db.rep_moves(1, 42).is_empty(), "sides are separate");
+        db.rep_delete(0, 42, "d2d4").unwrap();
+        assert_eq!(db.rep_count(0), 1);
     }
 
     #[test]
