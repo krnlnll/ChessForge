@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bot, ChevronLeft, ChevronRight, Copy, Film, Flag, ImageDown, LayoutGrid, Lightbulb, Lock, LockOpen, Pause, Play, RotateCw, SkipBack, SkipForward, Sparkles, User } from "lucide-react";
+import { Bot, ChevronLeft, ChevronRight, Copy, Film, Flag, ImageDown, LayoutGrid, Lightbulb, Pause, Play, RotateCw, SkipBack, SkipForward, Sparkles, User } from "lucide-react";
 import { newSpec, scoreText, TIERS, type AnalysisView, type BoardView, type CatalogView, type Decision, type EngineSpec, type GameView, type MoveClass, type Seat, type Style, type TimeControl } from "./api";
 import { ClassBadge } from "./review";
 import { TimeControlPicker } from "./clock";
@@ -14,7 +14,7 @@ const secs = (ms: number, digits = 1) => t("unit.seconds", { v: (ms / 1000).toFi
 
 export function GameCard(p: {
   view: GameView; paused: boolean; thinking: boolean; prefs: Prefs; setPrefs: (x: Partial<Prefs>) => void;
-  onPause: () => void; onResume: () => void; onLock: (l: boolean) => void;
+  onPause: () => void; onResume: () => void;
   onHint: () => void; onResign: () => void; onCopyPgn: () => void; onNew: () => void; onEdit: () => void;
 }) {
   const { view, prefs } = p;
@@ -35,10 +35,6 @@ export function GameCard(p: {
             <button className="btn block" onClick={p.onPause}><Pause size={16} /> {p.thinking ? t("game.stopPause") : t("game.pause")}</button>
           )}
           <Slider label={t("game.delay")} min={0} max={3000} step={100} value={prefs.delay} onChange={(v) => p.setPrefs({ delay: v })} format={(v) => secs(v)} />
-          <label className="check" title={t("game.godHint")}>
-            <input type="checkbox" role="switch" checked={view.godLock} onChange={(e) => p.onLock(e.target.checked)} />
-            {view.godLock ? <Lock size={14} /> : <LockOpen size={14} />} {t("game.lockGod")}
-          </label>
         </div>
       )}
       <div className="game-actions">

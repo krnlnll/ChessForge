@@ -223,7 +223,8 @@ export interface TournamentConfig {
 }
 export interface BoardsView { active: number; tiles: { id: number; active: boolean; view: GameView }[] }
 export interface EngineProbe { name: string; options: string[]; supportsElo: boolean; supportsSkill: boolean }
-export interface LicenseStatus { pendingKey: string | null; admin: boolean }
+export interface LicenseStatus { admin: boolean }
+export interface GodState { paused: boolean; locked: boolean; forced: Record<string, string> }
 
 export const api = {
   catalog: () => invoke<CatalogView>("get_catalog"),
@@ -295,8 +296,10 @@ export const api = {
   boardClose: (id: number) => invoke<BoardsView>("board_close", { id }),
   tournamentStop: () => invoke<void>("tournament_stop"),
   licenseStatus: () => invoke<LicenseStatus>("license_status"),
-  licenseAck: () => invoke<void>("license_ack"),
   adminLogin: (key: string) => invoke<boolean>("admin_login", { key }),
+  adminLogout: () => invoke<void>("admin_logout"),
+  tournamentGod: (x: { paused?: boolean; locked?: boolean; round?: string; uci?: string }) => invoke<GodState>("tournament_god", x),
+  tournamentGodState: () => invoke<GodState>("tournament_god_state"),
   adminResetLearning: () => invoke<Stats>("admin_reset_learning"),
   reloadMods: () => invoke<CatalogView>("reload_mods"),
   settingsGet: () => invoke<Record<string, string>>("settings_get"),

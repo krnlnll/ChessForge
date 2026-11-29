@@ -88,7 +88,7 @@ pub fn db_path(data: &Path, id: &str) -> PathBuf {
 
 /// Settings copied into a new profile so it starts familiar (and the admin key
 /// stays the same, so its one-time notice is not shown again).
-pub const INHERITED: [&str; 6] = ["license.salt", "license.hash", "ui", "engines", "tzOffset", "lanEnabled"];
+pub const INHERITED: [&str; 5] = ["admin.unlocked", "ui", "engines", "tzOffset", "lanEnabled"];
 
 /// Portable mode: data folder beside the program when `portable.txt` is there.
 pub fn portable_data(exe_dir: &Path) -> Option<PathBuf> {

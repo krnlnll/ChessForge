@@ -219,6 +219,7 @@ pub struct Inner {
     pub db: Arc<Mutex<Db>>,
     pub tourney: Arc<Mutex<TournamentState>>,
     pub tourney_stop: Mutex<Arc<AtomicBool>>,
+    pub tourney_god: Mutex<Arc<tournament::GodCtl>>,
     pub admin: AtomicBool,
     pub lan: Mutex<crate::lan::LanCtl>,
 }
@@ -246,6 +247,7 @@ impl Inner {
         }
         let db = Db::open(&db_file)?;
         db.license_init()?;
+        let admin = db.admin_unlocked();
         let catalog = Catalog::load(&paths.mod_dirs);
         let rules = Arc::new(crate::core::standard_rules());
         let mut ai = default_engine();
@@ -268,7 +270,8 @@ impl Inner {
             db: Arc::new(Mutex::new(db)),
             tourney: Default::default(),
             tourney_stop: Default::default(),
-            admin: AtomicBool::new(false),
+            tourney_god: Default::default(),
+            admin: AtomicBool::new(admin),
             lan: Default::default(),
         })
     }
@@ -1337,6 +1340,7 @@ pub(crate) fn play_local(inner: &Inner, uci: &str, god_override: bool) -> Res<Ga
         if !god_override {
             return Err("it is an engine's turn (use God mode to override)".into());
         }
+        require_admin(inner)?;
         if s.god_lock {
             return Err("manual intervention is locked".into());
         }
@@ -1779,7 +1783,9 @@ pub fn tournament_start(app: tauri::AppHandle, state: State<'_, AppState>, confi
         };
         let _ = live_app.emit("tournament-live", LiveGame { round: round.to_string(), white: white.name.clone(), black: black.name.clone(), view: view_of(g, &seats, true, 0, None), banter });
     };
-    let runner = Runner { cfg: config, rules, db: inner.db.clone(), out_dir, state: inner.tourney.clone(), stop, on_move: Some(Box::new(on_move)) };
+    let god = Arc::new(tournament::GodCtl::default());
+    *lock(&inner.tourney_god) = god.clone();
+    let runner = Runner { cfg: config, rules, db: inner.db.clone(), out_dir, state: inner.tourney.clone(), stop, on_move: Some(Box::new(on_move)), god };
     std::thread::spawn(move || {
         runner.run(&|st| {
             let _ = app.emit("tournament", st);
@@ -1819,6 +1825,41 @@ pub fn tournament_status(state: State<'_, AppState>) -> TournamentState {
 #[tauri::command]
 pub fn tournament_stop(state: State<'_, AppState>) {
     lock(&state.0.tourney_stop).store(true, Ordering::Relaxed);
+    lock(&state.0.tourney_god).update(|g| g.paused = false); // wake paused games so they end
+}
+
+#[tauri::command]
+pub fn tournament_god_state(state: State<'_, AppState>) -> tournament::GodState {
+    lock(&state.0.tourney_god).get()
+}
+
+/// God Mode in a running tournament (admin): pause/resume all games, lock
+/// manual intervention, or force the next move of the game `round`.
+#[tauri::command]
+pub fn tournament_god(state: State<'_, AppState>, paused: Option<bool>, locked: Option<bool>, round: Option<String>, uci: Option<String>) -> Res<tournament::GodState> {
+    require_admin(&state.0)?;
+    let god = lock(&state.0.tourney_god).clone();
+    if let (Some(r), Some(u)) = (round, uci) {
+        let now = god.get();
+        if now.locked && locked != Some(false) {
+            return Err("manual intervention is locked".into());
+        }
+        // Only a move that is legal in that game right now (it is played on its next turn).
+        if !now.legal.get(&r).is_some_and(|l| l.contains(&u)) {
+            return Err("that move is not legal in that game now".into());
+        }
+        god.update(|g| {
+            g.forced.insert(r, u);
+        });
+    }
+    Ok(god.update(|g| {
+        if let Some(p) = paused {
+            g.paused = p;
+        }
+        if let Some(l) = locked {
+            g.locked = l;
+        }
+    }))
 }
 
 // ---- license / admin / settings ----
@@ -1826,25 +1867,33 @@ pub fn tournament_stop(state: State<'_, AppState>) {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LicenseStatus {
-    pending_key: Option<String>,
     admin: bool,
 }
 
 #[tauri::command]
 pub fn license_status(state: State<'_, AppState>) -> LicenseStatus {
-    LicenseStatus { pending_key: lock(&state.0.db).license_pending_reveal(), admin: state.0.admin.load(Ordering::Relaxed) }
+    LicenseStatus { admin: state.0.admin.load(Ordering::Relaxed) }
 }
 
+/// Enter the global admin code. A wrong code changes nothing.
 #[tauri::command]
-pub fn license_ack(state: State<'_, AppState>) -> Res<()> {
-    lock(&state.0.db).license_ack()
+pub fn admin_login(state: State<'_, AppState>, key: String) -> Res<bool> {
+    if !Db::license_verify(&key) {
+        return Ok(false);
+    }
+    state.0.admin.store(true, Ordering::Relaxed);
+    lock(&state.0.db).set_admin_unlocked(true)?;
+    Ok(true)
 }
 
+/// Lock the admin tools again on this profile.
 #[tauri::command]
-pub fn admin_login(state: State<'_, AppState>, key: String) -> bool {
-    let ok = lock(&state.0.db).license_verify(&key);
-    state.0.admin.store(ok, Ordering::Relaxed);
-    ok
+pub fn admin_logout(state: State<'_, AppState>) -> Res<()> {
+    state.0.admin.store(false, Ordering::Relaxed);
+    let mut s = lock(&state.0.session);
+    s.god_lock = false;
+    drop(s);
+    lock(&state.0.db).set_admin_unlocked(false)
 }
 
 fn require_admin(inner: &Inner) -> Res<()> {
@@ -3337,7 +3386,7 @@ mod campaign_tests {
     #[test]
     fn profiles_keep_data_apart_and_share_the_key() {
         let inner = instance("profiles");
-        lock(&inner.db).license_ack().unwrap();
+        lock(&inner.db).set_admin_unlocked(true).unwrap();
         lock(&inner.db).set("ui", r#"{"lang":"es"}"#).unwrap();
         lock(&inner.db).daily_add(10, "puzzles").unwrap();
         let data = inner.paths.data.clone();
@@ -3355,7 +3404,7 @@ mod campaign_tests {
                 }
             }
             fresh.license_init().unwrap();
-            assert!(fresh.license_pending_reveal().is_none(), "the admin key is inherited, no new notice");
+            assert!(fresh.admin_unlocked(), "the admin unlock is inherited");
             assert_eq!(fresh.get("ui").as_deref(), Some(r#"{"lang":"es"}"#), "preferences come along");
             assert_eq!(fresh.daily_get(10).puzzles, 0, "but not your progress");
         }

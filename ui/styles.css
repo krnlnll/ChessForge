@@ -646,3 +646,7 @@ textarea { width: 100%; font: inherit; resize: vertical; border: 1px solid var(-
 .tile-status { font-size: .75rem; color: var(--text-dim); max-width: 240px; }
 .tile-close { position: absolute; bottom: 6px; right: 6px; }
 .tile.tourney { border-style: dashed; }
+
+/* ---- God Mode ---- */
+.god-card .card-head h3, .god-card h4 { display: flex; align-items: center; gap: 6px; }
+.god-card h4 { margin: var(--sp-2) 0 0; font-size: .9rem; }

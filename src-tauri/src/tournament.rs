@@ -163,11 +163,11 @@ pub type OnMove<'a> = &'a dyn Fn(&Game, &str, &EngineSpec, &EngineSpec, &Decisio
 
 /// Plays one game; returns it (adjudicated if it hits the ply limit or is stopped).
 pub fn play_game(host: &mut EngineHost, white: &EngineSpec, black: &EngineSpec, rules: Arc<Rules>, max_plies: u32, stop: &Arc<AtomicBool>) -> Result<Game, String> {
-    play_game_live(host, white, black, rules, max_plies, stop, "", &|_, _, _, _, _| {})
+    play_game_live(host, white, black, rules, max_plies, stop, "", &|_, _, _, _, _| {}, None)
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn play_game_live(host: &mut EngineHost, white: &EngineSpec, black: &EngineSpec, rules: Arc<Rules>, max_plies: u32, stop: &Arc<AtomicBool>, round: &str, on_move: OnMove) -> Result<Game, String> {
+pub fn play_game_live(host: &mut EngineHost, white: &EngineSpec, black: &EngineSpec, rules: Arc<Rules>, max_plies: u32, stop: &Arc<AtomicBool>, round: &str, on_move: OnMove, god: Option<&GodCtl>) -> Result<Game, String> {
     let mut g = Game::new(rules);
     while g.outcome() == Outcome::Ongoing {
         if stop.load(Ordering::Relaxed) {
@@ -179,6 +179,23 @@ pub fn play_game_live(host: &mut EngineHost, white: &EngineSpec, black: &EngineS
             break;
         }
         let spec = if g.current().side == 0 { white } else { black };
+        if let Some(gc) = god {
+            let legal: Vec<String> = g.legal().iter().map(|&m| g.rules.uci(m)).collect();
+            gc.update(|s| {
+                s.legal.insert(round.to_string(), legal);
+            });
+            gc.hold(stop);
+            if stop.load(Ordering::Relaxed) {
+                continue; // adjudicated at the top of the loop
+            }
+            // A move forced from God Mode replaces the engine's (if it is legal here).
+            if let Some(uci) = gc.take(round).filter(|u| g.legal().iter().any(|&m| g.rules.uci(m) == *u)) {
+                g.play_uci(&uci)?;
+                let d = Decision { uci: uci.clone(), score: 0, best_score: 0, mate: false, ranked: vec![], pv: vec![uci], depth: 0, nodes: 0, millis: 0, resign: false, engine: "God Mode".into(), note: "Move forced from God Mode".into() };
+                on_move(&g, round, white, black, &d);
+                continue;
+            }
+        }
         let input = SearchInput { rules: g.rules.clone(), pos: *g.current(), history: g.history_hashes(), start_fen: None, moves: g.moves.iter().map(|m| m.uci.clone()).collect() };
         let d = host.think(spec, &input, false, None)?;
         if d.resign {
@@ -190,6 +207,59 @@ pub fn play_game_live(host: &mut EngineHost, white: &EngineSpec, black: &EngineS
         on_move(&g, round, white, black, &d);
     }
     Ok(g)
+}
+
+/// God Mode for running tournaments: pause every game, force the next move of a
+/// game (by its round label), or lock manual intervention. Admin only (checked
+/// by the commands). Waiting while paused blocks on a condition variable.
+#[derive(Default)]
+pub struct GodCtl {
+    state: Mutex<GodState>,
+    wake: std::sync::Condvar,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GodState {
+    pub paused: bool,
+    pub locked: bool,
+    /// Round label -> the move to play next in that game instead of the engine's.
+    pub forced: std::collections::HashMap<String, String>,
+    /// Round label -> legal moves (UCI) in that game right now (games being played).
+    pub legal: std::collections::HashMap<String, Vec<String>>,
+}
+
+impl GodCtl {
+    pub fn get(&self) -> GodState {
+        self.state.lock().map(|g| g.clone()).unwrap_or_default()
+    }
+
+    pub fn update(&self, f: impl FnOnce(&mut GodState)) -> GodState {
+        let out = match self.state.lock() {
+            Ok(mut g) => {
+                f(&mut g);
+                g.clone()
+            }
+            Err(_) => GodState::default(),
+        };
+        self.wake.notify_all();
+        out
+    }
+
+    /// Blocks while paused; wakes on resume, and checks `stop` twice a second.
+    fn hold(&self, stop: &AtomicBool) {
+        let Ok(mut g) = self.state.lock() else { return };
+        while g.paused && !stop.load(Ordering::Relaxed) {
+            g = match self.wake.wait_timeout(g, std::time::Duration::from_millis(500)) {
+                Ok((g, _)) => g,
+                Err(_) => return,
+            };
+        }
+    }
+
+    fn take(&self, round: &str) -> Option<String> {
+        self.state.lock().ok()?.forced.remove(round)
+    }
 }
 
 /// Progress callback, shared by the game threads.
@@ -204,6 +274,8 @@ pub struct Runner {
     pub stop: Arc<AtomicBool>,
     /// Live viewing hook (no-op when nobody watches).
     pub on_move: Option<Box<dyn Fn(&Game, &str, &EngineSpec, &EngineSpec, &Decision) + Send + Sync>>,
+    /// God Mode controls for this tournament.
+    pub god: Arc<GodCtl>,
 }
 
 impl Runner {
@@ -228,7 +300,11 @@ impl Runner {
             Some(f) => f.as_ref(),
             None => &noop,
         };
-        let g = play_game_live(host, wa, wb, self.rules.clone(), self.cfg.max_plies, &self.stop, round, live);
+        let g = play_game_live(host, wa, wb, self.rules.clone(), self.cfg.max_plies, &self.stop, round, live, Some(&self.god));
+        self.god.update(|s| {
+            s.legal.remove(round);
+            s.forced.remove(round);
+        });
         self.update(|s| s.playing.retain(|r| r != round));
         let g = g?;
         let n = n.fetch_add(1, Ordering::SeqCst) + 1;
@@ -492,7 +568,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cf-tourney-{}", std::process::id()));
         for format in [Format::RoundRobin, Format::Knockout] {
             let cfg = TournamentConfig { name: "mini".into(), board_id: "standard".into(), format, entrants: vec![eng("A", 2), eng("B", 1), eng("C", 1)], games_per_pair: 2, max_plies: 60, rounds: None, concurrency: 1 };
-            let r = Runner { cfg, rules: Arc::new(standard_rules()), db: Arc::new(Mutex::new(Db::memory().unwrap())), out_dir: dir.join(format!("{:?}", format)), state: Default::default(), stop: Default::default(), on_move: None };
+            let r = Runner { cfg, rules: Arc::new(standard_rules()), db: Arc::new(Mutex::new(Db::memory().unwrap())), out_dir: dir.join(format!("{:?}", format)), state: Default::default(), stop: Default::default(), on_move: None, god: Default::default() };
             r.run(&|_| {});
             let s = r.state.lock().unwrap().clone();
             assert!(s.error.is_none(), "{:?}", s.error);
@@ -515,7 +591,7 @@ mod tests {
             let dir = std::env::temp_dir().join(format!("cf-par-{}-{}", conc, std::process::id()));
             let entrants = vec![eng("A", 2), eng("B", 2), eng("C", 2), eng("D", 2)];
             let cfg = TournamentConfig { name: "p".into(), board_id: "standard".into(), format: Format::RoundRobin, entrants, games_per_pair: 1, max_plies: 30, rounds: None, concurrency: conc };
-            let r = Runner { cfg, rules: Arc::new(standard_rules()), db: Arc::new(Mutex::new(Db::memory().unwrap())), out_dir: dir.clone(), state: Default::default(), stop: Default::default(), on_move: None };
+            let r = Runner { cfg, rules: Arc::new(standard_rules()), db: Arc::new(Mutex::new(Db::memory().unwrap())), out_dir: dir.clone(), state: Default::default(), stop: Default::default(), on_move: None, god: Default::default() };
             let most = Mutex::new(0usize);
             r.run(&|st| {
                 let mut m = most.lock().unwrap();
@@ -531,6 +607,29 @@ mod tests {
             assert_eq!(files.len(), 6, "every game gets its own PGN file");
             let _ = std::fs::remove_dir_all(dir);
         }
+    }
+
+    /// God Mode: a paused game waits; a forced move is played instead of the engine's.
+    #[test]
+    fn god_mode_pauses_and_forces_a_move() {
+        let god = Arc::new(GodCtl::default());
+        god.update(|g| {
+            g.paused = true;
+            g.forced.insert("R1".into(), "a2a3".into());
+        });
+        let stop = Arc::new(AtomicBool::new(false));
+        let (g2, s2) = (god.clone(), stop.clone());
+        let t = std::thread::spawn(move || {
+            let mut host = EngineHost::default();
+            play_game_live(&mut host, &eng("W", 1), &eng("B", 1), Arc::new(standard_rules()), 4, &s2, "R1", &|_, _, _, _, _| {}, Some(&g2)).unwrap()
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!t.is_finished(), "paused: no move yet");
+        god.update(|g| g.paused = false);
+        let g = t.join().unwrap();
+        assert_eq!(g.moves[0].uci, "a2a3", "the forced move was played");
+        assert_eq!(g.moves.len(), 4);
+        assert!(god.get().forced.is_empty());
     }
 
     #[test]
@@ -567,7 +666,7 @@ mod tests {
             let cfg = TournamentConfig { name: "t".into(), board_id: "standard".into(), format, entrants, games_per_pair: 1, max_plies: 40, rounds: Some(3), concurrency: 3 };
             let seen = Arc::new(Mutex::new(0usize));
             let s2 = seen.clone();
-            let r = Runner { cfg, rules: Arc::new(standard_rules()), db: db.clone(), out_dir: dir.join(format!("{:?}", format)), state: Default::default(), stop: Default::default(), on_move: Some(Box::new(move |_, _, _, _, _| *s2.lock().unwrap() += 1)) };
+            let r = Runner { cfg, rules: Arc::new(standard_rules()), db: db.clone(), out_dir: dir.join(format!("{:?}", format)), state: Default::default(), stop: Default::default(), on_move: Some(Box::new(move |_, _, _, _, _| *s2.lock().unwrap() += 1)), god: Default::default() };
             r.run(&|_| {});
             let st = r.state.lock().unwrap().clone();
             assert!(st.error.is_none(), "{:?}", st.error);

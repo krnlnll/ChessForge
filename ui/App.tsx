@@ -7,6 +7,7 @@ import { CLS, EndCard, ReviewCard, reviewMatches } from "./review";
 import { LearnCard, LearnPanel, TeacherCard, type LearnMode } from "./learn";
 import { LiveCard, type LiveGame } from "./compete";
 import { MultiBoard } from "./multiboard";
+import { GodCard } from "./god";
 import { ModsHub } from "./modkit";
 import { GamesBrowser, OpeningCard } from "./data";
 import { exportGif, exportPng } from "./exporter";
@@ -28,7 +29,7 @@ import { allSets, artFor } from "./pieceSets";
 import { AnalysisCard, GameCard, MovesCard, PlayPanel } from "./panels";
 import { EnginesPanel, StatsPanel, TournamentPanel } from "./managers";
 import { Appearance, SettingsPanel } from "./settings";
-import { Drawer, Modal, Toasts, type ToastMsg } from "./ui";
+import { Drawer, Toasts, type ToastMsg } from "./ui";
 import { TOUR_KEY, Tutorial, tourSignal } from "./Tutorial";
 import { playMoveSound, type SoundProfile } from "./sound";
 import { checkForUpdate, type UpdateInfo } from "./update";
@@ -529,9 +530,9 @@ export default function App() {
     setTour(true);
   }, [setPrefs, newGame]);
 
-  // First run: the tour starts once the one-time admin key has been acknowledged.
+  // First run: the tour starts once the app has loaded.
   useEffect(() => {
-    if (tourChecked.current || !view || !license || license.pendingKey) return;
+    if (tourChecked.current || !view || !license) return;
     tourChecked.current = true;
     if (localStorage.getItem(TOUR_KEY) !== "done") startTour();
     else if (prefs.welcome) setWelcome(true);
@@ -906,7 +907,8 @@ export default function App() {
         </section>
 
         <aside className={`side${prefs.sideOpen && prefs.viewMode === "normal" ? "" : " closed"}`} aria-label={t("game.panel")} inert={!prefs.sideOpen || prefs.viewMode !== "normal"}>
-          {watching && <LiveCard live={live} st={tourState} onExit={() => { setWatching(false); setLive(null); watchRound.current = null; }} />}
+          {watching && <LiveCard live={live} st={tourState} admin={!!license?.admin} round={watchRound.current ?? live?.round ?? null} onUnlock={() => openDrawer("settings", "about")} onError={fail}
+            onExit={() => { setWatching(false); setLive(null); watchRound.current = null; }} />}
           {learn && isTrain(learn) && (
             <TrainCard mode={learn} onClose={() => setLearn(null)}
               onAgain={async () => {
@@ -945,7 +947,6 @@ export default function App() {
           <GameCard view={view} paused={paused} thinking={thinking} prefs={prefs} setPrefs={setPrefs}
             onPause={async () => { setPaused(true); await act(api.stop()); }}
             onResume={() => { setPaused(false); if (view.clock) act(api.setClockRunning(true)); }}
-            onLock={(l) => act(api.setGodLock(l))}
             onHint={() => runAnalysis(view)}
             onResign={() => act(api.resign(view.side))}
             onNew={() => openDrawer("play")}
@@ -954,6 +955,14 @@ export default function App() {
               const pgn = await api.exportPgn();
               await navigator.clipboard.writeText(pgn).then(() => toast(t("toast.pgnCopied")), () => toast(t("toast.noClipboard"), "error"));
             }} />
+          {!watching && view.seats.some((x) => !x.human && !x.remote) && (
+            <GodCard view={view} admin={!!license?.admin} paused={paused}
+              onPause={async () => { setPaused(true); await act(api.stop()); }}
+              onResume={() => { setPaused(false); if (view.clock) act(api.setClockRunning(true)); }}
+              onForce={async (uci) => { setPaused(true); await act(api.stop()); await act(api.play(uci, true)); }}
+              onLock={(l) => act(api.setGodLock(l))}
+              onUnlock={() => openDrawer("settings", "about")} />
+          )}
           {fresh && two && <div className="sr-only" aria-live="polite">{t("eval.announce", { v: scoreText(fresh.team0Score, fresh.mate) })}</div>}
           <div className="sr-only" aria-live="polite">{moveSaid}</div>
           {!learn && !lanSt?.spectator && (view.seats.some((s) => s.remote) || view.seats.filter((s) => s.human).length >= 2) && <ChatCard view={view} onError={fail} />}
@@ -1043,20 +1052,6 @@ export default function App() {
 
       {tour && <Tutorial onDone={() => setTour(false)} />}
 
-      {license?.pendingKey && (
-        <Modal labelledBy="lic-title">
-          <p className="eyebrow">{t("license.eyebrow")}</p>
-          <h2 id="lic-title">{t("license.title")}</h2>
-          <p>{t("license.body")}</p>
-          <code className="key">{license.pendingKey}</code>
-          <p className="hint">{t("license.honest")}</p>
-          <button className="btn primary" onClick={async () => {
-            await navigator.clipboard.writeText(license.pendingKey!).catch(() => undefined);
-            await api.licenseAck();
-            setLicense({ ...license, pendingKey: null });
-          }}>{t("license.ack")}</button>
-        </Modal>
-      )}
     </div>
   );
 }

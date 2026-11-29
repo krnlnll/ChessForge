@@ -228,7 +228,14 @@ export function SettingsPanel({ themes, sets, prefs, setPrefs, license, setLicen
       {sec("about", t("set.about"), <>
         <p><b>ChessForge</b> {version && <span className="dim">v{version}</span>}</p>
         <p className="hint">{t("set.aboutText")}</p>
-        {license?.admin ? <p className="ok small">{t("set.adminUnlocked")}</p> : (
+        {license?.admin ? (
+          <div className="row">
+            <p className="ok small grow">{t("set.adminUnlocked")}</p>
+            <button className="btn small" onClick={async () => {
+              try { await api.adminLogout(); if (license) setLicense({ ...license, admin: false }); setMsg(t("set.adminLocked")); } catch (e) { onError(e); }
+            }}>{t("set.adminLock")}</button>
+          </div>
+        ) : (
           <form className="row" onSubmit={async (e) => {
             e.preventDefault();
             const ok = await api.adminLogin(key);

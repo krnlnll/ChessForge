@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Eye, Swords, Trophy, X } from "lucide-react";
 import { api, type CatalogView, type EngineSpec, type RatingRow, type Style, type TournamentState } from "./api";
 import { engineName, styleLabel, t } from "./i18n";
+import { GodTourney } from "./god";
 import { Slider } from "./ui";
 
 function Spark({ values }: { values: number[] }) {
@@ -94,7 +95,9 @@ export function SwissRounds({ value, onChange, entrants }: { value: number; onCh
 
 export interface LiveGame { round: string; white: string; black: string; view: import("./api").GameView; banter: import("./api").RtLine[] }
 
-export function LiveCard({ live, st, onExit }: { live: LiveGame | null; st: TournamentState | null; onExit: () => void }) {
+export function LiveCard({ live, st, admin, round, onUnlock, onError, onExit }: {
+  live: LiveGame | null; st: TournamentState | null; admin: boolean; round: string | null; onUnlock: () => void; onError: (e: unknown) => void; onExit: () => void;
+}) {
   return (
     <section className="card learn-card" aria-live="polite">
       <div className="card-head">
@@ -110,6 +113,7 @@ export function LiveCard({ live, st, onExit }: { live: LiveGame | null; st: Tour
         </table>
       )}
       {st && <p className="hint">{st.running ? t("trn.running", { done: st.games.length, total: st.totalGames }) : st.winner ? t("trn.winner", { name: st.winner }) : ""}</p>}
+      {st?.running && <GodTourney admin={admin} round={round} view={live?.view ?? null} onUnlock={onUnlock} onError={onError} />}
     </section>
   );
 }

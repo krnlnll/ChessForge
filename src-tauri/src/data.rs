@@ -10,6 +10,11 @@ use std::path::Path;
 
 pub const BOOK_PLIES: usize = 16;
 
+/// SHA-256 of ADMIN_SALT + the global admin code (letters and digits, upper case).
+const ADMIN_HASH: &str = "af32177102c22dd0b7b2ed68018db4d6a78a549d2162293be4c0f3b9889dce35";
+const ADMIN_SALT: &str = "chessforge-admin-v1:";
+const ADMIN_KEY: &str = "admin.unlocked";
+
 pub struct Db {
     conn: Connection,
 }
@@ -591,55 +596,39 @@ impl Db {
         self.conn.execute_batch("DELETE FROM games; DELETE FROM book; DELETE FROM stats; DELETE FROM counters; DELETE FROM reviews; DELETE FROM puzzles; DELETE FROM puzzle_scan; DELETE FROM ratings; DELETE FROM rating_history; VACUUM;").map_err(|e| e.to_string())
     }
 
-    // ---------- license ----------
-    // SOFT GATE ONLY: a local check can always be bypassed by a determined user
-    // (they own the machine and the binary). Real protection would need a server,
-    // which is out of scope and not free to run. This only deters casual use.
+    // ---------- admin code ----------
+    // SOFT UNLOCK ONLY: one global admin code for every install. Only its SHA-256
+    // hash is in the program, never the code itself, but a check that runs on the
+    // user's own machine can always be found and patched by someone who digs into
+    // the binary. It hides admin tools (God Mode, resets); it is not anti-crack
+    // protection, which would need a server.
 
-    /// Create the admin key on first run. Returns the raw key while it has not
-    /// been acknowledged yet (shown to the user exactly once).
+    /// Drop the per-install key of older versions (replaced by the global code).
     pub fn license_init(&self) -> Result<(), String> {
-        if self.get("license.hash").is_some() {
-            return Ok(());
+        for k in ["license.salt", "license.hash", "license.reveal"] {
+            self.delete(k)?;
         }
-        let mut raw = [0u8; 15];
-        let mut salt = [0u8; 16];
-        getrandom::fill(&mut raw).map_err(|e| e.to_string())?;
-        getrandom::fill(&mut salt).map_err(|e| e.to_string())?;
-        const ALPHA: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-        // 15 bytes = 120 bits -> 24 base32 chars, grouped 6x4.
-        let mut bits: u128 = 0;
-        for b in raw {
-            bits = (bits << 8) | b as u128;
-        }
-        let chars: String = (0..24).map(|i| ALPHA[((bits >> (115 - i * 5)) & 31) as usize] as char).collect();
-        let key = chars.as_bytes().chunks(4).map(|c| std::str::from_utf8(c).unwrap_or("")).collect::<Vec<_>>().join("-");
-        self.set("license.salt", &hex(&salt))?;
-        self.set("license.hash", &Self::hash(&hex(&salt), &key))?;
-        self.set("license.reveal", &key)
+        Ok(())
     }
 
-    fn hash(salt: &str, key: &str) -> String {
-        let norm: String = key.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_uppercase();
-        hex(&Sha256::digest(format!("{}:{}", salt, norm).as_bytes()))
+    /// Does `code` match the global admin code? Case, spaces and dashes do not matter.
+    pub fn license_verify(code: &str) -> bool {
+        let norm: String = code.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_uppercase();
+        let got = hex(&Sha256::digest(format!("{}{}", ADMIN_SALT, norm).as_bytes()));
+        // Length-constant comparison.
+        got.len() == ADMIN_HASH.len() && got.bytes().zip(ADMIN_HASH.bytes()).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0
     }
 
-    pub fn license_pending_reveal(&self) -> Option<String> {
-        self.get("license.reveal")
+    /// Remembered unlock for this profile (same soft gate: editable on disk).
+    pub fn admin_unlocked(&self) -> bool {
+        self.get(ADMIN_KEY).as_deref() == Some("1")
     }
 
-    pub fn license_ack(&self) -> Result<(), String> {
-        self.delete("license.reveal")
-    }
-
-    pub fn license_verify(&self, key: &str) -> bool {
-        match (self.get("license.salt"), self.get("license.hash")) {
-            (Some(s), Some(h)) => {
-                let got = Self::hash(&s, key);
-                // Length-constant comparison.
-                got.len() == h.len() && got.bytes().zip(h.bytes()).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0
-            }
-            _ => false,
+    pub fn set_admin_unlocked(&self, on: bool) -> Result<(), String> {
+        if on {
+            self.set(ADMIN_KEY, "1")
+        } else {
+            self.delete(ADMIN_KEY)
         }
     }
 }
@@ -685,19 +674,20 @@ mod tests {
     }
 
     #[test]
-    fn license_key_shown_once_and_verifies() {
+    fn global_admin_code_verifies_and_old_keys_go() {
         let db = Db::memory().unwrap();
+        assert!(Db::license_verify("MTKZ-73D5-MPHC-KC8Q-AGHX-5QPJ"));
+        assert!(Db::license_verify("mtkz73d5mphckc8qaghx5qpj"), "case and dashes do not matter");
+        assert!(!Db::license_verify("MTKZ-73D5-MPHC-KC8Q-AGHX-5QPK"));
+        assert!(!Db::license_verify(""));
+        db.set("license.hash", "old").unwrap();
         db.license_init().unwrap();
-        let key = db.license_pending_reveal().unwrap();
-        assert_eq!(key.len(), 29);
-        assert!(db.license_verify(&key));
-        assert!(db.license_verify(&key.to_lowercase().replace('-', "")));
-        assert!(!db.license_verify("AAAA-BBBB-CCCC-DDDD-EEEE-FFFF"));
-        db.license_ack().unwrap();
-        assert!(db.license_pending_reveal().is_none());
-        db.license_init().unwrap();
-        assert!(db.license_verify(&key), "init is idempotent");
-        assert!(db.get("license.hash").unwrap() != key);
+        assert!(db.get("license.hash").is_none(), "the per-install key is gone");
+        assert!(!db.admin_unlocked());
+        db.set_admin_unlocked(true).unwrap();
+        assert!(db.admin_unlocked());
+        db.set_admin_unlocked(false).unwrap();
+        assert!(!db.admin_unlocked());
     }
 
     #[test]
