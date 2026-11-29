@@ -1,0 +1,11 @@
+{
+  "id": "silver",
+  "name": "Silver (background)",
+  "layer": "background",
+  "reward": "gambit",
+  "vars": {
+    "--bg": "#e9ecef",
+    "--panel-bg": "rgba(255,255,255,.82)",
+    "--panel-border": "#c3c8ce"
+  }
+}

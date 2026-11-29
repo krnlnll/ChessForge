@@ -297,6 +297,13 @@ pub struct Banter {
 /// move at least a few plies after the last line, either the mover's comment or
 /// the opponent's reaction (did it predict this move?), taking turns.
 pub fn banter(b: &mut Banter, personas: &[Persona], g: &Game, mover: u8, mover_style: Style, opponent: Option<(u8, Style)>, d: &Decision, lang: &str) -> Vec<Line> {
+    let mp = persona_for(personas, mover_style);
+    let op = opponent.and_then(|(t, st)| persona_for(personas, st).map(|p| (t, p)));
+    banter_as(b, g, mover, mp, op, d, lang)
+}
+
+/// The same with explicit voices (a rival bot speaks as its own personality).
+pub fn banter_as(b: &mut Banter, g: &Game, mover: u8, mover_p: Option<&Persona>, opponent: Option<(u8, &Persona)>, d: &Decision, lang: &str) -> Vec<Line> {
     let ply = g.moves.len();
     if ply <= 1 || b.last_line_ply > ply {
         *b = Banter::default(); // a new game
@@ -310,6 +317,7 @@ pub fn banter(b: &mut Banter, personas: &[Persona], g: &Game, mover: u8, mover_s
     let notable = sharp || swing >= 70 || gap >= 6;
     let salt = format!("{}{}", ply, last.uci);
     let predicted = opponent.and_then(|(o, _)| b.last_pv.get(&o)).and_then(|pv| pv.get(1)).map(|u| *u == last.uci);
+    let opponent: Option<(u8, &Persona)> = opponent;
     b.last_pv.insert(mover, d.pv.clone());
     b.last_score.insert(mover, d.score);
 
@@ -323,7 +331,7 @@ pub fn banter(b: &mut Banter, personas: &[Persona], g: &Game, mover: u8, mover_s
         None
     };
     let mover_line = |kind: &'static str| -> Option<Line> {
-        let p = persona_for(personas, mover_style)?;
+        let p = mover_p?;
         let mut vars = HashMap::from([("san", san.clone()), ("eval", fmt_eval(d.score))]);
         if let Some(r) = d.pv.get(1).and_then(|next| reply_san(g, next)) {
             vars.insert("reply", r);
@@ -337,9 +345,9 @@ pub fn banter(b: &mut Banter, personas: &[Persona], g: &Game, mover: u8, mover_s
         mover_line(k)
     } else if spaced && notable {
         let react = match (opponent, predicted) {
-            (Some((_, style)), Some(hit)) if !b.flip => {
-                let mp = persona_for(personas, mover_style).map(|p| p.name_in(lang)).unwrap_or_default();
-                persona_for(personas, style).and_then(|p| line(p, lang, if hit { "expected" } else { "surprised" }, HashMap::from([("san", san.clone()), ("other", mp)]), &salt, Some(last.uci.clone()), None))
+            (Some((_, p)), Some(hit)) if !b.flip => {
+                let mp = mover_p.map(|p| p.name_in(lang)).unwrap_or_default();
+                line(p, lang, if hit { "expected" } else { "surprised" }, HashMap::from([("san", san.clone()), ("other", mp)]), &salt, Some(last.uci.clone()), None)
             }
             _ => None,
         };

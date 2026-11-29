@@ -55,6 +55,9 @@ pub struct EngineSpec {
     pub resign: bool,
     #[serde(default = "default_resign")]
     pub resign_below_cp: i32,
+    /// A roundtable personality playing as this engine (rival bots): it talks.
+    #[serde(default)]
+    pub persona: Option<String>,
 }
 
 /// Approximate ELO -> search budget. Calibrated by feel and self-play, NOT a
@@ -119,6 +122,15 @@ pub struct Decision {
     pub resign: bool,
     pub engine: String,
     pub note: String,
+}
+
+/// Material balance for `team` (own minus others), kings excluded.
+fn material_for(r: &Rules, pos: &crate::core::rules::Position, team: u8) -> i32 {
+    (0..r.n_cells())
+        .map(|c| pos.cells[c])
+        .filter(|p| !p.is_empty() && !r.kinds[p.k()].desc.royal)
+        .map(|p| if p.team == team { r.kinds[p.k()].value } else { -r.kinds[p.k()].value })
+        .sum()
 }
 
 pub const VARIANT_NOTICE: &str = "External UCI engines only play standard chess. This board/piece set is a variant, so only the internal engine can play it.";
@@ -229,7 +241,8 @@ impl EngineHost {
                 let mv = legal.iter().copied().find(|&l| r.uci(l) == m.uci).unwrap_or_default();
                 let mut np = input.pos;
                 r.apply(&mut np, mv, None);
-                Candidate { score: m.score, capture: mv.is_capture(), check: r.in_check(&np, np.side as usize) }
+                let greedy = material_for(&r, &np, input.pos.side) - material_for(&r, &input.pos, input.pos.side);
+                Candidate { score: m.score, capture: mv.is_capture(), check: r.in_check(&np, np.side as usize), greedy }
             })
             .collect();
         let idx = if analyze { 0 } else { styles::choose(&policy, &cands, self.rng()) };
@@ -263,6 +276,41 @@ impl EngineHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Weak engines fall for a poisoned pawn (Qxd5?? Nxd5) far more often than
+    /// strong ones, and never pick a random silly move instead.
+    #[test]
+    fn weak_engines_make_natural_mistakes() {
+        let rules = Arc::new(crate::core::standard_rules());
+        let pos = crate::core::notation::from_fen(&rules, "4k3/8/5n2/3p4/8/8/8/3QK3 w - - 0 1").unwrap();
+        let input = SearchInput { rules: rules.clone(), pos, history: vec![pos.hash], start_fen: None, moves: vec![] };
+        let mut host = EngineHost::default();
+        let best = host.think(&EngineSpec { move_time_ms: 200, ..default_spec() }, &input, true, None).unwrap().uci;
+        assert_ne!(best, "d1d5", "the capture really is a blunder");
+        // Moves other than the best, over 200 tries.
+        let errors = |host: &mut EngineHost, elo: u32, style: Style| {
+            let spec = EngineSpec { elo: Some(elo), style, move_time_ms: 40, ..default_spec() };
+            let mut count: std::collections::HashMap<String, usize> = Default::default();
+            for _ in 0..200 {
+                let u = host.think(&spec, &input, false, None).unwrap().uci;
+                if u != best {
+                    *count.entry(u).or_default() += 1;
+                }
+            }
+            count
+        };
+        // Here every queen move but one keeps the win; only Qxd5 drops the queen.
+        let weak = errors(&mut host, 800, Style::Human);
+        assert!(weak.get("d1d5").copied().unwrap_or(0) >= 6, "an 800 human sometimes grabs the poisoned pawn: {:?}", weak);
+        let strong = errors(&mut host, 2400, Style::Human);
+        assert_eq!(strong.get("d1d5").copied().unwrap_or(0), 0, "{:?}", strong);
+        let weak_default = errors(&mut host, 800, Style::Default);
+        assert!(weak_default.get("d1d5").copied().unwrap_or(0) >= 3, "ELO-limited engines err naturally too: {:?}", weak_default);
+    }
+
+    fn default_spec() -> EngineSpec {
+        serde_json::from_value(serde_json::json!({ "id": "internal", "name": "Internal", "backend": { "type": "internal" }, "moveTimeMs": 40 })).unwrap()
+    }
     use crate::core::game::{Game, Outcome};
     use crate::core::standard_rules;
 

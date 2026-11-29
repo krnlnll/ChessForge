@@ -72,6 +72,8 @@ pub struct Training {
     pub drill: Option<String>,
     pub guess: Option<GuessState>,
     pub calc: Option<CalcState>,
+    /// A campaign level being played.
+    pub campaign: Option<&'static str>,
 }
 
 pub struct GuessState {
@@ -604,6 +606,7 @@ pub fn get_catalog(state: State<'_, AppState>) -> CatalogView {
 fn catalog_view(inner: &Inner) -> CatalogView {
     let engines = inner.saved_engines();
     let cat = lock(&inner.catalog);
+    let progress = crate::campaign::Progress::parse(lock(&inner.db).get("campaign").as_deref());
     let boards = cat
         .boards
         .iter()
@@ -627,7 +630,7 @@ fn catalog_view(inner: &Inner) -> CatalogView {
         boards,
         engines,
         presets: cat.engines.clone(),
-        themes: cat.themes.clone(),
+        themes: cat.themes.iter().filter(|t| t.reward.as_ref().is_none_or(|r| progress.is_done(r))).cloned().collect(),
         piece_sets: cat.piece_sets.clone(),
         personalities: cat.personalities.clone(),
         styles: styles::catalog(),
@@ -1160,18 +1163,29 @@ pub(crate) fn ui_lang(db: &Db) -> String {
 
 /// Live banter after an engine move in the session game (when banter is on).
 fn banter_lines(inner: &Inner, s: &mut Session, side: usize, d: &Decision) -> Vec<crate::roundtable::Line> {
-    let lang = {
+    // A rival bot (an engine seat with a personality) always talks; other
+    // engines only when banter is switched on.
+    let persona_of = |t: usize| s.seats.get(t).and_then(|x| x.engine.as_ref()).and_then(|e| e.persona.clone());
+    let rival = persona_of(side);
+    let (lang, on) = {
         let db = lock(&inner.db);
-        if db.get("banter").as_deref() != Some("true") {
-            return vec![];
-        }
-        ui_lang(&db)
+        (ui_lang(&db), db.get("banter").as_deref() == Some("true"))
     };
+    if !on && rival.is_none() {
+        return vec![];
+    }
     let personas = lock(&inner.catalog).personalities.clone();
-    let style_of = |t: usize| s.seats.get(t).and_then(|x| x.engine.as_ref()).map(|e| e.style);
-    let Some(mover_style) = style_of(side) else { return vec![] };
-    let opponent = if s.seats.len() == 2 { style_of(1 - side).map(|st| ((1 - side) as u8, st)) } else { None };
-    let lines = crate::roundtable::banter(&mut s.banter, &personas, &s.game, side as u8, mover_style, opponent, d, &lang);
+    let voice = |t: usize| -> Option<crate::roundtable::Persona> {
+        let e = s.seats.get(t)?.engine.as_ref()?;
+        match &e.persona {
+            Some(id) => personas.iter().find(|p| &p.id == id).cloned(),
+            None if on => crate::roundtable::persona_for(&personas, e.style).cloned(),
+            None => None,
+        }
+    };
+    let Some(mover_p) = voice(side) else { return vec![] };
+    let opp = if s.seats.len() == 2 { voice(1 - side).map(|p| ((1 - side) as u8, p)) } else { None };
+    let lines = crate::roundtable::banter_as(&mut s.banter, &s.game, side as u8, Some(&mover_p), opp.as_ref().map(|(t, p)| (*t, p)), d, &lang);
     crate::llm::maybe_rephrase(inner, lines, &lang)
 }
 
@@ -1212,6 +1226,8 @@ pub fn set_seats(state: State<'_, AppState>, seats: Vec<Seat>) -> Res<GameView> 
         return Err("a LAN game is in progress: leave it first".into());
     }
     validate_seats(&s.game.rules, &seats)?;
+    // Changing who plays abandons a campaign level (no winning it with both sides).
+    s.training.campaign = None;
     interrupt(inner, &mut s);
     s.seats = seats;
     Ok(game_view(&s))
@@ -1236,6 +1252,9 @@ pub(crate) fn play_local(inner: &Inner, uci: &str, god_override: bool) -> Res<Ga
         return Err("go to the latest move to play".into());
     }
     let human = s.seats.get(side).map(|x| x.human).unwrap_or(true);
+    if !human && s.training.campaign.is_some() {
+        return Err("God mode is off during a campaign level".into());
+    }
     if !human {
         if !god_override {
             return Err("it is an engine's turn (use God mode to override)".into());
@@ -2212,12 +2231,94 @@ fn daily_bump(inner: &Inner, kind: &str) {
     }
 }
 
-/// A guided endgame that has ended counts once for today's plan.
+/// When a game ends: a guided endgame counts once for today's plan, and a
+/// campaign level is marked won (unlocking the next one and its reward).
 fn endgame_done(inner: &Inner, s: &mut Session) {
-    if s.training.endgame && !s.training.counted && s.game.outcome() != Outcome::Ongoing {
+    let outcome = s.game.outcome();
+    if outcome == Outcome::Ongoing || s.training.counted {
+        return;
+    }
+    if s.training.endgame {
         s.training.counted = true;
         daily_bump(inner, "endgame");
     }
+    if let Some(level) = s.training.campaign.and_then(crate::campaign::level) {
+        s.training.counted = true;
+        let winner = match outcome {
+            Outcome::Win { team, .. } => Some(team),
+            _ => None,
+        };
+        if crate::campaign::succeeded(level, winner) {
+            let db = lock(&inner.db);
+            let mut p = crate::campaign::Progress::parse(db.get("campaign").as_deref());
+            if p.complete(level.id) {
+                if let Ok(j) = serde_json::to_string(&p) {
+                    let _ = db.set("campaign", &j);
+                }
+            }
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LevelView {
+    #[serde(flatten)]
+    level: crate::campaign::Level,
+    done: bool,
+    unlocked: bool,
+    /// The reward theme's name, if this level unlocks one.
+    reward: Option<String>,
+}
+
+#[tauri::command]
+pub fn campaign_list(state: State<'_, AppState>) -> Vec<LevelView> {
+    let inner = &state.0;
+    let p = crate::campaign::Progress::parse(lock(&inner.db).get("campaign").as_deref());
+    let cat = lock(&inner.catalog);
+    crate::campaign::LEVELS
+        .iter()
+        .map(|l| LevelView {
+            level: l.clone(),
+            done: p.is_done(l.id),
+            unlocked: p.unlocked(l.id),
+            reward: cat.themes.iter().find(|t| t.reward.as_deref() == Some(l.id)).map(|t| t.name.clone()),
+        })
+        .collect()
+}
+
+/// Play a campaign level (it must be unlocked) against its rival.
+#[tauri::command]
+pub fn campaign_start(state: State<'_, AppState>, id: String) -> Res<GameView> {
+    let inner = &state.0;
+    let level = crate::campaign::level(&id).ok_or("unknown campaign level")?;
+    if !crate::campaign::Progress::parse(lock(&inner.db).get("campaign").as_deref()).unlocked(level.id) {
+        return Err("win the previous level first".into());
+    }
+    let persona = lock(&inner.catalog).personalities.iter().find(|p| p.id == level.rival).cloned().ok_or("the campaign rivals are not installed")?;
+    let rules = inner.rules_for("standard")?;
+    let pos = match level.fen {
+        Some(f) => from_fen(&rules, f)?,
+        None => rules.start,
+    };
+    let mut bot = crate::roundtable::spec_for(&persona, 800);
+    bot.name = persona.name_in(&ui_lang(&lock(&inner.db)));
+    bot.elo = Some(level.elo);
+    bot.persona = Some(persona.id.clone());
+    let mut seats = vec![Seat { human: true, engine: None, remote: None }; 2];
+    seats[1 - level.color as usize] = Seat { human: false, engine: Some(bot), remote: None };
+    let mut s = lock(&inner.session);
+    interrupt(inner, &mut s);
+    crate::lan::drop_link(inner, &mut s, "the other player left the game");
+    s.chat.clear();
+    s.training = Training::default();
+    s.clock = None;
+    s.trainer = None;
+    s.seats = seats;
+    s.game = if level.fen.is_some() { Game::from_position(rules, pos) } else { Game::new(rules) };
+    s.training.campaign = Some(level.id);
+    s.recorded = false;
+    Ok(game_view(&s))
 }
 
 fn rep_lines(inner: &Inner, g: &Game, side: u8) -> Vec<(String, i64, i64)> {
@@ -2826,4 +2927,49 @@ pub fn lan_leave(state: State<'_, AppState>) -> crate::lan::LanStatus {
 #[tauri::command]
 pub fn app_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
+}
+
+#[cfg(test)]
+mod campaign_tests {
+    use super::*;
+
+    fn instance(tag: &str) -> Inner {
+        let base = std::env::temp_dir().join(format!("cf-camp-{}-{}", tag, std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let user_mods = base.join("mods");
+        let mods = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../mods");
+        Inner::new(Paths { data: base, mod_dirs: vec![mods, user_mods.clone()], user_mods }).unwrap()
+    }
+
+    /// Winning a level marks it done, opens the next and shows its reward theme;
+    /// losing does not; switching seats abandons the level.
+    #[test]
+    fn winning_a_level_unlocks_the_next_and_its_reward() {
+        let inner = instance("win");
+        let progress = |inner: &Inner| crate::campaign::Progress::parse(lock(&inner.db).get("campaign").as_deref());
+        let themes = |inner: &Inner| catalog_view(inner).themes.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+        assert!(!themes(&inner).contains(&"bronze".to_string()), "reward hidden at first");
+        let play = |inner: &Inner, level: &'static str, moves: &[&str]| {
+            let mut s = lock(&inner.session);
+            s.game = Game::new(inner.rules_for("standard").unwrap());
+            s.seats = vec![Seat { human: true, engine: None, remote: None }, Seat { human: false, engine: Some(default_engine()), remote: None }];
+            s.training = Training::default();
+            s.training.campaign = Some(level);
+            for m in moves {
+                s.game.play_uci(m).unwrap();
+            }
+            endgame_done(inner, &mut s);
+        };
+        // Scholar's mate for White (you) in level 1: won.
+        play(&inner, "first-steps", &["e2e4", "e7e5", "f1c4", "b8c6", "d1h5", "g8f6", "h5f7"]);
+        assert!(progress(&inner).is_done("first-steps") && progress(&inner).unlocked("fortress"));
+        // Level 2 you play Black: White mating you is a loss.
+        play(&inner, "fortress", &["e2e4", "e7e5", "f1c4", "b8c6", "d1h5", "g8f6", "h5f7"]);
+        assert!(!progress(&inner).is_done("fortress"));
+        // Fool's mate by Black: level 2 won, and its reward theme appears.
+        play(&inner, "fortress", &["f2f3", "e7e5", "g2g4", "d8h4"]);
+        assert!(progress(&inner).is_done("fortress"));
+        assert!(themes(&inner).contains(&"bronze".to_string()), "reward unlocked");
+        assert!(!themes(&inner).contains(&"gold".to_string()));
+    }
 }

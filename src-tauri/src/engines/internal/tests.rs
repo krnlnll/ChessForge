@@ -66,7 +66,7 @@ fn styles_unpredictable_zero_chaos_is_default_and_endgame_is_bad() {
     let r = e.rules().clone();
     let p = from_fen(&r, "4k3/8/8/8/3q4/4P3/8/4K3 w - - 0 1").unwrap();
     let res = e.search(&p, &[], Limits { max_depth: 3, max_nodes: u64::MAX, move_time_ms: 60_000 }, true, None);
-    let cands: Vec<Candidate> = res.moves.iter().map(|s| Candidate { score: s.score, capture: s.mv.is_capture(), check: false }).collect();
+    let cands: Vec<Candidate> = res.moves.iter().map(|s| Candidate { score: s.score, capture: s.mv.is_capture(), check: false, greedy: 0 }).collect();
     let mut rng = Rng::new(42);
     for _ in 0..50 {
         let p0 = Policy { style: Style::Unpredictable, chaos: 0.0, blunder_rate: 0.0, temperature: 0.0 };

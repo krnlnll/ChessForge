@@ -1,0 +1,12 @@
+{
+  "id": "gold",
+  "name": "Gold (board)",
+  "layer": "board",
+  "reward": "final",
+  "vars": {
+    "--sq-light": "#fbefc9",
+    "--sq-dark": "#c9a227",
+    "--sq-border": "#6d5410",
+    "--coord": "#6d5410"
+  }
+}

@@ -10,8 +10,9 @@ import { ModsHub } from "./modkit";
 import { GamesBrowser, OpeningCard } from "./data";
 import { exportGif, exportPng } from "./exporter";
 import { ChatCard } from "./chat";
-import { RoundtableCard, useRoundtableEvents } from "./roundtable";
+import { Avatar, personaName, RoundtableCard, useRoundtableEvents } from "./roundtable";
 import { isTrain, TrainCard, type TrainActions, type TrainMode } from "./training";
+import { RivalsPanel } from "./rivals";
 import { LanBar, LanPanel } from "./lan";
 import { Welcome } from "./welcome";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
@@ -126,6 +127,7 @@ export default function App() {
   const [rtFocus, setRtFocus] = useState<string | null>(null);
   const [lanSt, setLanSt] = useState<LanStatus | null>(null);
   const [veil, setVeil] = useState<Veil>("off");
+  const [campaign, setCampaign] = useState<string | null>(null);
   const [area, setArea] = useState({ w: 0, h: 0 });
   const busy = useRef(false);
   // Roundtable feed: council lines, engine banter and tournament banter (newest last, capped).
@@ -331,6 +333,21 @@ export default function App() {
       toast(t("premove.discarded", { move: uci }));
     }
   }, [view, premove]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---- campaign: when a level's game ends, tell the result and refresh unlocks ----
+  useEffect(() => {
+    if (!campaign || !view || view.outcome.type === "ongoing") return;
+    const id = campaign;
+    setCampaign(null);
+    (async () => {
+      const levels = await api.campaignList().catch(() => []);
+      const l = levels.find((x) => x.id === id);
+      if (l?.done) {
+        toast(l.reward ? t("camp.wonReward", { level: t(`camp.${id}.name`), reward: l.reward }) : t("camp.won", { level: t(`camp.${id}.name`) }));
+        api.catalog().then(setCatalog).catch(() => undefined);
+      } else toast(t("camp.notYet", { level: t(`camp.${id}.name`) }));
+    })();
+  }, [view?.outcome.type, campaign]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- optional LAN games: the core pushes every remote move and status change ----
   useEffect(() => {
@@ -567,10 +584,14 @@ export default function App() {
     const s = view.seats[ti];
     const e = s?.engine;
     const st = e ? catalog.styles.find((x) => x.id === e.style) : undefined;
-    const label = s?.remote ? t("lan.seat", { name: s.remote }) : s?.human ? t("seat.human") : e ? `${engineName(e)} · ${st ? styleLabel(st.id, st.label) : e.style}${e.elo ? ` · ${e.elo}` : ""}` : "";
+    const persona = e?.persona ? catalog.personalities.find((p) => p.id === e.persona) : undefined;
+    const label = s?.remote ? t("lan.seat", { name: s.remote }) : s?.human ? t("seat.human")
+      : persona ? `${personaName(persona)} · ${st ? styleLabel(st.id, st.label) : e!.style}${e!.elo ? ` · ${e!.elo}` : ""}`
+      : e ? `${engineName(e)} · ${st ? styleLabel(st.id, st.label) : e.style}${e.elo ? ` · ${e.elo}` : ""}` : "";
     return (
       <div key={ti} className={`player${view.side === ti && view.outcome.type === "ongoing" ? " on" : ""}${view.alive[ti] ? "" : " out"}`} style={two ? { width: bw } : undefined}>
         <span className="swatch" style={{ background: view.teams[ti].color }} />
+        {persona && <Avatar p={persona} size={22} />}
         <b>{teamName(view.teams[ti].name)}</b>
         <span className="seat-label grow">{label}</span>
         {view.checks && <span className="checks-count" title={t("variant.checksTitle")}>✚ {view.checks[0][ti]}/{view.checks[1]}</span>}
@@ -595,6 +616,10 @@ export default function App() {
           </span>
         )}
         {thinking && view.side === ti && <span className="pulse" aria-label={t("status.thinkingShort")} />}
+        {e?.persona && (() => {
+          const said = [...rtFeed].reverse().find((l) => l.persona === e.persona);
+          return said ? <span className="say" role="status" title={said.text}>{said.text}</span> : null;
+        })()}
         {view.clock && <ClockFace clock={view.clock} team={ti} receivedAt={receivedAt} onExpire={onClockExpire} />}
       </div>
     );
@@ -851,8 +876,17 @@ export default function App() {
       </main>
 
       <Drawer open={drawer !== null} title={drawerMeta[shown].title} eyebrow={drawerMeta[shown].eyebrow} wide={drawerMeta[shown].wide} onClose={() => setDrawer(null)}>
-        {shown === "play" && <PlayPanel catalog={catalog} view={view} onApply={(seats) => act(api.setSeats(seats))} onNew={(board, seats) => newGame(board, seats).then(() => setDrawer(null))}
-          timeControl={prefs.timeControl} setTimeControl={(tc) => setPrefs({ timeControl: tc })} />}
+        {shown === "play" && <>
+          <PlayPanel catalog={catalog} view={view} onApply={(seats) => act(api.setSeats(seats))} onNew={(board, seats) => newGame(board, seats).then(() => setDrawer(null))}
+            timeControl={prefs.timeControl} setTimeControl={(tc) => setPrefs({ timeControl: tc })} />
+          <hr className="divider" />
+          <RivalsPanel catalog={catalog} onError={fail}
+            onPlay={(seats) => { setCampaign(null); setLearn(null); newGame("standard", seats).then(() => { setDrawer(null); setPaused(false); }); }}
+            onCampaign={async (id) => {
+              setLearn(null); setAnalysis(null); setReview(null); setShowReview(false);
+              if (await act(api.campaignStart(id))) { setCampaign(id); setDrawer(null); setPaused(false); }
+            }} />
+        </>}
         {shown === "engines" && <EnginesPanel catalog={catalog} onChange={(engines) => setCatalog({ ...catalog, engines })} onError={fail} />}
         {shown === "tournaments" && <TournamentPanel catalog={catalog} onError={fail} onWatch={() => { setWatching(true); setDrawer(null); }} />}
         {shown === "learn" && <LearnPanel onPuzzle={startPuzzle} onTrainer={(team) => startTrainer(team)} onEndgame={startEndgame} teacher={prefs.teacher} setTeacher={(v) => setPrefs({ teacher: v })} onError={fail}

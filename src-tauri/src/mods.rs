@@ -68,6 +68,9 @@ pub struct ThemeDesc {
     pub vars: HashMap<String, String>,
     #[serde(default)]
     pub source: String,
+    /// Campaign reward: hidden until this campaign level is won.
+    #[serde(default)]
+    pub reward: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

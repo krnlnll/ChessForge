@@ -1,0 +1,12 @@
+{
+  "id": "bronze",
+  "name": "Bronze (board)",
+  "layer": "board",
+  "reward": "fortress",
+  "vars": {
+    "--sq-light": "#f0d9b5",
+    "--sq-dark": "#a8743f",
+    "--sq-border": "#5a3a1a",
+    "--coord": "#5a3a1a"
+  }
+}

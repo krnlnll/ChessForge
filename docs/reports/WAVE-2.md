@@ -287,3 +287,57 @@ Each section below was built, tested and exercised live (CDP-driven app windows)
 - Engine judgements come from short searches.
 - In the live test the "wrong" puzzle answer was as good as the solution, so it counted as solved. The card path for a real miss is covered by the Rust tests, not live.
 - The practice card still says "libro" when practising the repertoire.
+
+---
+
+## Rivals & story — personality bots, campaign, human-like mistakes
+
+**Files:**
+- New: `src-tauri/src/campaign.rs`.
+- `engines/styles/mod.rs` (`natural_mistake`, `Candidate.greedy`), `engines/mod.rs` (`EngineSpec.persona`, the material gain per move, test).
+- `roundtable.rs` (`banter_as`: a rival speaks as its own personality), `mods.rs` (`ThemeDesc.reward`).
+- `app.rs`: `campaign_list`, `campaign_start`, the game-end hook, reward themes hidden until earned, and anti-cheat (changing seats abandons a level; God mode is off in a level).
+- New mod `mods/campaign/` (3 original reward themes: Bronze, Silver, Gold).
+- UI: `ui/rivals.tsx` (new), `App.tsx` (rival name, avatar and speech bubble on the player strip), `api.ts`, styles, locales.
+
+**What it does**
+- **Rivals:**
+  - The 5 roundtable characters are playable bots: Professor 2000, Blaze 1900, Troubadour 1800, Sage 1850 and Bastion 1750.
+  - Each plays at its ELO with its style, and you pick your colour.
+  - The bot talks during the game. Its lines are built from its real moves, as in the roundtable, and it speaks even with banter off.
+  - Its latest line shows as a bubble next to its name.
+- **Campaign:** 6 levels of rising strength.
+  - Professor 700; Bastion 900 (you play Black); Sage 1100 in a K+R vs K ending; Troubadour 1300 in a King's Gambit (Black); Blaze 1600; Professor 1900 (Black, a draw is enough).
+  - Winning a level opens the next one.
+  - Levels 2, 4 and 6 unlock the Bronze, Silver and Gold themes; they stay hidden until then and then appear in Themes, with a toast.
+  - Progress is stored in the database.
+- **Human-like mistakes** (an approximation, said in the UI): when an ELO-limited engine errs, it now judges the moves the way a weaker player does.
+  - Captures and checks are seen first, and the material won right away counts fully.
+  - How bad the move really is counts only a tenth.
+  - So its errors look like grabbing a defended pawn and missing the reply, not random moves.
+  - This applies to the "Human-like" style and to every ELO-limited engine.
+
+**Verified**
+- Rust:
+  - `campaign::levels_unlock_in_order_and_goals_are_checked`: levels open in order, win and draw goals, legal FENs, the rivals exist, 3 reward themes.
+  - `app::campaign_tests::winning_a_level_unlocks_the_next_and_its_reward`:
+    - a mate as White wins level 1;
+    - being mated while playing Black does not win level 2, and a Fool's mate by Black does;
+    - after that, "bronze" appears in the catalog and "gold" does not.
+  - `engines::weak_engines_make_natural_mistakes`:
+    - In "4k3/8/5n2/3p4/8/8/8/3QK3", only Qxd5?? loses (Nxd5).
+    - An 800 "human" grabs it at least 6 times in 200 (about 16 in practice). A 2400 never does, and an 800 default engine also falls for it.
+    - 8/8 stable runs.
+  - All 90 Rust tests pass.
+- Live:
+  - Play drawer: the rivals list and the campaign (level 1 open; levels 2–6 locked, with rewards "Premio: Bronze / Silver / Gold").
+  - Brasa as White: after "…dxc4" her bubble said "¡dxc4! Mantengo la presión.".
+  - Level 1 started against "Profesora · Normal · 700" with her avatar.
+  - God mode on her turn was refused ("God mode is off during a campaign level"), and starting level 3 was refused ("win the previous level first").
+  - No console errors.
+- Screenshots: `s2g-rivals-campaign.png`, `s2g-rival-game.png`.
+
+**Honest notes:**
+- I did not win a level by playing it in the UI. The full unlock path (win → next level → theme appears) is proven in the Rust test with real mates in the session.
+- Rivals comment on their own moves only, not on yours.
+- The human-like model is a heuristic; for real human imitation a Maia network can still be added as a UCI engine.

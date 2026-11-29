@@ -103,6 +103,23 @@ pub struct Candidate {
     pub score: i32,
     pub capture: bool,
     pub check: bool,
+    /// What the move wins right away (centipawns of material), ignoring every
+    /// reply: the one-move horizon a weaker player calculates with.
+    pub greedy: i32,
+}
+
+/// A "natural" mistake, judged the way a weaker player looks at a position:
+/// captures and checks are noticed first, the material won right away counts
+/// fully, and how much worse the move really is (vs the best) only a tenth.
+/// So the errors look like a person's (grabbing a pawn and missing the reply),
+/// not random moves. An approximation of human play, not a model of a player.
+fn natural_mistake(cands: &[Candidate], _temp: f64, rng: &mut Rng) -> usize {
+    let best = cands.first().map_or(0, |c| c.score) as f64;
+    let seen: Vec<f64> = cands
+        .iter()
+        .map(|c| c.greedy as f64 + if c.capture { 50.0 } else { 0.0 } + if c.check { 25.0 } else { 0.0 } + 0.1 * (c.score as f64 - best))
+        .collect();
+    softmax_pick(&seen, 40.0, rng)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -163,14 +180,13 @@ pub fn choose(p: &Policy, cands: &[Candidate], rng: &mut Rng) -> usize {
         Style::Human => {
             let adj: Vec<f64> = cands.iter().map(|c| c.score as f64 + if c.capture { 30.0 } else { 0.0 } + if c.check { 20.0 } else { 0.0 }).collect();
             if rng.f64() < p.blunder_rate as f64 {
-                // A human blunder: something from the top half.
-                return rng.below((n / 2).max(1));
+                return natural_mistake(cands, p.temperature as f64, rng);
             }
             softmax_pick(&adj, p.temperature as f64, rng)
         }
         _ => {
             if p.blunder_rate > 0.0 && rng.f64() < p.blunder_rate as f64 {
-                softmax_pick(&scores, p.temperature.max(60.0) as f64, rng)
+                natural_mistake(cands, p.temperature as f64, rng)
             } else {
                 0
             }

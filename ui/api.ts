@@ -20,11 +20,14 @@ export interface EngineSpec {
   useBook: boolean;
   resign: boolean;
   resignBelowCp: number;
+  /** A roundtable personality playing as this engine (rival bots). */
+  persona?: string | null;
 }
 
 export interface Seat { human: boolean; engine?: EngineSpec | null; /** LAN opponent's name (set by the core only). */ remote?: string | null }
 
 export type Veil = "off" | "ghost" | "blind";
+export interface LevelView { id: string; rival: string; elo: number; fen: string | null; color: number; goal: "win" | "draw"; done: boolean; unlocked: boolean; reward: string | null }
 export interface SrsCard { kind: "puzzle" | "opening"; item: string; ease: number; intervalDays: number; due: number; reps: number; lapses: number }
 export interface DailyStatus { today: { puzzles: number; opening: number; endgame: number }; goals: [number, number, number]; done: boolean; streak: number; bestStreak: number; due: number; cards: number; puzzle: number | null; opening: string | null; endgame: string }
 export interface DrillResult { correct: boolean; book: string[]; view: GameView }
@@ -273,6 +276,8 @@ export const api = {
   settingsSet: (key: string, value: string) => invoke<void>("settings_set", { key, value }),
   roundtableCouncil: (voices: string[], msEach: number) => invoke<RtLine[]>("roundtable_council", { voices, msEach }),
   roundtableStop: () => invoke<void>("roundtable_stop"),
+  campaignList: () => invoke<LevelView[]>("campaign_list"),
+  campaignStart: (id: string) => invoke<GameView>("campaign_start", { id }),
   dailyStatus: () => invoke<DailyStatus>("daily_status"),
   srsDueList: () => invoke<SrsCard[]>("srs_due_list"),
   srsOpeningLoad: (item: string) => invoke<GameView>("srs_opening_load", { item }),

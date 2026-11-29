@@ -1,5 +1,6 @@
 pub mod app;
 pub mod backup;
+pub mod campaign;
 pub mod chat;
 pub mod clock;
 pub mod core;
@@ -85,6 +86,8 @@ pub fn run() {
             app::profile_rating,
             app::profile_weakness,
             app::profile_analyze,
+            app::campaign_list,
+            app::campaign_start,
             app::daily_status,
             app::srs_due_list,
             app::srs_opening_load,

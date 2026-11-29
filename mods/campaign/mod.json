@@ -1,0 +1,12 @@
+{
+  "id": "campaign",
+  "name": "Campaign rewards",
+  "version": "1.0.0",
+  "author": "ChessForge",
+  "description": "Themes you unlock by winning campaign levels (hidden until then).",
+  "themes": [
+    "themes/bronze.json",
+    "themes/silver.json",
+    "themes/gold.json"
+  ]
+}
