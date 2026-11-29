@@ -1,0 +1,226 @@
+# Roadmap part 2 — report (one section per feature)
+
+Each section below was built, tested and exercised live (CDP-driven app windows) before the next one started.
+
+---
+
+## A — Player chat (hotseat + LAN)
+
+**Files:** `src-tauri/src/chat.rs` (new), `app.rs` (`chat_list`, `chat_send`, chat in `Session`, PGN on record, setting `chatSave`), `lan.rs` (`Chat` message), `ui/chat.tsx` (new), `App.tsx`, `api.ts`, `styles.css`, locales.
+
+**What it does**
+- A "Chat" card appears in games between people:
+  - in hotseat (two human seats on one PC) you pick who is writing;
+  - over LAN you always write as yourself.
+- Free text up to 280 characters, plus 6 quick phrases ("Good game!", "Good luck!", "Thanks!", "Wow, nice move!", "Takeback?", "Draw?").
+- Quick phrases travel as keys, so each side sees them in its own language.
+- Each message shows a colour avatar with the initial, the name and the time.
+- Optional switch "Save the chat into the game record": the chat goes into the PGN as one `{Chat: …}` comment before the first move (time in UTC). The PGN still imports.
+- The core checks who may speak:
+  - games against engines are refused;
+  - a LAN message is always labelled with the peer's name, whatever it claims.
+- The core also cleans text and keeps at most 500 messages.
+
+**Verified**
+- Rust:
+  - `chat::messages_are_cleaned_and_capped`;
+  - `chat::chat_goes_into_the_pgn_and_still_parses`;
+  - the LAN game test now also chats both ways and checks that the sender name comes from the connection.
+- Live:
+  - hotseat: "Hola, ¿empezamos?" as White, the quick phrase "¡Suerte!", then "Gracias, igualmente" as Black;
+  - an empty message and chat in an engine game are refused, and the card is hidden there;
+  - LAN: "Hola Ana, suerte" from Luis reached Ana, and Ana's quick phrase showed as "¡Buena partida!" for Luis;
+  - with saving on, the stored PGN contains `{Chat: [16:21 UTC] Luis: Hola Ana, suerte | [16:21 UTC] Ana: ¡Buena partida!}`;
+  - no console errors.
+- Screenshots: `docs/screenshots/s2a-chat-hotseat.png`, `s2a-chat-lan-host.png`, `s2a-chat-lan-guest.png`.
+
+**Honest notes:** "Takeback?" and "Draw?" are only chat phrases here; real draw offers and takebacks come in "Finish LAN". Times in the PGN are UTC.
+
+---
+
+## B — Engine roundtable (council + live banter)
+
+**Files:**
+- New: `src-tauri/src/roundtable.rs`, `llm.rs`.
+- Changed: `mods.rs` (mods can add `personalities`), `engines/mod.rs` (`think_in_style`), `tournament.rs` (live hook gets the decision), `app.rs` (`roundtable_council`, `roundtable_stop`, banter in `engine_move` and tournaments, settings `banter`, `llmEndpoint`, `llmModel`).
+- UI: `ui/roundtable.tsx` (new), `App.tsx`, `api.ts`, `compete.tsx`, styles, locales.
+- New mod: `mods/roundtable/` with 5 original voices (Blaze/Brasa, Sage/Sabia, Bastion/Bastión, Troubadour/Trovador, Professor/Profesora). Each has an SVG avatar and a phrase bank in English and Spanish.
+
+**How the lines are made (no AI)**
+- Each line is a phrase from the personality's bank, filled with concrete engine data:
+  - `{san}`: its best move;
+  - `{eval}`: its evaluation;
+  - `{reply}`: the reply it expects;
+  - `{other}` / `{otherSan}` / `{otherEval}`: another voice and how *this* voice rates that voice's move.
+- Choices are deterministic per position. The card says so in a tooltip ("con datos del motor").
+- Each voice analyses with its **own style's** evaluation weights (new `think_in_style`), so they really can disagree. Before this fix, analysis mode used one neutral engine for everybody, and the test caught it.
+
+**Modes**
+1. **Council:** pick 2–6 voices and press "Convocar al consejo".
+   - Lines arrive one by one.
+   - Each voice gives its move and either agrees or disagrees with the previous speaker.
+   - Then the majority's voice answers up to two dissenters, quoting its own eval of their move.
+   - A "mood" line appears when someone sees ±3.
+   - Hovering a line draws its move on the board.
+2. **Banter** (switch, off by default), during engine-vs-engine games and while watching a tournament:
+   - at most one line per move;
+   - spaced several plies apart, except captures and checks;
+   - either the mover comments or the opponent reacts to whether it predicted the move;
+   - winning/losing is announced once.
+
+**Mod-extensible:** a mod lists `"personalities": [...]` with `id`, a name per language, `style`, `elo`, `avatar` (SVG, sanitized) and `phrases` per language and kind. Validation checks:
+- an English name and the open/agree/disagree phrases are present;
+- only known kinds and placeholders are used;
+- each phrase is at most 240 characters, and a voice has at most 600 phrases.
+
+**Optional LLM hook** (off by default):
+- Set a model address under "Modelo de lenguaje local". Only `http://127.0.0.1`, `localhost` or `[::1]` is accepted, with no DNS.
+- It uses the Ollama `/api/generate` format and can also read OpenAI-style `choices` replies.
+- The model only rephrases a finished line. If its text drops the move or the eval, or the model is down or slow, the template line is kept.
+- Rephrased lines are marked "modelo local".
+
+**Verified**
+- Rust (all pass):
+  - `bundled_personalities_load_and_validate`: 5 voices, every kind in en and es.
+  - `validation_rejects_bad_phrase_banks`.
+  - `council_lines_cite_real_moves_and_react_correctly`: each line names a legal move, agree/disagree matches the moves actually chosen, and no placeholder is left unfilled.
+  - `voices_keep_their_style_when_analysing`.
+  - `banter_is_readable_during_an_engine_game`: two real engines, 40 plies; at most one line per move and fewer than one line per two plies.
+  - `banter_reacts_to_predictions_and_says_moods_once`.
+  - `llm::only_local_endpoints_are_accepted`: public hosts, LAN IPs, https and DNS names are refused.
+  - `llm::a_rephrase_must_keep_the_move_and_eval`: tested against a fake local model, one that "lies" about the move, and a dead port.
+- Live:
+  - **Council** on an open Sicilian after 5…a6:
+    - Brasa "¡Bg5! … +0.22";
+    - Sabia agrees;
+    - Bastión "Bg5 deja agujeros… Bc4 es más seguro (+0.26)";
+    - Trovador "¿Bc4? ¡Prosa, Bastión! Be3 es poesía (+0.28)";
+    - Profesora prefers Bg5 (+0.16);
+    - then Brasa answers: "Para mí Bc4 vale solo +0.18, Bastión. Bg5 da +0.22", and the same for Be3.
+  - Hovering a line drew its arrow.
+  - **Banter:** 4 lines in a 23-ply engine game, and 16 lines in a long fast tournament game being watched. Every line named the real move.
+  - No console errors. Banter was switched back off.
+- Screenshots: `s2b-council.png`, `s2b-banter.png`.
+
+**Honest notes:**
+- The roundtable uses the internal engine (UCI engines are not voices).
+- Evaluations come from short searches (0.6 s per voice), so they are rough.
+- The phrases are templates, so they repeat over long sessions.
+- The LLM hook was tested against a fake local server. A real Ollama was not installed here.
+
+---
+
+## 1 — Your rating + weakness map
+
+**Files:**
+- New: `src-tauri/src/profile.rs`.
+- `data.rs`: `clocks` column (migration), `HumanGame`, `human_games()`.
+- `app.rs`: `profile_rating`, `profile_weakness`, `profile_analyze`; every timed game now records the mover's remaining time after each ply (`Session.move_clocks`, saved with the game).
+- UI: `ui/profile.tsx` (new), `learn.tsx`, `App.tsx`, `api.ts`, styles, locales.
+
+**How it works (said in the UI tooltip):**
+- **Rating:**
+  - It counts only your standard games against an engine **with an ELO setting**, and that setting is taken as the opponent's rating. The engine's ELO limiter is itself an approximation.
+  - The first 5 games give a performance rating (average opponent + 400·(W−L)/N); after that, normal Elo updates (K 40 for the first 20 games, then 20).
+  - Provisional under 10 games. It also shows the last-20 performance and your W/D/L.
+  - Games against engines without an ELO setting are counted separately, not rated.
+- **Weakness map:**
+  - Reuses the post-game review cache, with the same key as "Revisar partida". "Revisar N partidas más" reviews the pending ones in the background, with a progress counter.
+  - It groups your moves by phase:
+    - **opening:** first 12 moves;
+    - **endgame:** each side has at most a rook and a minor piece, or less;
+    - **middlegame:** the rest.
+  - For each phase it gives errors per 10 moves and the average winning chance lost.
+  - **Missed tactics:** the best move was a capture or a check.
+  - **Pieces left hanging:** after your mistake, the engine's best reply captures.
+  - **Time trouble:** only for games with clocks. It compares your errors when your clock was under max(10 %, 15 s) with your normal rate.
+  - Your 8 costliest moves are listed; clicking one opens that game at that move.
+
+**Verified**
+- Rust:
+  - `profile::rating_follows_results`: 50 % against 1500 stays around 1500, all wins give ≥ 1800, all losses give ≤ 1200, plus the provisional flag and result parsing.
+  - `profile::weakness_groups_errors_by_phase_tactics_and_time`: a scripted review checks the phase counts, one missed tactic, one hung piece, the example order, and low-time vs normal error rates.
+- Live:
+  - A timed game against a 900-ELO engine was recorded with clock times, and the rating went from 2 to 3 rated games (900, provisional).
+  - "Revisar 17 partidas más" reviewed all 17 of your stored games.
+  - The map showed "Más errores por jugada: Apertura" with bars, 2 hung pieces, and examples like "Jugada 5: Nc3 en vez de Ne5 · dejó una pieza colgada".
+  - Clicking that example opened game 36 at ply 9 (Nc3) and closed the drawer.
+  - Hovering the chart showed the tooltip "900 · vs ChessForge Internal 900: derrota".
+  - No console errors.
+- Screenshots: `s2c-profile.png`, `s2c-profile-examples.png`.
+
+**Honest notes:**
+- Your test database has few, short games, so the current numbers mean little; they become useful after real games.
+- Time-trouble data exists only for timed games played from now on.
+- Phases are rules of thumb.
+
+---
+
+## 2 — Eval graph + explanations in the review
+
+**Files:**
+- `src-tauri/src/review.rs`: `Explanation`, `explain`, `walk`. The cache key is now `v2`, so reviews without explanations are recomputed.
+- `profile.rs` (test fixture), `ui/review.tsx` (`whyText`, hover, key moments), `App.tsx`, `api.ts`, styles, locales.
+
+**What it does**
+- The advantage curve (already clickable) now has a hover crosshair and a caption line, for example "3… Nc6 · +8.84 · Buena".
+- Every inaccuracy, mistake, blunder or missed win carries an **explanation built from the engine's real lines**:
+  - **allowsMate:** the engine's reply line after your move mates.
+  - **dropsPiece:** within 4 plies of the reply line you are ≥ 2.5 pawns worse; it names the most valuable piece you lose.
+  - **missedMate / missedWin:** the best line mated, or won material, naming the piece.
+  - **better:** otherwise; it cites both the best move and the engine's continuation.
+- The current move shows its sentence. A "Momentos clave" list (mistakes, blunders, misses) jumps to each one.
+
+**Verified**
+- Rust:
+  - `reviews_a_short_game_with_a_blunder`: …Nf6?? is "allowsMate" and its line starts with the real "Qxf7#".
+  - `explanations_name_the_lost_piece_and_the_real_line`: 2…Qh4?? is "dropsPiece: queen" with the line "Nxh4…"; a missed free queen is "missedWin: queen".
+- Live:
+  - The game 1.e4 e5 2.Nf3 Qh4?? … was reviewed.
+  - Key moment: "2… Qh4 — Qh4 pierde material (dama) ante Nxh4: Nxh4 Nf6 Nc3 Nc6".
+  - The hover caption showed "3. Nxh4 · +9.04 · Buena", and clicking the curve moved the board.
+  - No console errors.
+- Screenshot: `s2d-review.png`.
+
+**Honest note:** the lines come from the same short review search (250 ms per position by default), so in sharp positions the "why" is only as deep as that search.
+
+---
+
+## 3 — Finish LAN: draws, takebacks, chat, spectators
+
+**Files:**
+- `src-tauri/src/lan.rs`: new messages `Offer`, `Answer`, `Spectate`, `Undo` and `Agreed`, plus `Hello.watch`; pending offers; the host's spectator list; `snapshot`, `watch_start`, `apply_watch`, `settle_offer`, `offer`, `answer`.
+- `core/game.rs` (`undo_last`), `clock.rs` (`restart`).
+- `app.rs`: `lan_offer`, `lan_answer`, `lan_join(watch)`; spectators can't move, resign or chat.
+- UI: `ui/lan.tsx` (`LanBar`, the "join as spectator" switch, spectator count), `App.tsx`, `api.ts`, styles, locales. Chat (section A) also runs over LAN.
+
+**Rules (enforced in Rust):**
+- One offer at a time. You can only ask to take back **your own** last move.
+- A move cancels any pending offer.
+- Accepting applies the result on both computers:
+  - **draw:** recorded as "de mutuo acuerdo";
+  - **takeback:** the move is removed and its player is on move again; the host re-syncs both clocks.
+- Spectators:
+  - The host keeps listening after the opponent joins and accepts up to 8 spectators.
+  - Each gets a snapshot (board, every move replayed and checked, names, clocks) and then every event live.
+  - Spectators can't move, resign, offer, chat or see engine help, and don't save the game.
+  - A third *player* is refused with "Esta partida ya tiene dos jugadores (entra como espectador para mirar)".
+- Everything stays local-network only.
+
+**Verified**
+- Rust:
+  - `lan::draws_and_takebacks_need_consent`: a takeback of the opponent's move is refused, and only one offer at a time is allowed; a declined offer changes nothing; an accepted takeback brings both boards back with White on move; a move cancels an offer; an agreed draw ends both games the same way.
+  - `lan::spectators_see_the_game_but_cannot_touch_it`: snapshot after 2 moves; live moves from both sides; the spectator can't move (even with God mode) or offer, and doesn't record; a third player is refused; the result and the host leaving reach the spectator.
+  - All 6 LAN tests pass, 3 runs in a row.
+- Live, three windows (A host, B opponent, C spectator):
+  - A played e4 and pressed "Pedir deshacer". B's bar showed "Ana pide deshacer su última jugada. Aceptar / Rechazar". B accepted, and both boards went back to the start.
+  - C turned on "Entrar como espectador" in the LAN drawer and joined. C saw "Mirando Ana – Luis" with the moves d4 d5, and then c4 live.
+  - A's bar showed "Espectadores: 1". C's attempts to move or chat were refused.
+  - B offered a draw and A declined (the game went on). A offered and B accepted, and all three windows showed "Tablas — de mutuo acuerdo".
+  - No console errors in any window.
+- Screenshots: `s2e-lan-offer.png`, `s2e-lan-spectator.png`.
+
+**Honest notes:**
+- Spectators don't receive the players' chat.
+- A spectator who joins after the game ended sees the final position but not how it ended (resignation, time).
+- Tested on one PC with three windows, not on separate machines.

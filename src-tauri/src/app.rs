@@ -1,0 +1,2306 @@
+//! Tauri commands. The UI only renders and sends intents; every rule, legality
+//! check, result and engine decision is made here in Rust.
+use crate::clock::{Clock, ClockView, TimeControl};
+use crate::core::descriptor::{CaptureEffect, RoyalRule};
+use crate::core::game::{outcome_of, Game, Outcome};
+use crate::engines::internal::MATE;
+use crate::core::notation::{from_fen, san, to_fen};
+use crate::core::setup::{self, Setup};
+use crate::core::rules::{Rules, NO_SQ};
+use crate::data::{Db, GameRecord, Stats, BOOK_PLIES};
+use crate::engines::styles::{self, Rng, StyleInfo};
+use crate::engines::{uci::UciEngine, Backend, Decision, EngineHost, EngineSpec, RankedMove, SearchInput, VARIANT_NOTICE};
+use crate::mods::{Catalog, ModInfo, PieceSetDesc, ThemeDesc};
+use crate::review::{self as rv, Review};
+use crate::tournament::{self, Runner, TournamentConfig, TournamentState};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::Instant;
+use tauri::{Emitter, State};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Seat {
+    pub human: bool,
+    #[serde(default)]
+    pub engine: Option<EngineSpec>,
+    /// LAN opponent's name (seats created by LAN games only).
+    #[serde(default)]
+    pub remote: Option<String>,
+}
+
+pub struct Session {
+    pub game: Game,
+    pub seats: Vec<Seat>,
+    /// Bumped on every manual change; in-flight engine moves for an older
+    /// generation are discarded (pause / god-mode override).
+    pub gen: u64,
+    pub god_lock: bool,
+    pub recorded: bool,
+    /// Chess clock for timed 2-team games (None = untimed).
+    pub clock: Option<Clock>,
+    /// Opening trainer: the team the human drills (the other side replies from the book).
+    pub trainer: Option<u8>,
+    /// Optional LAN game link (None unless the user plays over the local network).
+    pub lan: Option<crate::lan::LanLink>,
+    /// Chat between the people playing this game (hotseat or LAN).
+    pub chat: Vec<crate::chat::ChatMsg>,
+    /// Live engine banter state for this game.
+    pub banter: crate::roundtable::Banter,
+    /// The mover's remaining clock after each ply of the current game (timed games).
+    pub move_clocks: Vec<Option<i64>>,
+}
+
+/// Monotonic milliseconds for the clocks (never wall-clock time, so system clock
+/// changes cannot affect a game).
+pub(crate) fn now_ms() -> u64 {
+    static EPOCH: OnceLock<Instant> = OnceLock::new();
+    EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+/// The game to offer under “Continue” on the welcome screen.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LastGame {
+    board_id: String,
+    /// Chess960 and other per-game layouts.
+    layout: Option<Vec<String>>,
+    start_fen: Option<String>,
+    moves: Vec<String>,
+    seats: Vec<Seat>,
+    ts: u64,
+}
+
+/// Remember the session game while it is a normal game in progress.
+fn persist_last(inner: &Inner, s: &Session) {
+    let db = lock(&inner.db);
+    let g = &s.game;
+    // LAN games cannot be continued alone.
+    if s.recorded || s.trainer.is_some() || s.lan.is_some() || g.outcome() != Outcome::Ongoing || g.moves.is_empty() {
+        let _ = db.delete("lastGame");
+        return;
+    }
+    let last = LastGame {
+        board_id: g.rules.board.id.clone(),
+        layout: g.rules.board.random_back_rank.then(|| g.rules.board.layout.clone()),
+        start_fen: g.start_fen.clone(),
+        moves: g.moves.iter().map(|m| m.uci.clone()).collect(),
+        seats: s.seats.clone(),
+        ts: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+    };
+    if let Ok(j) = serde_json::to_string(&last) {
+        let _ = db.set("lastGame", &j);
+    }
+}
+
+/// Adjudicate a fallen flag. Called before every view and move.
+pub(crate) fn settle_clock(inner: &Inner, s: &mut Session) {
+    let lan_host = match s.lan.as_ref() {
+        Some(_) if !s.game.at_tip() => {
+            // A LAN game keeps running while you browse: judge the clock at the tip.
+            let cur = s.game.cursor;
+            s.game.goto(s.game.positions.len() - 1);
+            settle_clock(inner, s);
+            if s.game.outcome() == Outcome::Ongoing {
+                s.game.goto(cur);
+            }
+            return;
+        }
+        Some(l) => Some(l.host),
+        None => None,
+    };
+    let now = now_ms();
+    let ongoing = s.game.at_tip() && s.game.outcome() == Outcome::Ongoing;
+    let Some(c) = s.clock.as_mut() else { return };
+    if !ongoing {
+        c.finish(now);
+        return;
+    }
+    if lan_host == Some(false) {
+        return; // LAN guest: the host's clock adjudicates flags
+    }
+    if let Some(team) = c.flag(now) {
+        s.game.timeout(team as u8);
+        s.recorded = false;
+        maybe_record(inner, s);
+        crate::lan::local_timeout(s, team as u8);
+    }
+}
+
+/// Clock bookkeeping after a move by `mover` was applied to the game.
+pub(crate) fn clock_after_move(s: &mut Session, mover: usize) {
+    let now = now_ms();
+    let next = s.game.current().side as usize;
+    let over = s.game.outcome() != Outcome::Ongoing;
+    let ply = s.game.moves.len();
+    if let Some(c) = s.clock.as_mut() {
+        // The flag was checked just before the move, so this cannot fail.
+        let _ = c.moved(mover, next, now);
+        if over {
+            c.finish(now);
+        }
+        let left = c.view(now).remaining.get(mover).copied();
+        // Keep the list aligned with this game's plies (a new game overwrites it).
+        s.move_clocks.truncate(ply.saturating_sub(1));
+        s.move_clocks.resize(ply.saturating_sub(1), None);
+        s.move_clocks.push(left);
+    }
+}
+
+pub struct Paths {
+    pub data: PathBuf,
+    pub mod_dirs: Vec<PathBuf>,
+    pub user_mods: PathBuf,
+}
+
+pub struct Inner {
+    pub paths: Paths,
+    pub catalog: Mutex<Catalog>,
+    pub rules: Mutex<HashMap<String, Arc<Rules>>>,
+    pub session: Mutex<Session>,
+    pub play_host: Mutex<EngineHost>,
+    pub ana_host: Mutex<EngineHost>,
+    pub play_stop: Mutex<Arc<AtomicBool>>,
+    pub ana_stop: Mutex<Arc<AtomicBool>>,
+    pub council_stop: Mutex<Arc<AtomicBool>>,
+    pub review_stop: Mutex<Arc<AtomicBool>>,
+    pub db: Arc<Mutex<Db>>,
+    pub tourney: Arc<Mutex<TournamentState>>,
+    pub tourney_stop: Mutex<Arc<AtomicBool>>,
+    pub admin: AtomicBool,
+    pub lan: Mutex<crate::lan::LanCtl>,
+}
+
+pub struct AppState(pub Arc<Inner>);
+
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    // A panic elsewhere must not brick the app: recover the data.
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn default_engine() -> EngineSpec {
+    serde_json::from_value(serde_json::json!({ "id": "internal", "name": "ChessForge Internal", "backend": { "type": "internal" }, "moveTimeMs": 800 })).expect("valid spec")
+}
+
+impl Inner {
+    pub fn new(paths: Paths) -> Result<Inner, String> {
+        std::fs::create_dir_all(&paths.data).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&paths.user_mods).map_err(|e| e.to_string())?;
+        let db = Db::open(&paths.data.join("chessforge.db"))?;
+        db.license_init()?;
+        let catalog = Catalog::load(&paths.mod_dirs);
+        let rules = Arc::new(crate::core::standard_rules());
+        let mut ai = default_engine();
+        ai.elo = Some(1500);
+        let session = Session { game: Game::new(rules.clone()), seats: vec![Seat { human: true, engine: None, remote: None }, Seat { human: false, engine: Some(ai), remote: None }], gen: 0, god_lock: false, recorded: false, clock: None, trainer: None, lan: None, chat: vec![], banter: Default::default(), move_clocks: vec![] };
+        let mut rc = HashMap::new();
+        rc.insert("standard".to_string(), rules);
+        Ok(Inner {
+            paths,
+            catalog: Mutex::new(catalog),
+            rules: Mutex::new(rc),
+            session: Mutex::new(session),
+            play_host: Default::default(),
+            ana_host: Default::default(),
+            play_stop: Default::default(),
+            ana_stop: Default::default(),
+            council_stop: Default::default(),
+            review_stop: Default::default(),
+            db: Arc::new(Mutex::new(db)),
+            tourney: Default::default(),
+            tourney_stop: Default::default(),
+            admin: AtomicBool::new(false),
+            lan: Default::default(),
+        })
+    }
+
+    fn rules_for(&self, board_id: &str) -> Result<Arc<Rules>, String> {
+        if let Some(r) = lock(&self.rules).get(board_id) {
+            return Ok(r.clone());
+        }
+        let cat = lock(&self.catalog);
+        let b = cat.board(board_id).ok_or_else(|| format!("unknown board '{}'", board_id))?;
+        let r = Arc::new(Rules::compile(b, &cat.pieces)?);
+        lock(&self.rules).insert(board_id.to_string(), r.clone());
+        Ok(r)
+    }
+
+    /// Rules for a fresh game: boards with a random back rank (Chess960) get a
+    /// newly drawn setup every time; other boards use the cached rules.
+    pub(crate) fn rules_for_new_game(&self, board_id: &str) -> Result<Arc<Rules>, String> {
+        let cat = lock(&self.catalog);
+        let b = cat.board(board_id).ok_or_else(|| format!("unknown board '{}'", board_id))?;
+        if !b.random_back_rank {
+            drop(cat);
+            return self.rules_for(board_id);
+        }
+        let n = (Rng::from_time().next_u64() % 960) as u32;
+        let shuffled = crate::core::setup::shuffle_back_rank(b, &cat.pieces, n)?;
+        Ok(Arc::new(Rules::compile(&shuffled, &cat.pieces)?))
+    }
+
+    fn saved_engines(&self) -> Vec<EngineSpec> {
+        let db = lock(&self.db);
+        db.get("engines").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| vec![default_engine()])
+    }
+}
+
+// ---------------- views ----------------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PieceView {
+    id: String,
+    name: String,
+    symbol: String,
+    svg: Option<String>,
+    value: i32,
+    royal: bool,
+    castle_partner: bool,
+    effect: CaptureEffect,
+    description: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamView {
+    name: String,
+    color: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardView {
+    id: String,
+    name: String,
+    description: Option<String>,
+    width: u32,
+    height: u32,
+    teams: Vec<TeamView>,
+    standard: bool,
+    capture_royal: bool,
+    source: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogView {
+    pieces: Vec<PieceView>,
+    boards: Vec<BoardView>,
+    engines: Vec<EngineSpec>,
+    presets: Vec<EngineSpec>,
+    themes: Vec<ThemeDesc>,
+    piece_sets: Vec<PieceSetDesc>,
+    personalities: Vec<crate::roundtable::Persona>,
+    styles: Vec<StyleInfo>,
+    mods: Vec<ModInfo>,
+    variant_notice: &'static str,
+    user_mods_dir: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CellView {
+    piece: String,
+    team: u8,
+    frozen: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LegalView {
+    uci: String,
+    from: u8,
+    to: u8,
+    promo: Option<String>,
+    san: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistView {
+    san: String,
+    uci: String,
+    team: u8,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LastMove {
+    from: u8,
+    to: u8,
+    relocations: Vec<(u8, u8)>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameView {
+    board_id: String,
+    board_name: String,
+    width: i32,
+    height: i32,
+    active: Vec<bool>,
+    teams: Vec<TeamView>,
+    cells: Vec<Option<CellView>>,
+    side: u8,
+    alive: Vec<bool>,
+    legal: Vec<LegalView>,
+    history: Vec<HistView>,
+    cursor: usize,
+    outcome: Outcome,
+    last: Option<LastMove>,
+    check: Vec<u8>,
+    fen: Option<String>,
+    standard: bool,
+    notice: Option<String>,
+    seats: Vec<Seat>,
+    god_lock: bool,
+    gen: u64,
+    hash: String,
+    fullmove: u16,
+    clock: Option<ClockView>,
+    /// Crazyhouse: pieces in hand per team (empty on other boards).
+    hands: Vec<Vec<HandView>>,
+    /// Three-check: checks given per team and the target.
+    checks: Option<(Vec<u8>, u8)>,
+    /// King of the Hill goal cells.
+    goal: Vec<u8>,
+    /// Rules summary for the UI ("atomic", "drops", ...).
+    variant: Vec<&'static str>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HandView {
+    piece: String,
+    count: u8,
+}
+
+pub(crate) fn game_view(s: &Session) -> GameView {
+    view_of(&s.game, &s.seats, s.god_lock, s.gen, s.clock.as_ref())
+}
+
+/// View of any game (the session's, or a tournament game being watched).
+fn view_of(g: &Game, seats: &[Seat], god_lock: bool, gen: u64, clock: Option<&Clock>) -> GameView {
+    let r = &g.rules;
+    let pos = g.current();
+    let legal_moves = g.legal();
+    let legal = legal_moves
+        .iter()
+        .map(|&m| LegalView { uci: r.uci(m), from: m.from, to: m.to, promo: (m.promo != 0).then(|| r.kinds[m.promo as usize - 1].desc.id.clone()), san: san(r, pos, m, &legal_moves) })
+        .collect();
+    let cells = (0..r.n_cells())
+        .map(|c| {
+            let p = pos.cells[c];
+            (!p.is_empty()).then(|| CellView { piece: r.kinds[p.k()].desc.id.clone(), team: p.team, frozen: p.flags & crate::core::rules::F_FROZEN != 0 })
+        })
+        .collect();
+    let check = (0..r.n_teams())
+        .filter(|&t| r.alive(pos, t) && pos.royal[t] != NO_SQ && r.board.royal_rule == RoyalRule::Checkmate && r.in_check(pos, t))
+        .map(|t| pos.royal[t])
+        .collect();
+    let last = (g.cursor > 0).then(|| {
+        let m = &g.moves[g.cursor - 1];
+        LastMove { from: m.mv.from, to: m.mv.to, relocations: m.relocations.clone() }
+    });
+    let notice = if !r.standard {
+        Some(if r.n_teams() > 2 { format!("{} Multi-player search is shallow (limited strength).", VARIANT_NOTICE) } else { VARIANT_NOTICE.to_string() })
+    } else {
+        None
+    };
+    GameView {
+        board_id: r.board.id.clone(),
+        board_name: r.board.name.clone(),
+        width: r.w,
+        height: r.h,
+        active: r.active.clone(),
+        teams: r.teams.iter().map(|t| TeamView { name: t.name.clone(), color: t.color.clone() }).collect(),
+        cells,
+        side: pos.side,
+        alive: (0..r.n_teams()).map(|t| r.alive(pos, t)).collect(),
+        legal,
+        history: g.moves.iter().map(|m| HistView { san: m.san.clone(), uci: m.uci.clone(), team: m.team }).collect(),
+        cursor: g.cursor,
+        outcome: g.outcome(),
+        last,
+        check,
+        fen: to_fen(r, pos),
+        standard: r.standard,
+        notice,
+        seats: seats.to_vec(),
+        god_lock,
+        gen,
+        hash: format!("{:016x}", pos.hash),
+        fullmove: pos.fullmove,
+        clock: clock.map(|c| c.view(now_ms())),
+        hands: if r.board.drops {
+            (0..2)
+                .map(|t| (0..r.kinds.len()).filter(|&k| pos.hand[t][k] > 0).map(|k| HandView { piece: r.kinds[k].desc.id.clone(), count: pos.hand[t][k] }).collect())
+                .collect()
+        } else {
+            vec![]
+        },
+        checks: r.board.checks_to_win.map(|n| (pos.checks[..r.n_teams()].to_vec(), n)),
+        goal: (0..r.n_cells()).filter(|&c| r.goal[c]).map(|c| c as u8).collect(),
+        variant: [
+            (r.board.atomic, "atomic"),
+            (r.board.drops, "drops"),
+            (r.has_goal(), "hill"),
+            (r.board.checks_to_win.is_some(), "checks"),
+            (r.board.castling == crate::core::descriptor::CastlingMode::Fixed, "960"),
+        ]
+        .into_iter()
+        .filter_map(|(on, v)| on.then_some(v))
+        .collect(),
+    }
+}
+
+fn seat_label(seat: &Seat) -> String {
+    if let Some(name) = &seat.remote {
+        return format!("{} (LAN)", name);
+    }
+    match (&seat.engine, seat.human) {
+        (Some(e), false) => {
+            let style = if e.style == styles::Style::Default { String::new() } else { format!(" [{:?}]", e.style) };
+            let elo = e.elo.map(|x| format!(" {}", x)).unwrap_or_default();
+            format!("{}{}{}", e.name, elo, style)
+        }
+        _ => "Human".into(),
+    }
+}
+
+/// Save a finished game once (learning DB).
+pub(crate) fn maybe_record(inner: &Inner, s: &mut Session) {
+    if s.recorded || !s.game.at_tip() || s.game.outcome() == Outcome::Ongoing || s.game.moves.is_empty() {
+        return;
+    }
+    s.recorded = true;
+    let seats: Vec<String> = s.seats.iter().map(seat_label).collect();
+    let mut tags = vec![("Event", "ChessForge game".to_string())];
+    if seats.len() == 2 {
+        tags.push(("White", seats[0].clone()));
+        tags.push(("Black", seats[1].clone()));
+    }
+    let mut rec = GameRecord::from_game(&s.game, seats, serde_json::to_string(&s.seats).unwrap_or_default(), &tags);
+    if s.clock.is_some() && s.move_clocks.len() == s.game.moves.len() {
+        rec.clocks = serde_json::to_string(&s.move_clocks).ok();
+    }
+    let mut db = lock(&inner.db);
+    if db.get("chatSave").as_deref() == Some("true") {
+        rec.pgn = crate::chat::into_pgn(&rec.pgn, &s.chat);
+    }
+    if let Err(e) = db.record_game(&rec) {
+        eprintln!("could not record game: {}", e);
+    }
+}
+
+fn validate_seats(r: &Rules, seats: &[Seat]) -> Result<(), String> {
+    if seats.len() != r.n_teams() {
+        return Err(format!("this board needs {} seats", r.n_teams()));
+    }
+    for s in seats {
+        if s.remote.is_some() {
+            return Err("remote seats are created by LAN games only".into());
+        }
+        if !s.human {
+            let e = s.engine.as_ref().ok_or("engine seat without an engine")?;
+            if !r.standard && matches!(e.backend, Backend::Uci { .. }) {
+                return Err(VARIANT_NOTICE.into());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Tests: resign for your own side in the session game (the command body).
+#[cfg(test)]
+pub(crate) fn resign_for_test(inner: &Inner) {
+    let mut s = lock(&inner.session);
+    let me = s.lan.as_ref().map(|l| l.me).unwrap_or(0);
+    let tip = s.game.positions.len() - 1;
+    s.game.goto(tip);
+    s.game.resign(me);
+    let ply = s.game.cursor;
+    crate::lan::local_resign(&mut s, me, ply);
+}
+
+#[cfg(test)]
+pub(crate) fn validate_seats_for_test(r: &Rules, seats: &[Seat]) -> Result<(), String> {
+    validate_seats(r, seats)
+}
+
+fn search_input(g: &Game) -> SearchInput {
+    SearchInput {
+        rules: g.rules.clone(),
+        pos: *g.current(),
+        history: g.history_hashes(),
+        start_fen: g.start_fen.clone().filter(|f| Some(f.clone()) != to_fen(&g.rules, &g.rules.start)),
+        moves: g.moves[..g.cursor].iter().map(|m| m.uci.clone()).collect(),
+    }
+}
+
+// ---------------- commands ----------------
+
+type Res<T> = Result<T, String>;
+
+#[tauri::command]
+pub fn get_catalog(state: State<'_, AppState>) -> CatalogView {
+    catalog_view(&state.0)
+}
+
+fn catalog_view(inner: &Inner) -> CatalogView {
+    let engines = inner.saved_engines();
+    let cat = lock(&inner.catalog);
+    let boards = cat
+        .boards
+        .iter()
+        .map(|(b, src)| {
+            let standard = Rules::compile(b, &cat.pieces).map(|r| r.standard).unwrap_or(false);
+            BoardView {
+                id: b.id.clone(),
+                name: b.name.clone(),
+                description: b.description.clone(),
+                width: b.width,
+                height: b.height,
+                teams: b.teams.iter().map(|t| TeamView { name: t.name.clone(), color: t.color.clone() }).collect(),
+                standard,
+                capture_royal: b.royal_rule == RoyalRule::Capture,
+                source: src.clone(),
+            }
+        })
+        .collect();
+    CatalogView {
+        pieces: cat.pieces.iter().map(|p| PieceView { id: p.id.clone(), name: p.name.clone(), symbol: p.symbol.clone(), svg: p.svg.clone(), value: p.value, royal: p.royal, castle_partner: p.castle_partner, effect: p.on_capture, description: p.description.clone() }).collect(),
+        boards,
+        engines,
+        presets: cat.engines.clone(),
+        themes: cat.themes.clone(),
+        piece_sets: cat.piece_sets.clone(),
+        personalities: cat.personalities.clone(),
+        styles: styles::catalog(),
+        mods: cat.mods.clone(),
+        variant_notice: VARIANT_NOTICE,
+        user_mods_dir: inner.paths.user_mods.display().to_string(),
+    }
+}
+
+#[tauri::command]
+pub fn get_state(state: State<'_, AppState>) -> GameView {
+    let mut s = lock(&state.0.session);
+    settle_clock(&state.0, &mut s);
+    game_view(&s)
+}
+
+/// Pause or resume the running clock (engine Pause / Play).
+#[tauri::command]
+pub fn set_clock_running(state: State<'_, AppState>, running: bool) -> GameView {
+    let mut s = lock(&state.0.session);
+    settle_clock(&state.0, &mut s);
+    let now = now_ms();
+    if let (false, Some(c)) = (s.lan.is_some(), s.clock.as_mut()) {
+        if running { c.resume(now) } else { c.pause(now) }
+    }
+    game_view(&s)
+}
+
+// ---------------- position editor ----------------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupCheck {
+    /// Why the setup is not a legal position (None = valid).
+    error: Option<String>,
+    fen: Option<String>,
+    legal: usize,
+    outcome: Option<Outcome>,
+    castle_candidates: Vec<u8>,
+}
+
+/// A setup to edit: "current" game position, "start" position or "empty" board.
+#[tauri::command]
+pub fn setup_of(state: State<'_, AppState>, board_id: String, which: String) -> Res<Setup> {
+    let inner = &state.0;
+    if which == "current" {
+        let s = lock(&inner.session);
+        if s.game.rules.board.id == board_id {
+            return Ok(setup::to_setup(&s.game.rules, s.game.current()));
+        }
+    }
+    let rules = inner.rules_for(&board_id)?;
+    let pos = if which == "empty" { crate::core::notation::empty_position(&rules) } else { rules.start };
+    Ok(setup::to_setup(&rules, &pos))
+}
+
+#[tauri::command]
+pub fn setup_from_fen(state: State<'_, AppState>, board_id: String, fen: String) -> Res<Setup> {
+    let rules = state.0.rules_for(&board_id)?;
+    let pos = from_fen(&rules, &fen)?;
+    Ok(setup::to_setup(&rules, &pos))
+}
+
+/// Validate a setup (live feedback while editing).
+#[tauri::command]
+pub fn setup_check(state: State<'_, AppState>, board_id: String, setup: Setup) -> Res<SetupCheck> {
+    let rules = state.0.rules_for(&board_id)?;
+    let castle_candidates = setup::castle_candidates(&rules, &setup);
+    Ok(match setup::build(&rules, &setup) {
+        Ok(pos) => {
+            let g = Game::from_position(rules.clone(), pos);
+            SetupCheck { error: None, fen: to_fen(&rules, &pos), legal: g.legal().len(), outcome: Some(g.outcome()), castle_candidates }
+        }
+        Err(e) => SetupCheck { error: Some(e), fen: None, legal: 0, outcome: None, castle_candidates },
+    })
+}
+
+/// Start a new game from an edited position.
+#[tauri::command]
+pub fn setup_start(state: State<'_, AppState>, board_id: String, setup: Setup, seats: Vec<Seat>, time_control: Option<TimeControl>) -> Res<GameView> {
+    let inner = &state.0;
+    let rules = inner.rules_for(&board_id)?;
+    validate_seats(&rules, &seats)?;
+    if let Some(tc) = &time_control {
+        validate_tc(tc)?;
+        if rules.n_teams() != 2 {
+            return Err("clocks are available on 2-player boards only".into());
+        }
+    }
+    let pos = setup::build(&rules, &setup)?;
+    let mut s = lock(&inner.session);
+    interrupt(inner, &mut s);
+    crate::lan::drop_link(inner, &mut s, "the other player left the game");
+    s.chat.clear();
+    s.clock = time_control.map(|tc| Clock::new(tc, rules.n_teams()));
+    s.game = Game::from_position(rules, pos);
+    s.seats = seats;
+    s.recorded = false;
+    Ok(game_view(&s))
+}
+
+// ---------------- post-game review & rematch ----------------
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewProgress {
+    done: usize,
+    total: usize,
+}
+
+/// Review the whole current game (cached per game in the database).
+#[tauri::command]
+pub async fn review_game(app: tauri::AppHandle, state: State<'_, AppState>, ms_per_position: u64) -> Res<Review> {
+    let inner = state.0.clone();
+    let ms = ms_per_position.clamp(50, 5_000);
+    let g = lock(&inner.session).game.clone();
+    let key = rv::review_key(&g, ms);
+    if let Some(r) = lock(&inner.db).review(&key).and_then(|j| serde_json::from_str::<Review>(&j).ok()) {
+        return Ok(r);
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    {
+        let mut cur = lock(&inner.review_stop);
+        cur.store(true, Ordering::Relaxed);
+        *cur = stop.clone();
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let r = rv::review(&g, ms, &stop, |done, total| {
+            let _ = app.emit("review", ReviewProgress { done, total });
+        })?;
+        if let Ok(j) = serde_json::to_string(&r) {
+            if let Err(e) = lock(&inner.db).put_review(&r.key, &j) {
+                eprintln!("could not cache review: {}", e);
+            }
+        }
+        Ok(r)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// A cached review for the current game, if one exists (no engine work).
+#[tauri::command]
+pub fn cached_review(state: State<'_, AppState>, ms_per_position: u64) -> Option<Review> {
+    let g = lock(&state.0.session).game.clone();
+    let key = rv::review_key(&g, ms_per_position.clamp(50, 5_000));
+    lock(&state.0.db).review(&key).and_then(|j| serde_json::from_str(&j).ok())
+}
+
+/// Same board and starting position, same time control; colours swapped
+/// (or drawn at random when `random`).
+#[tauri::command]
+pub fn rematch(state: State<'_, AppState>, random: bool) -> Res<GameView> {
+    rematch_local(&state.0, random)
+}
+
+pub(crate) fn rematch_local(inner: &Inner, random: bool) -> Res<GameView> {
+    let mut s = lock(&inner.session);
+    if s.lan.is_some() {
+        crate::lan::rematch(inner, &mut s)?;
+        return Ok(game_view(&s));
+    }
+    interrupt(inner, &mut s);
+    let rules = s.game.rules.clone();
+    let start = s.game.positions[0];
+    if s.seats.len() == 2 {
+        let swap = if random { Rng::from_time().next_u64() & 1 == 1 } else { true };
+        if swap {
+            s.seats.swap(0, 1);
+        }
+    }
+    s.clock = s.clock.as_ref().map(|c| Clock::new(c.tc, rules.n_teams()));
+    s.game = if s.game.start_fen.is_some() || start.hash != rules.start.hash { Game::from_position(rules, start) } else { Game::new(rules) };
+    s.recorded = false;
+    Ok(game_view(&s))
+}
+
+/// Pre-move hints: moves `team` could make if it were its turn now. Only a hint
+/// for the UI; a queued pre-move is played through `play_move` and checked then.
+#[tauri::command]
+pub fn premove_targets(state: State<'_, AppState>, team: u8) -> Vec<LegalView> {
+    let s = lock(&state.0.session);
+    let r = &s.game.rules;
+    let mut p = *s.game.current();
+    if s.game.outcome() != Outcome::Ongoing || team as usize >= r.n_teams() || p.side == team || !r.alive(&p, team as usize) {
+        return vec![];
+    }
+    p.side = team;
+    p.ep = None;
+    let legal = r.legal_moves(&p);
+    legal
+        .iter()
+        .map(|&m| LegalView { uci: r.uci(m), from: m.from, to: m.to, promo: (m.promo != 0).then(|| r.kinds[m.promo as usize - 1].desc.id.clone()), san: san(r, &p, m, &legal) })
+        .collect()
+}
+
+// ---------------- learning: puzzles, opening trainer, teacher, endgames ----------------
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScanProgress {
+    done: usize,
+    total: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanResult {
+    scanned: usize,
+    added: usize,
+}
+
+/// Turn your mistakes in stored games into puzzles (newest 20 unscanned games per run).
+#[tauri::command]
+pub async fn puzzles_scan(app: tauri::AppHandle, state: State<'_, AppState>) -> Res<ScanResult> {
+    let inner = state.0.clone();
+    let stop = Arc::new(AtomicBool::new(false));
+    {
+        let mut cur = lock(&inner.review_stop);
+        cur.store(true, Ordering::Relaxed);
+        *cur = stop.clone();
+    }
+    let rules = inner.rules_for("standard")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let (scanned, added) = crate::learn::scan_games(&inner.db, rules, 150, 20, &stop, |done, total| {
+            let _ = app.emit("puzzles", ScanProgress { done, total });
+        })?;
+        Ok(ScanResult { scanned, added })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn puzzles_list(state: State<'_, AppState>) -> Vec<crate::data::Puzzle> {
+    lock(&state.0.db).puzzles()
+}
+
+/// Put a puzzle position on the board (both seats human, no clock).
+#[tauri::command]
+pub fn puzzle_load(state: State<'_, AppState>, id: i64) -> Res<GameView> {
+    let inner = &state.0;
+    let p = lock(&inner.db).puzzles().into_iter().find(|p| p.id == id).ok_or("puzzle not found")?;
+    let rules = inner.rules_for(&p.board_id)?;
+    let pos = from_fen(&rules, &p.fen)?;
+    let mut s = lock(&inner.session);
+    interrupt(inner, &mut s);
+    crate::lan::drop_link(inner, &mut s, "the other player left the game");
+    s.chat.clear();
+    s.clock = None;
+    s.trainer = None;
+    s.seats = vec![Seat { human: true, engine: None, remote: None }; rules.n_teams()];
+    s.game = Game::from_position(rules, pos);
+    s.recorded = true; // exercises are not learned as games
+    Ok(game_view(&s))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PuzzleAttemptView {
+    attempt: crate::learn::Attempt,
+    view: GameView,
+}
+
+/// Check a puzzle answer in the core; a correct move is also played on the board.
+#[tauri::command]
+pub async fn puzzle_attempt(state: State<'_, AppState>, id: i64, uci: String) -> Res<PuzzleAttemptView> {
+    let inner = state.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = lock(&inner.db).puzzles().into_iter().find(|p| p.id == id).ok_or("puzzle not found")?;
+        let rules = inner.rules_for(&p.board_id)?;
+        let attempt = crate::learn::check_attempt(&rules, &p, &uci, &mut EngineHost::default())?;
+        lock(&inner.db).puzzle_result(id, attempt.correct)?;
+        let mut s = lock(&inner.session);
+        if attempt.correct && s.game.positions[0].hash == from_fen(&rules, &p.fen)?.hash && s.game.cursor == 0 {
+            s.game.play_uci(&uci)?;
+        }
+        Ok(PuzzleAttemptView { attempt, view: game_view(&s) })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrainerMove {
+    view: GameView,
+    /// The position had book moves and the played move was one of them.
+    in_book: bool,
+    /// Book moves known at the position before the move (SAN, games, mover's score %).
+    known: Vec<(String, i64, i64)>,
+}
+
+fn book_lines(inner: &Inner, g: &Game) -> Vec<(String, i64, i64)> {
+    let r = &g.rules;
+    let pos = *g.current();
+    let legal = r.legal_moves(&pos);
+    lock(&inner.db)
+        .book_moves(&r.board.id, pos.hash)
+        .into_iter()
+        .filter_map(|b| {
+            let m = legal.iter().copied().find(|&m| r.uci(m) == b.uci)?;
+            let pct = if b.games > 0 { (b.wins * 100 + b.draws * 50) / b.games } else { 0 };
+            Some((san(r, &pos, m, &legal), b.games, pct))
+        })
+        .collect()
+}
+
+/// Start drilling your repertoire as `team` (standard chess).
+#[tauri::command]
+pub fn trainer_start(state: State<'_, AppState>, team: u8) -> Res<GameView> {
+    let inner = &state.0;
+    let rules = inner.rules_for("standard")?;
+    let mut s = lock(&inner.session);
+    interrupt(inner, &mut s);
+    crate::lan::drop_link(inner, &mut s, "the other player left the game");
+    s.chat.clear();
+    s.clock = None;
+    s.seats = vec![Seat { human: true, engine: None, remote: None }; 2];
+    s.game = Game::new(rules);
+    s.trainer = Some(team.min(1));
+    s.recorded = true;
+    Ok(game_view(&s))
+}
+
+/// Your move in the trainer: flags a deviation from your book.
+#[tauri::command]
+pub fn trainer_move(state: State<'_, AppState>, uci: String) -> Res<TrainerMove> {
+    let inner = &state.0;
+    let mut s = lock(&inner.session);
+    if s.trainer != Some(s.game.current().side) {
+        return Err("it is not your move in the trainer".into());
+    }
+    let known = book_lines(inner, &s.game);
+    s.game.play_uci(&uci)?;
+    let played = s.game.moves.last().map(|m| m.san.clone()).unwrap_or_default();
+    let in_book = known.iter().any(|(san, _, _)| *san == played);
+    Ok(TrainerMove { view: game_view(&s), in_book, known })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrainerReply {
+    view: GameView,
+    out_of_book: bool,
+}
+
+/// The opponent answers with a move from your book (weighted by results).
+#[tauri::command]
+pub fn trainer_reply(state: State<'_, AppState>) -> Res<TrainerReply> {
+    let inner = &state.0;
+    let mut s = lock(&inner.session);
+    let Some(me) = s.trainer else { return Err("the opening trainer is not running".into()) };
+    if s.game.current().side == me || s.game.outcome() != Outcome::Ongoing {
+        return Ok(TrainerReply { view: game_view(&s), out_of_book: false });
+    }
+    let input = search_input(&s.game);
+    match book_pick(inner, &input) {
+        Some(d) => {
+            s.game.play_uci(&d.uci)?;
+            Ok(TrainerReply { view: game_view(&s), out_of_book: false })
+        }
+        None => Ok(TrainerReply { view: game_view(&s), out_of_book: true }),
+    }
+}
+
+/// Book moves at the current position (for showing your repertoire).
+#[tauri::command]
+pub fn trainer_known(state: State<'_, AppState>) -> Vec<(String, i64, i64)> {
+    let s = lock(&state.0.session);
+    book_lines(&state.0, &s.game)
+}
+
+/// Teacher notes for the move that led to ply `ply` (template sentences).
+#[tauri::command]
+pub async fn explain_ply(state: State<'_, AppState>, ply: usize) -> Res<Vec<crate::learn::Note>> {
+    let inner = state.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let g = {
+            let s = lock(&inner.session);
+            if lan_live(&s) {
+                return Err("analysis is off during a LAN game".to_string());
+            }
+            s.game.clone()
+        };
+        if ply == 0 || ply > g.moves.len() {
+            return Ok(vec![]);
+        }
+        let r = g.rules.clone();
+        let (before, after) = (g.positions[ply - 1], g.positions[ply]);
+        let mut host = EngineHost::default();
+        // Verdict for 2-team boards: compare with the engine's best move.
+        let verdict = if r.n_teams() == 2 {
+            let hist: Vec<u64> = g.positions[..ply].iter().map(|p| p.hash).collect();
+            let b = crate::learn::search(&mut host, &r, &before, hist.clone(), 250)?;
+            let a_score = match outcome_of(&r, &after, &g.positions[..=ply]) {
+                Outcome::Win { team, .. } => if team == before.side { MATE } else { -MATE },
+                Outcome::Draw { .. } => 0,
+                Outcome::Ongoing => {
+                    let mut h2 = hist;
+                    h2.push(after.hash);
+                    -crate::learn::search(&mut host, &r, &after, h2, 250)?.best_score
+                }
+            };
+            let played = &g.moves[ply - 1];
+            let (class, _) = rv::classify(b.best_score, a_score, played.uci == b.uci, false);
+            let legal = r.legal_moves(&before);
+            let best_san = legal.iter().find(|&&m| r.uci(m) == b.uci).map(|&m| san(&r, &before, m, &legal)).unwrap_or_default();
+            Some((class, best_san))
+        } else {
+            None
+        };
+        Ok(crate::learn::explain(&r, &before, g.moves[ply - 1].mv, &after, verdict))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Start a guided endgame: you attack (White), the internal engine defends.
+#[tauri::command]
+pub fn endgame_start(state: State<'_, AppState>, kind: String, index: usize) -> Res<GameView> {
+    let inner = &state.0;
+    let (_, fens) = crate::learn::ENDGAMES.iter().find(|(k, _)| *k == kind).ok_or("unknown endgame")?;
+    let rules = inner.rules_for("standard")?;
+    let pos = from_fen(&rules, fens[index % fens.len()])?;
+    let mut defender = default_engine();
+    defender.move_time_ms = 500;
+    let mut s = lock(&inner.session);
+    interrupt(inner, &mut s);
+    crate::lan::drop_link(inner, &mut s, "the other player left the game");
+    s.chat.clear();
+    s.clock = None;
+    s.trainer = None;
+    s.seats = vec![Seat { human: true, engine: None, remote: None }, Seat { human: false, engine: Some(defender), remote: None }];
+    s.game = Game::from_position(rules, pos);
+    s.recorded = true;
+    Ok(game_view(&s))
+}
+
+#[tauri::command]
+pub async fn endgame_hint(state: State<'_, AppState>, kind: String) -> Res<crate::learn::EndgameHint> {
+    let inner = state.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let g = lock(&inner.session).game.clone();
+        let rules = g.rules.clone();
+        crate::learn::endgame_hint(&rules, &kind, &g, &mut EngineHost::default())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Presets for the time-control picker: (id, control).
+#[tauri::command]
+pub fn time_presets() -> Vec<(&'static str, TimeControl)> {
+    TimeControl::presets()
+}
+
+pub(crate) fn validate_tc(tc: &TimeControl) -> Result<(), String> {
+    let ok = (1_000..=36_000_000).contains(&tc.initial_ms) && tc.increment_ms <= 600_000 && tc.delay_ms <= 600_000;
+    if ok { Ok(()) } else { Err("invalid time control".into()) }
+}
+
+/// A game against a person on the LAN is in progress: no engine help for either side.
+fn lan_live(s: &Session) -> bool {
+    s.lan.is_some() && s.game.outcome() == Outcome::Ongoing
+}
+
+/// The UI language from the saved preferences ("en" when unknown).
+pub(crate) fn ui_lang(db: &Db) -> String {
+    db.get("ui").and_then(|j| serde_json::from_str::<serde_json::Value>(&j).ok()).and_then(|v| v["lang"].as_str().map(str::to_string)).unwrap_or_else(|| "en".into())
+}
+
+/// Live banter after an engine move in the session game (when banter is on).
+fn banter_lines(inner: &Inner, s: &mut Session, side: usize, d: &Decision) -> Vec<crate::roundtable::Line> {
+    let lang = {
+        let db = lock(&inner.db);
+        if db.get("banter").as_deref() != Some("true") {
+            return vec![];
+        }
+        ui_lang(&db)
+    };
+    let personas = lock(&inner.catalog).personalities.clone();
+    let style_of = |t: usize| s.seats.get(t).and_then(|x| x.engine.as_ref()).map(|e| e.style);
+    let Some(mover_style) = style_of(side) else { return vec![] };
+    let opponent = if s.seats.len() == 2 { style_of(1 - side).map(|st| ((1 - side) as u8, st)) } else { None };
+    let lines = crate::roundtable::banter(&mut s.banter, &personas, &s.game, side as u8, mover_style, opponent, d, &lang);
+    crate::llm::maybe_rephrase(inner, lines, &lang)
+}
+
+pub(crate) fn interrupt(inner: &Inner, s: &mut Session) {
+    s.gen += 1;
+    lock(&inner.play_stop).store(true, Ordering::Relaxed);
+}
+
+#[tauri::command]
+pub fn new_game(state: State<'_, AppState>, board_id: String, seats: Vec<Seat>, time_control: Option<TimeControl>) -> Res<GameView> {
+    let inner = &state.0;
+    let rules = inner.rules_for_new_game(&board_id)?;
+    validate_seats(&rules, &seats)?;
+    if let Some(tc) = &time_control {
+        validate_tc(tc)?;
+        if rules.n_teams() != 2 {
+            return Err("clocks are available on 2-player boards only".into());
+        }
+    }
+    let mut s = lock(&inner.session);
+    interrupt(inner, &mut s);
+    crate::lan::drop_link(inner, &mut s, "the other player left the game");
+    s.chat.clear();
+    s.clock = time_control.map(|tc| Clock::new(tc, rules.n_teams()));
+    s.trainer = None;
+    s.game = Game::new(rules);
+    s.seats = seats;
+    s.recorded = false;
+    Ok(game_view(&s))
+}
+
+#[tauri::command]
+pub fn set_seats(state: State<'_, AppState>, seats: Vec<Seat>) -> Res<GameView> {
+    let inner = &state.0;
+    let mut s = lock(&inner.session);
+    if s.lan.is_some() {
+        return Err("a LAN game is in progress: leave it first".into());
+    }
+    validate_seats(&s.game.rules, &seats)?;
+    interrupt(inner, &mut s);
+    s.seats = seats;
+    Ok(game_view(&s))
+}
+
+/// Human move, or GOD MODE override of an engine seat (only while unlocked).
+#[tauri::command]
+pub fn play_move(state: State<'_, AppState>, uci: String, god_override: bool) -> Res<GameView> {
+    play_local(&state.0, &uci, god_override)
+}
+
+pub(crate) fn play_local(inner: &Inner, uci: &str, god_override: bool) -> Res<GameView> {
+    let mut s = lock(&inner.session);
+    let side = s.game.current().side as usize;
+    if crate::lan::is_spectator(&s) {
+        return Err("spectators can only watch".into());
+    }
+    if s.seats.get(side).is_some_and(|x| x.remote.is_some()) {
+        return Err("it is your opponent's turn".into());
+    }
+    if s.lan.is_some() && !s.game.at_tip() {
+        return Err("go to the latest move to play".into());
+    }
+    let human = s.seats.get(side).map(|x| x.human).unwrap_or(true);
+    if !human {
+        if !god_override {
+            return Err("it is an engine's turn (use God mode to override)".into());
+        }
+        if s.god_lock {
+            return Err("manual intervention is locked".into());
+        }
+    }
+    interrupt(inner, &mut s);
+    settle_clock(inner, &mut s);
+    if s.game.outcome() != Outcome::Ongoing && s.game.at_tip() {
+        // The flag fell just before this move arrived: the result stands.
+        return Ok(game_view(&s));
+    }
+    let ply = s.game.cursor;
+    s.game.play_uci(uci)?;
+    clock_after_move(&mut s, side);
+    crate::lan::local_move(inner, &mut s, ply, uci);
+    s.recorded = false;
+    maybe_record(inner, &mut s);
+    persist_last(inner, &s);
+    Ok(game_view(&s))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineMoveResult {
+    view: GameView,
+    decision: Option<Decision>,
+    applied: bool,
+    /// Roundtable banter about this move (empty unless banter is on).
+    banter: Vec<crate::roundtable::Line>,
+}
+
+fn book_pick(inner: &Inner, input: &SearchInput) -> Option<Decision> {
+    if input.moves.len() >= BOOK_PLIES {
+        return None;
+    }
+    let r = &input.rules;
+    let legal: Vec<String> = r.legal_moves(&input.pos).into_iter().map(|m| r.uci(m)).collect();
+    let moves: Vec<_> = lock(&inner.db).book_moves(&r.board.id, input.pos.hash).into_iter().filter(|m| legal.contains(&m.uci)).collect();
+    if moves.is_empty() {
+        return None;
+    }
+    // Weight = games x expected score^2 (prefers moves that scored well for the mover).
+    let w: Vec<f64> = moves.iter().map(|m| m.games as f64 * ((m.wins as f64 + 0.5 * m.draws as f64 + 1.0) / (m.games as f64 + 2.0)).powi(2)).collect();
+    let total: f64 = w.iter().sum();
+    let mut x = Rng::from_time().f64() * total;
+    let mut pick = &moves[0];
+    for (m, wi) in moves.iter().zip(&w) {
+        if x < *wi {
+            pick = m;
+            break;
+        }
+        x -= wi;
+    }
+    Some(Decision {
+        uci: pick.uci.clone(),
+        score: 0,
+        best_score: 0,
+        mate: false,
+        ranked: vec![RankedMove { uci: pick.uci.clone(), score: 0 }],
+        pv: vec![pick.uci.clone()],
+        depth: 0,
+        nodes: 0,
+        millis: 0,
+        resign: false,
+        engine: "Personal opening book".into(),
+        note: format!("Book move: {} games, {}W {}D {}L for the mover", pick.games, pick.wins, pick.draws, pick.losses),
+    })
+}
+
+/// Let the engine seat whose turn it is move. Discarded if the game changed meanwhile.
+#[tauri::command]
+pub async fn engine_move(state: State<'_, AppState>) -> Res<EngineMoveResult> {
+    let inner = state.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (spec, input, gen0, side) = {
+            let mut s = lock(&inner.session);
+            settle_clock(&inner, &mut s);
+            if s.game.outcome() != Outcome::Ongoing {
+                return Err("game is over".to_string());
+            }
+            let side = s.game.current().side as usize;
+            let seat = s.seats.get(side).ok_or("no seat")?;
+            if seat.human {
+                return Err("it is a human's turn".to_string());
+            }
+            let mut spec = seat.engine.clone().ok_or("no engine")?;
+            let ply = s.game.cursor;
+            if let Some(c) = s.clock.as_mut() {
+                // Engines respect the clock: think within a budget that cannot overrun it.
+                c.resume(now_ms());
+                spec.move_time_ms = spec.move_time_ms.min(c.engine_budget(side, now_ms(), ply));
+            }
+            (spec, search_input(&s.game), s.gen, side)
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        *lock(&inner.play_stop) = stop.clone();
+        let decision = match (spec.use_book, book_pick(&inner, &input)) {
+            (true, Some(d)) => d,
+            _ => lock(&inner.play_host).think(&spec, &input, false, Some(stop))?,
+        };
+        let mut s = lock(&inner.session);
+        if s.gen != gen0 {
+            return Ok(EngineMoveResult { view: game_view(&s), decision: Some(decision), applied: false, banter: vec![] });
+        }
+        settle_clock(&inner, &mut s);
+        if s.game.outcome() != Outcome::Ongoing {
+            return Ok(EngineMoveResult { view: game_view(&s), decision: Some(decision), applied: false, banter: vec![] });
+        }
+        if decision.resign {
+            s.game.resign(side as u8);
+            if let Some(c) = s.clock.as_mut() {
+                c.finish(now_ms());
+            }
+        } else {
+            s.game.play_uci(&decision.uci)?;
+            clock_after_move(&mut s, side);
+        }
+        s.recorded = false;
+        maybe_record(&inner, &mut s);
+        persist_last(&inner, &s);
+        let banter = if decision.resign { vec![] } else { banter_lines(&inner, &mut s, side, &decision) };
+        Ok(EngineMoveResult { view: game_view(&s), decision: Some(decision), applied: true, banter })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn stop_engine(state: State<'_, AppState>) -> GameView {
+    let inner = &state.0;
+    let mut s = lock(&inner.session);
+    interrupt(inner, &mut s);
+    settle_clock(inner, &mut s);
+    if let (false, Some(c)) = (s.lan.is_some(), s.clock.as_mut()) {
+        c.pause(now_ms());
+    }
+    game_view(&s)
+}
+
+#[tauri::command]
+pub fn goto_ply(state: State<'_, AppState>, ply: usize) -> GameView {
+    let inner = &state.0;
+    let mut s = lock(&inner.session);
+    interrupt(inner, &mut s);
+    settle_clock(inner, &mut s);
+    if let (false, Some(c)) = (s.lan.is_some(), s.clock.as_mut()) {
+        // Browsing history pauses the clock; playing a move resumes it (LAN clocks keep running).
+        c.pause(now_ms());
+    }
+    s.game.goto(ply);
+    game_view(&s)
+}
+
+#[tauri::command]
+pub fn resign(state: State<'_, AppState>, team: u8) -> GameView {
+    let inner = &state.0;
+    let mut s = lock(&inner.session);
+    // In a LAN game you resign for your own side, from the current position.
+    if crate::lan::is_spectator(&s) {
+        return game_view(&s); // spectators only watch
+    }
+    let team = match s.lan.as_ref().map(|l| l.me) {
+        Some(me) => {
+            let tip = s.game.positions.len() - 1;
+            s.game.goto(tip);
+            me
+        }
+        None => team,
+    };
+    interrupt(inner, &mut s);
+    settle_clock(inner, &mut s);
+    if s.game.outcome() == Outcome::Ongoing {
+        s.game.resign(team);
+        let ply = s.game.cursor;
+        crate::lan::local_resign(&mut s, team, ply);
+        if let Some(c) = s.clock.as_mut() {
+            c.finish(now_ms());
+        }
+        s.recorded = false;
+        maybe_record(inner, &mut s);
+    }
+    game_view(&s)
+}
+
+#[tauri::command]
+pub fn set_god_lock(state: State<'_, AppState>, locked: bool) -> GameView {
+    let mut s = lock(&state.0.session);
+    s.god_lock = locked;
+    game_view(&s)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnaMove {
+    uci: String,
+    san: String,
+    from: u8,
+    to: u8,
+    score: i32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnalysisView {
+    hash: String,
+    side: u8,
+    ranked: Vec<AnaMove>,
+    pv: Vec<AnaMove>,
+    /// Side-to-move perspective.
+    score: i32,
+    /// Team 0 perspective (eval bar) for 2-team boards.
+    team0_score: i32,
+    mate: bool,
+    depth: u32,
+    nodes: u64,
+    millis: u64,
+    engine: String,
+}
+
+#[tauri::command]
+pub async fn analyze(state: State<'_, AppState>, engine_id: Option<String>, move_time_ms: u64) -> Res<AnalysisView> {
+    let inner = state.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let input = {
+            let s = lock(&inner.session);
+            if s.game.outcome() != Outcome::Ongoing {
+                return Err("game is over".to_string());
+            }
+            if lan_live(&s) {
+                return Err("analysis is off during a LAN game".to_string());
+            }
+            search_input(&s.game)
+        };
+        let r = input.rules.clone();
+        let mut spec = engine_id
+            .and_then(|id| inner.saved_engines().into_iter().chain(lock(&inner.catalog).engines.clone()).find(|e| e.id == id))
+            .unwrap_or_else(default_engine);
+        if !r.standard && matches!(spec.backend, Backend::Uci { .. }) {
+            spec = default_engine();
+        }
+        spec.move_time_ms = move_time_ms.clamp(100, 30_000);
+        spec.depth = None;
+        spec.elo = None;
+        // Cancel the previous analysis, then take the host.
+        let stop = Arc::new(AtomicBool::new(false));
+        {
+            let mut cur = lock(&inner.ana_stop);
+            cur.store(true, Ordering::Relaxed);
+            *cur = stop.clone();
+        }
+        let d = lock(&inner.ana_host).think(&spec, &input, true, Some(stop))?;
+        let legal = r.legal_moves(&input.pos);
+        let find = |u: &str| legal.iter().copied().find(|&m| r.uci(m) == u);
+        let ranked = d.ranked.iter().filter_map(|m| find(&m.uci).map(|mv| AnaMove { uci: m.uci.clone(), san: san(&r, &input.pos, mv, &legal), from: mv.from, to: mv.to, score: m.score })).collect();
+        let mut pv = Vec::new();
+        let mut p = input.pos;
+        for u in &d.pv {
+            let l = r.legal_moves(&p);
+            let Some(mv) = l.iter().copied().find(|&m| r.uci(m) == *u) else { break };
+            pv.push(AnaMove { uci: u.clone(), san: san(&r, &p, mv, &l), from: mv.from, to: mv.to, score: 0 });
+            r.apply(&mut p, mv, None);
+        }
+        let side = input.pos.side;
+        Ok(AnalysisView {
+            hash: format!("{:016x}", input.pos.hash),
+            side,
+            ranked,
+            pv,
+            score: d.best_score,
+            team0_score: if side == 0 { d.best_score } else { -d.best_score },
+            mate: d.mate,
+            depth: d.depth,
+            nodes: d.nodes,
+            millis: d.millis,
+            engine: d.engine,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn export_pgn(state: State<'_, AppState>) -> String {
+    let s = lock(&state.0.session);
+    let seats: Vec<String> = s.seats.iter().map(seat_label).collect();
+    let mut tags = vec![("Event", "ChessForge game".to_string())];
+    if seats.len() == 2 {
+        tags.push(("White", seats[0].clone()));
+        tags.push(("Black", seats[1].clone()));
+    }
+    s.game.pgn(&tags)
+}
+
+// ---- engine manager ----
+
+#[tauri::command]
+pub fn save_engine(state: State<'_, AppState>, spec: EngineSpec) -> Res<Vec<EngineSpec>> {
+    let mut list = state.0.saved_engines();
+    if spec.id.trim().is_empty() || spec.name.trim().is_empty() {
+        return Err("engine needs an id and a name".into());
+    }
+    if let Backend::Uci { path } = &spec.backend {
+        if !std::path::Path::new(path).is_file() {
+            return Err(format!("no file at '{}'", path));
+        }
+    }
+    list.retain(|e| e.id != spec.id);
+    list.push(spec);
+    lock(&state.0.db).set("engines", &serde_json::to_string(&list).map_err(|e| e.to_string())?)?;
+    Ok(list)
+}
+
+#[tauri::command]
+pub fn delete_engine(state: State<'_, AppState>, id: String) -> Res<Vec<EngineSpec>> {
+    let mut list = state.0.saved_engines();
+    list.retain(|e| e.id != id);
+    if list.is_empty() {
+        list.push(default_engine());
+    }
+    lock(&state.0.db).set("engines", &serde_json::to_string(&list).map_err(|e| e.to_string())?)?;
+    Ok(list)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineProbe {
+    name: String,
+    options: Vec<String>,
+    supports_elo: bool,
+    supports_skill: bool,
+}
+
+/// Validate a UCI binary: handshake, name and strength options.
+#[tauri::command]
+pub async fn test_engine(path: String) -> Res<EngineProbe> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let e = UciEngine::start(&path)?;
+        Ok(EngineProbe {
+            name: e.name.clone(),
+            options: e.options.iter().map(|o| format!("{} ({})", o.name, o.kind)).collect(),
+            supports_elo: e.has_option("UCI_Elo").is_some(),
+            supports_skill: e.has_option("Skill Level").is_some(),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+// ---- stats / book ----
+
+#[tauri::command]
+pub fn get_stats(state: State<'_, AppState>) -> Stats {
+    lock(&state.0.db).stats()
+}
+
+#[tauri::command]
+pub fn book_here(state: State<'_, AppState>) -> Vec<crate::data::BookMove> {
+    let (board, hash) = {
+        let s = lock(&state.0.session);
+        (s.game.rules.board.id.clone(), s.game.current().hash)
+    };
+    lock(&state.0.db).book_moves(&board, hash)
+}
+
+#[tauri::command]
+pub fn stored_game_pgn(state: State<'_, AppState>, id: i64) -> Option<String> {
+    lock(&state.0.db).game_pgn(id)
+}
+
+// ---- tournaments ----
+
+#[tauri::command]
+pub fn tournament_start(app: tauri::AppHandle, state: State<'_, AppState>, config: TournamentConfig) -> Res<TournamentState> {
+    let inner = state.0.clone();
+    if lock(&inner.tourney).running {
+        return Err("a tournament is already running".into());
+    }
+    let rules = inner.rules_for(&config.board_id)?;
+    tournament::validate(&config, &rules)?;
+    let stop = Arc::new(AtomicBool::new(false));
+    *lock(&inner.tourney_stop) = stop.clone();
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let safe: String = config.name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    let out_dir = inner.paths.data.join("tournaments").join(format!("{}-{}", stamp, safe));
+    {
+        let mut t = lock(&inner.tourney);
+        *t = TournamentState { running: true, name: config.name.clone(), ..Default::default() };
+    }
+    // Live viewing: every move of the current game is sent as a board view,
+    // with roundtable banter when it is on.
+    let live_app = app.clone();
+    let (banter_on, lang) = {
+        let db = lock(&inner.db);
+        (db.get("banter").as_deref() == Some("true"), ui_lang(&db))
+    };
+    let personas = lock(&inner.catalog).personalities.clone();
+    let banter_state = Mutex::new(crate::roundtable::Banter::default());
+    let llm_inner = inner.clone();
+    let on_move = move |g: &Game, round: &str, white: &EngineSpec, black: &EngineSpec, d: &Decision| {
+        let seats = vec![Seat { human: false, engine: None, remote: None }; 2];
+        let banter = if banter_on {
+            let mover = g.moves.last().map_or(0, |m| m.team);
+            let (ms, os) = if mover == 0 { (white.style, black.style) } else { (black.style, white.style) };
+            let lines = crate::roundtable::banter(&mut lock(&banter_state), &personas, g, mover, ms, Some((1 - mover, os)), d, &lang);
+            crate::llm::maybe_rephrase(&llm_inner, lines, &lang)
+        } else {
+            vec![]
+        };
+        let _ = live_app.emit("tournament-live", LiveGame { round: round.to_string(), white: white.name.clone(), black: black.name.clone(), view: view_of(g, &seats, true, 0, None), banter });
+    };
+    let runner = Runner { cfg: config, rules, db: inner.db.clone(), out_dir, state: inner.tourney.clone(), stop, on_move: Some(Box::new(on_move)) };
+    std::thread::spawn(move || {
+        runner.run(&|st| {
+            let _ = app.emit("tournament", st);
+        });
+    });
+    let st = lock(&inner.tourney).clone();
+    Ok(st)
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LiveGame {
+    round: String,
+    white: String,
+    black: String,
+    view: GameView,
+    banter: Vec<crate::roundtable::Line>,
+}
+
+/// Internal Elo leaderboard of your engines.
+#[tauri::command]
+pub fn leaderboard(state: State<'_, AppState>) -> Vec<crate::data::RatingRow> {
+    lock(&state.0.db).leaderboard()
+}
+
+#[tauri::command]
+pub fn tournament_status(state: State<'_, AppState>) -> TournamentState {
+    lock(&state.0.tourney).clone()
+}
+
+#[tauri::command]
+pub fn tournament_stop(state: State<'_, AppState>) {
+    lock(&state.0.tourney_stop).store(true, Ordering::Relaxed);
+}
+
+// ---- license / admin / settings ----
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LicenseStatus {
+    pending_key: Option<String>,
+    admin: bool,
+}
+
+#[tauri::command]
+pub fn license_status(state: State<'_, AppState>) -> LicenseStatus {
+    LicenseStatus { pending_key: lock(&state.0.db).license_pending_reveal(), admin: state.0.admin.load(Ordering::Relaxed) }
+}
+
+#[tauri::command]
+pub fn license_ack(state: State<'_, AppState>) -> Res<()> {
+    lock(&state.0.db).license_ack()
+}
+
+#[tauri::command]
+pub fn admin_login(state: State<'_, AppState>, key: String) -> bool {
+    let ok = lock(&state.0.db).license_verify(&key);
+    state.0.admin.store(ok, Ordering::Relaxed);
+    ok
+}
+
+fn require_admin(inner: &Inner) -> Res<()> {
+    if inner.admin.load(Ordering::Relaxed) {
+        Ok(())
+    } else {
+        Err("admin key required".into())
+    }
+}
+
+#[tauri::command]
+pub fn admin_reset_learning(state: State<'_, AppState>) -> Res<Stats> {
+    require_admin(&state.0)?;
+    let db = lock(&state.0.db);
+    db.reset_learning()?;
+    Ok(db.stats())
+}
+
+/// Re-scan mod folders (pieces/boards/themes/engine presets) without restarting.
+#[tauri::command]
+pub fn reload_mods(state: State<'_, AppState>) -> CatalogView {
+    let inner = &state.0;
+    *lock(&inner.catalog) = Catalog::load(&inner.paths.mod_dirs);
+    lock(&inner.rules).retain(|k, _| k == "standard");
+    catalog_view(inner)
+}
+
+// ---- safety net: backup / restore, welcome screen, continue last game ----
+
+#[tauri::command]
+pub fn backup_create(app: tauri::AppHandle, state: State<'_, AppState>, path: String) -> Res<()> {
+    let inner = &state.0;
+    if !path.to_ascii_lowercase().ends_with(".zip") {
+        return Err("a backup file must end in .zip".into());
+    }
+    let db = lock(&inner.db);
+    crate::backup::create(&db, &inner.paths.user_mods, std::path::Path::new(&path), &app.package_info().version.to_string())
+}
+
+/// Replace all local data with a backup, then reload mods. The UI reloads afterwards.
+#[tauri::command]
+pub fn backup_restore(state: State<'_, AppState>, path: String) -> Res<()> {
+    let inner = &state.0;
+    crate::lan::leave(inner, "the other player left the game");
+    {
+        let mut s = lock(&inner.session);
+        interrupt(inner, &mut s);
+    }
+    {
+        let mut db = lock(&inner.db);
+        crate::backup::restore(&mut db, &inner.paths.user_mods, std::path::Path::new(&path))?;
+    }
+    reload(inner);
+    Ok(())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LastGameInfo {
+    board_id: String,
+    plies: usize,
+    seats: Vec<Seat>,
+    ts: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WelcomeInfo {
+    last: Option<LastGameInfo>,
+    /// Your results as the Human seat (all boards).
+    games: i64,
+    wins: i64,
+    draws: i64,
+    losses: i64,
+    puzzles: usize,
+    puzzles_solved: usize,
+    top_engine: Option<(String, i32)>,
+    stored_games: i64,
+}
+
+#[tauri::command]
+pub fn welcome_info(state: State<'_, AppState>) -> WelcomeInfo {
+    let db = lock(&state.0.db);
+    let st = db.stats();
+    let human: Vec<_> = st.engines.iter().filter(|r| r.key == "Human").collect();
+    let sum = |f: fn(&crate::data::StatRow) -> i64| human.iter().map(|r| f(r)).sum::<i64>();
+    let puzzles = db.puzzles();
+    let last = db.get("lastGame").and_then(|j| serde_json::from_str::<LastGame>(&j).ok()).map(|l| LastGameInfo { board_id: l.board_id, plies: l.moves.len(), seats: l.seats, ts: l.ts });
+    WelcomeInfo {
+        last,
+        games: sum(|r| r.games),
+        wins: sum(|r| r.wins),
+        draws: sum(|r| r.draws),
+        losses: sum(|r| r.losses),
+        puzzles: puzzles.len(),
+        puzzles_solved: puzzles.iter().filter(|p| p.solved).count(),
+        top_engine: db.leaderboard().first().map(|r| (r.name.clone(), r.rating)),
+        stored_games: st.stored_games,
+    }
+}
+
+/// Rules of a board, with a per-game back-rank layout (Chess960) when given.
+pub(crate) fn rules_with_layout(inner: &Inner, board_id: &str, layout: &Option<Vec<String>>) -> Res<Arc<Rules>> {
+    match layout {
+        Some(layout) => {
+            let cat = lock(&inner.catalog);
+            let mut b = cat.board(board_id).ok_or("the board of that game is not installed")?.clone();
+            b.layout = layout.clone();
+            Ok(Arc::new(Rules::compile(&b, &cat.pieces)?))
+        }
+        None => inner.rules_for(board_id),
+    }
+}
+
+/// Rebuild the saved game in progress (replaying its moves) and continue it.
+#[tauri::command]
+pub fn continue_last(state: State<'_, AppState>) -> Res<GameView> {
+    let inner = &state.0;
+    let l: LastGame = lock(&inner.db).get("lastGame").and_then(|j| serde_json::from_str(&j).ok()).ok_or("there is no game to continue")?;
+    let rules = rules_with_layout(inner, &l.board_id, &l.layout)?;
+    validate_seats(&rules, &l.seats)?;
+    let mut game = match &l.start_fen {
+        Some(fen) if l.layout.is_none() => Game::from_position(rules.clone(), from_fen(&rules, fen)?),
+        _ => Game::new(rules.clone()),
+    };
+    for m in &l.moves {
+        game.play_uci(m)?;
+    }
+    let mut s = lock(&inner.session);
+    interrupt(inner, &mut s);
+    crate::lan::drop_link(inner, &mut s, "the other player left the game");
+    s.chat.clear();
+    s.clock = None;
+    s.trainer = None;
+    s.seats = l.seats;
+    s.game = game;
+    s.recorded = false;
+    Ok(game_view(&s))
+}
+
+// ---- data: PGN import, searchable database, opening explorer, exports ----
+
+const MAX_PGN_BYTES: u64 = 10 * 1024 * 1024;
+
+fn read_pgn_file(path: &str) -> Res<Vec<crate::core::pgn::PgnGame>> {
+    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if meta.len() > MAX_PGN_BYTES {
+        return Err("the PGN file is larger than 10 MB".into());
+    }
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let games = crate::core::pgn::parse_pgn(&text);
+    if games.is_empty() {
+        return Err("no games found in that file".into());
+    }
+    Ok(games.into_iter().take(5000).collect())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PgnSummary {
+    index: usize,
+    white: String,
+    black: String,
+    event: String,
+    date: String,
+    result: String,
+    plies: usize,
+    error: Option<String>,
+}
+
+/// List the games in a PGN file (each is checked by replaying it).
+#[tauri::command]
+pub fn pgn_read(state: State<'_, AppState>, path: String) -> Res<Vec<PgnSummary>> {
+    let rules = state.0.rules_for("standard")?;
+    Ok(read_pgn_file(&path)?
+        .iter()
+        .enumerate()
+        .map(|(index, g)| {
+            let replay = crate::core::pgn::replay(rules.clone(), g);
+            PgnSummary {
+                index,
+                white: g.tag("White").unwrap_or("?").into(),
+                black: g.tag("Black").unwrap_or("?").into(),
+                event: g.tag("Event").unwrap_or("").into(),
+                date: g.tag("Date").unwrap_or("").into(),
+                result: if g.result.is_empty() { g.tag("Result").unwrap_or("*").into() } else { g.result.clone() },
+                plies: g.sans.len(),
+                error: replay.err(),
+            }
+        })
+        .collect())
+}
+
+fn load_into_session(inner: &Inner, game: Game) -> GameView {
+    let mut s = lock(&inner.session);
+    interrupt(inner, &mut s);
+    crate::lan::drop_link(inner, &mut s, "the other player left the game");
+    s.chat.clear();
+    s.clock = None;
+    s.trainer = None;
+    s.seats = vec![Seat { human: true, engine: None, remote: None }; game.rules.n_teams()];
+    s.game = game;
+    s.recorded = true; // already stored, or someone else's game
+    game_view(&s)
+}
+
+/// Open one game from a PGN file on the board (to replay, analyze or review).
+#[tauri::command]
+pub fn pgn_open(state: State<'_, AppState>, path: String, index: usize) -> Res<GameView> {
+    let inner = &state.0;
+    let games = read_pgn_file(&path)?;
+    let g = games.get(index).ok_or("no such game in the file")?;
+    let game = crate::core::pgn::replay(inner.rules_for("standard")?, g)?;
+    Ok(load_into_session(inner, game))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportResult {
+    imported: usize,
+    failed: usize,
+}
+
+/// Store every readable game of a PGN file in the database (searchable, not learned).
+#[tauri::command]
+pub fn pgn_import_db(state: State<'_, AppState>, path: String) -> Res<ImportResult> {
+    let inner = &state.0;
+    let rules = inner.rules_for("standard")?;
+    let (mut imported, mut failed) = (0, 0);
+    for g in read_pgn_file(&path)? {
+        match crate::core::pgn::replay(rules.clone(), &g) {
+            Ok(game) => {
+                let seats = vec![g.tag("White").unwrap_or("?").to_string(), g.tag("Black").unwrap_or("?").to_string()];
+                let tags: Vec<(&str, String)> = g.tags.iter().filter(|(k, _)| k != "Result").map(|(k, v)| (k.as_str(), v.clone())).collect();
+                let mut rec = GameRecord::from_game(&game, seats, "{\"imported\":true}".into(), &tags);
+                rec.imported = true;
+                // Keep the file's own result (the game may have ended by resignation or time).
+                let res = if g.result.is_empty() { g.tag("Result").unwrap_or("*").to_string() } else { g.result.clone() };
+                rec.result = res;
+                lock(&inner.db).record_game(&rec)?;
+                imported += 1;
+            }
+            Err(_) => failed += 1,
+        }
+    }
+    Ok(ImportResult { imported, failed })
+}
+
+#[tauri::command]
+pub fn games_search(state: State<'_, AppState>, filter: crate::data::GameFilter) -> Res<Vec<crate::data::GameRow>> {
+    let inner = &state.0;
+    let rules = inner.rules_for("standard")?;
+    lock(&inner.db).backfill_openings(rules, 500)?;
+    Ok(lock(&inner.db).search_games(&filter))
+}
+
+/// Open a stored game on the board.
+#[tauri::command]
+pub fn stored_open(state: State<'_, AppState>, id: i64) -> Res<GameView> {
+    let inner = &state.0;
+    let (board, pgn) = {
+        let db = lock(&inner.db);
+        let board = db.search_games(&crate::data::GameFilter { limit: Some(1000), ..Default::default() }).into_iter().find(|r| r.id == id).map(|r| r.board_id).ok_or("game not found")?;
+        (board, db.game_pgn(id).ok_or("game not found")?)
+    };
+    let rules = inner.rules_for(&board)?;
+    let g = crate::core::pgn::parse_pgn(&pgn).into_iter().next().ok_or("the stored game could not be read")?;
+    let game = crate::core::pgn::replay(rules, &g)?;
+    Ok(load_into_session(inner, game))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExplorerMove {
+    uci: String,
+    san: String,
+    opening: Option<crate::core::eco::Opening>,
+    games: i64,
+    wins: i64,
+    draws: i64,
+    losses: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpeningInfo {
+    current: Option<crate::core::eco::Opening>,
+    moves: Vec<ExplorerMove>,
+}
+
+/// Opening explorer: the name of this line, plus each move's resulting opening
+/// name and your own results with it.
+#[tauri::command]
+pub fn opening_info(state: State<'_, AppState>) -> OpeningInfo {
+    let inner = &state.0;
+    let s = lock(&inner.session);
+    let g = &s.game;
+    let r = &g.rules;
+    if !r.standard {
+        return OpeningInfo { current: None, moves: vec![] };
+    }
+    let pos = *g.current();
+    let book = lock(&inner.db).book_moves(&r.board.id, pos.hash);
+    let legal = r.legal_moves(&pos);
+    let mut moves: Vec<ExplorerMove> = legal
+        .iter()
+        .map(|&m| {
+            let mut child = pos;
+            r.apply(&mut child, m, None);
+            let uci = r.uci(m);
+            let b = book.iter().find(|b| b.uci == uci);
+            ExplorerMove {
+                san: san(r, &pos, m, &legal),
+                opening: crate::core::eco::lookup(r, &child),
+                games: b.map_or(0, |b| b.games),
+                wins: b.map_or(0, |b| b.wins),
+                draws: b.map_or(0, |b| b.draws),
+                losses: b.map_or(0, |b| b.losses),
+                uci,
+            }
+        })
+        .filter(|m| m.games > 0 || m.opening.is_some())
+        .collect();
+    moves.sort_by(|a, b| b.games.cmp(&a.games).then(b.opening.is_some().cmp(&a.opening.is_some())));
+    OpeningInfo { current: crate::core::eco::opening_of(g), moves }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Frames {
+    width: i32,
+    height: i32,
+    active: Vec<bool>,
+    teams: Vec<TeamView>,
+    /// One board per ply (0 = start), each a list of cells.
+    frames: Vec<Vec<Option<CellView>>>,
+    /// Last move (from, to) per frame.
+    last: Vec<Option<(u8, u8)>>,
+}
+
+/// Every position of the current game, for GIF / image export.
+#[tauri::command]
+pub fn game_frames(state: State<'_, AppState>) -> Frames {
+    let s = lock(&state.0.session);
+    let g = &s.game;
+    let r = &g.rules;
+    let cells = |p: &crate::core::rules::Position| {
+        (0..r.n_cells())
+            .map(|c| {
+                let x = p.cells[c];
+                (!x.is_empty()).then(|| CellView { piece: r.kinds[x.k()].desc.id.clone(), team: x.team, frozen: x.flags & crate::core::rules::F_FROZEN != 0 })
+            })
+            .collect()
+    };
+    Frames {
+        width: r.w,
+        height: r.h,
+        active: r.active.clone(),
+        teams: r.teams.iter().map(|t| TeamView { name: t.name.clone(), color: t.color.clone() }).collect(),
+        frames: g.positions.iter().map(cells).collect(),
+        last: std::iter::once(None).chain(g.moves.iter().map(|m| Some((m.mv.from, m.mv.to)))).collect(),
+    }
+}
+
+/// Write an exported image (PNG / GIF chosen through the save dialog).
+#[tauri::command]
+pub fn save_bytes(path: String, data: Vec<u8>) -> Res<()> {
+    let lower = path.to_ascii_lowercase();
+    if !(lower.ends_with(".png") || lower.ends_with(".gif")) {
+        return Err("only .png and .gif files can be saved here".into());
+    }
+    if data.len() > 50 * 1024 * 1024 {
+        return Err("the image is too large".into());
+    }
+    std::fs::write(&path, data).map_err(|e| e.to_string())
+}
+
+// ---- mod authoring: visual editors, save, export / import .zip ----
+
+#[tauri::command]
+pub fn piece_preview(state: State<'_, AppState>, piece: crate::core::descriptor::PieceDesc) -> Res<Vec<crate::modkit::Reach>> {
+    let cat = lock(&state.0.catalog);
+    crate::modkit::preview_piece(&piece, &cat.pieces)
+}
+
+/// Validate a board; `extra` are unsaved pieces from the piece editor.
+#[tauri::command]
+pub fn board_validate(state: State<'_, AppState>, board: crate::core::descriptor::BoardDesc, extra: Vec<crate::core::descriptor::PieceDesc>) -> Res<()> {
+    let mut pieces = lock(&state.0.catalog).pieces.clone();
+    pieces.retain(|p| !extra.iter().any(|e| e.id == p.id));
+    pieces.extend(extra);
+    crate::modkit::validate_board(&board, &pieces)
+}
+
+fn reload(inner: &Inner) -> CatalogView {
+    *lock(&inner.catalog) = Catalog::load(&inner.paths.mod_dirs);
+    lock(&inner.rules).retain(|k, _| k == "standard");
+    catalog_view(inner)
+}
+
+/// Save editor output as a mod in your user mods folder and reload mods.
+#[tauri::command]
+pub fn mod_save(state: State<'_, AppState>, draft: crate::modkit::ModDraft) -> Res<CatalogView> {
+    let inner = &state.0;
+    let dir = crate::modkit::save_mod(&inner.paths.user_mods, &draft)?;
+    let view = reload(inner);
+    let errors = lock(&inner.catalog).mods.iter().find(|m| std::path::Path::new(&m.path) == dir).map(|m| m.errors.clone()).unwrap_or_default();
+    if !errors.is_empty() {
+        return Err(format!("the mod has errors: {}", errors.join("; ")));
+    }
+    Ok(view)
+}
+
+/// Export an installed mod (by its folder, as listed in the catalog) to a .zip file.
+#[tauri::command]
+pub fn mod_export(state: State<'_, AppState>, mod_path: String, out: String) -> Res<()> {
+    let known = lock(&state.0.catalog).mods.iter().any(|m| m.path == mod_path);
+    if !known {
+        return Err("unknown mod".into());
+    }
+    crate::modkit::export_zip(std::path::Path::new(&mod_path), std::path::Path::new(&out))
+}
+
+/// Install a mod from a .zip file (validated before it is installed).
+#[tauri::command]
+pub fn mod_import(state: State<'_, AppState>, zip: String, overwrite: bool) -> Res<CatalogView> {
+    let inner = &state.0;
+    let others: Vec<std::path::PathBuf> = inner.paths.mod_dirs.iter().filter(|d| **d != inner.paths.user_mods).cloned().collect();
+    crate::modkit::import_zip(std::path::Path::new(&zip), &inner.paths.user_mods, &others, overwrite)?;
+    Ok(reload(inner))
+}
+
+/// Read an SVG chosen for a piece's art (size-limited, sanitized).
+#[tauri::command]
+pub fn read_svg(path: String) -> Res<String> {
+    let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+    if meta.len() > 256 * 1024 {
+        return Err("the SVG file is larger than 256 KB".into());
+    }
+    let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    if !text.contains("<svg") {
+        return Err("that file is not an SVG".into());
+    }
+    Ok(crate::mods::sanitize_svg(&text))
+}
+
+const SETTING_KEYS: [&str; 9] = ["updateEnabled", "updateRepo", "pruneCap", "ui", "lanEnabled", "chatSave", "banter", "llmEndpoint", "llmModel"];
+
+#[tauri::command]
+pub fn settings_get(state: State<'_, AppState>) -> HashMap<String, String> {
+    let db = lock(&state.0.db);
+    SETTING_KEYS.iter().filter_map(|k| db.get(k).map(|v| (k.to_string(), v))).collect()
+}
+
+#[tauri::command]
+pub fn settings_set(state: State<'_, AppState>, key: String, value: String) -> Res<()> {
+    if !SETTING_KEYS.contains(&key.as_str()) {
+        return Err(format!("unknown setting '{}'", key));
+    }
+    if key == "pruneCap" && value.parse::<u32>().map(|v| v < 10).unwrap_or(true) {
+        return Err("pruneCap must be a number >= 10".into());
+    }
+    if key == "llmEndpoint" && !value.is_empty() {
+        crate::llm::check_endpoint(&value)?;
+    }
+    if key == "updateRepo" && !value.is_empty() && !value.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c)) {
+        return Err("updateRepo must look like owner/name".into());
+    }
+    let db = lock(&state.0.db);
+    db.set(&key, &value)?;
+    if key == "pruneCap" {
+        db.prune()?;
+    }
+    drop(db);
+    if key == "lanEnabled" && value != "true" {
+        crate::lan::leave(&state.0, "the other player left the game");
+    }
+    Ok(())
+}
+
+// ---- your rating and weakness map (profile.rs) ----
+
+const PROFILE_MS: u64 = 250;
+
+/// Your rated games: standard chess, you against an engine with an ELO setting.
+fn rated_games(db: &Db) -> (Vec<crate::profile::RatedGame>, usize) {
+    let mut out = Vec::new();
+    let mut unrated = 0;
+    for g in db.human_games() {
+        let Ok(seats) = serde_json::from_str::<Vec<Seat>>(&g.settings) else { continue };
+        if g.board_id != "standard" || seats.len() != 2 || seats.iter().filter(|s| s.human).count() != 1 {
+            continue;
+        }
+        let me = seats.iter().position(|s| s.human).expect("one human");
+        let opp = &seats[1 - me];
+        let Some(e) = opp.engine.as_ref().filter(|_| opp.remote.is_none()) else { continue };
+        match e.elo {
+            Some(elo) => out.push(crate::profile::RatedGame { ts: g.ts, opponent: seat_label(opp), opponent_elo: elo, score: crate::profile::score_for(&g.result, if me == 0 { "White" } else { "Black" }) }),
+            None => unrated += 1,
+        }
+    }
+    (out, unrated)
+}
+
+#[tauri::command]
+pub fn profile_rating(state: State<'_, AppState>) -> crate::profile::MyRating {
+    let (games, unrated) = rated_games(&lock(&state.0.db));
+    crate::profile::rate(&games, unrated)
+}
+
+/// Your standard games (one Human seat) as replayed games, with your team and clocks.
+fn my_games(inner: &Inner) -> Res<Vec<(i64, Game, u8, Option<Vec<Option<i64>>>)>> {
+    let rules = inner.rules_for("standard")?;
+    let rows = lock(&inner.db).human_games();
+    Ok(rows
+        .into_iter()
+        .filter(|g| g.board_id == "standard")
+        .filter_map(|g| {
+            let seats: Vec<Seat> = serde_json::from_str(&g.settings).ok()?;
+            let me = (seats.iter().filter(|s| s.human).count() == 1).then(|| seats.iter().position(|s| s.human)).flatten()? as u8;
+            let parsed = crate::core::pgn::parse_pgn(&g.pgn);
+            let game = crate::core::pgn::replay(rules.clone(), parsed.first()?).ok()?;
+            let clocks = g.clocks.as_deref().and_then(|c| serde_json::from_str(c).ok());
+            (!game.moves.is_empty()).then_some((g.id, game, me, clocks))
+        })
+        .collect())
+}
+
+fn weakness_now(inner: &Inner) -> Res<crate::profile::Weakness> {
+    let mut done = Vec::new();
+    let mut pending = 0;
+    for (id, game, me, clocks) in my_games(inner)? {
+        let key = rv::review_key(&game, PROFILE_MS);
+        match lock(&inner.db).review(&key).and_then(|j| serde_json::from_str::<Review>(&j).ok()) {
+            Some(review) => done.push(crate::profile::Reviewed { id, game, review, me, clocks }),
+            None => pending += 1,
+        }
+    }
+    Ok(crate::profile::weakness(&done, pending))
+}
+
+#[tauri::command]
+pub fn profile_weakness(state: State<'_, AppState>) -> Res<crate::profile::Weakness> {
+    weakness_now(&state.0)
+}
+
+/// Review up to `max_games` of your games that have no review yet (progress in
+/// "profile-progress" events), then return the updated weakness map.
+#[tauri::command]
+pub async fn profile_analyze(app: tauri::AppHandle, state: State<'_, AppState>, max_games: usize) -> Res<crate::profile::Weakness> {
+    let inner = state.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let stop = Arc::new(AtomicBool::new(false));
+        *lock(&inner.review_stop) = stop.clone();
+        let todo: Vec<Game> = my_games(&inner)?
+            .into_iter()
+            .map(|(_, g, _, _)| g)
+            .filter(|g| lock(&inner.db).review(&rv::review_key(g, PROFILE_MS)).is_none())
+            .take(max_games.clamp(1, 200))
+            .collect();
+        let total = todo.len();
+        for (i, g) in todo.iter().enumerate() {
+            let _ = app.emit("profile-progress", ReviewProgress { done: i, total });
+            let r = rv::review(g, PROFILE_MS, &stop, |_, _| {})?;
+            if let Ok(j) = serde_json::to_string(&r) {
+                lock(&inner.db).put_review(&r.key, &j)?;
+            }
+        }
+        let _ = app.emit("profile-progress", ReviewProgress { done: total, total });
+        weakness_now(&inner)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+// ---- engine roundtable (templated from engine data; optional local LLM) ----
+
+/// The council: `voices` (personality ids) analyse the current position and
+/// talk. Lines also arrive one by one as "roundtable" events.
+#[tauri::command]
+pub async fn roundtable_council(app: tauri::AppHandle, state: State<'_, AppState>, voices: Vec<String>, ms_each: u64) -> Res<Vec<crate::roundtable::Line>> {
+    let inner = state.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let input = {
+            let s = lock(&inner.session);
+            if s.game.outcome() != Outcome::Ongoing {
+                return Err("game is over".to_string());
+            }
+            if lan_live(&s) {
+                return Err("analysis is off during a LAN game".to_string());
+            }
+            if !s.game.rules.standard && s.game.rules.n_teams() != 2 {
+                return Err("the roundtable needs a 2-player board".to_string());
+            }
+            search_input(&s.game)
+        };
+        let all = lock(&inner.catalog).personalities.clone();
+        let picked: Vec<_> = voices.iter().filter_map(|id| all.iter().find(|p| &p.id == id).cloned()).take(6).collect();
+        if picked.len() < 2 {
+            return Err("pick at least two voices".to_string());
+        }
+        let lang = ui_lang(&lock(&inner.db));
+        let stop = Arc::new(AtomicBool::new(false));
+        *lock(&inner.council_stop) = stop.clone();
+        let ms = ms_each.clamp(100, 3_000);
+        let lines = crate::roundtable::council(&picked, &input, &lang, ms, stop, &mut |l| {
+            let l = crate::llm::maybe_rephrase(&inner, vec![l.clone()], &lang).remove(0);
+            let _ = app.emit("roundtable", &l);
+        })?;
+        Ok(crate::llm::maybe_rephrase(&inner, lines, &lang))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn roundtable_stop(state: State<'_, AppState>) {
+    lock(&state.0.council_stop).store(true, Ordering::Relaxed);
+}
+
+// ---- player chat (hotseat and LAN) ----
+
+#[tauri::command]
+pub fn chat_list(state: State<'_, AppState>) -> Vec<crate::chat::ChatMsg> {
+    lock(&state.0.session).chat.clone()
+}
+
+/// Send a chat line. Over LAN you always speak as yourself; in hotseat you pick
+/// one of the human seats. Chat is only for games between people.
+#[tauri::command]
+pub fn chat_send(state: State<'_, AppState>, team: Option<u8>, name: String, text: String, quick: Option<String>) -> Res<Vec<crate::chat::ChatMsg>> {
+    let mut s = lock(&state.0.session);
+    if crate::lan::is_spectator(&s) {
+        return Err("spectators can only watch".into());
+    }
+    let msg = match s.lan.as_ref() {
+        Some(l) => crate::chat::make(Some(l.me), l.my_name(), &text, quick.as_deref())?,
+        None => {
+            if s.seats.iter().filter(|x| x.human).count() < 2 {
+                return Err("chat is for games between people".into());
+            }
+            if team.is_some_and(|t| !s.seats.get(t as usize).is_some_and(|x| x.human)) {
+                return Err("chat is for games between people".into());
+            }
+            crate::chat::make(team, &name, &text, quick.as_deref())?
+        }
+    };
+    crate::lan::local_chat(&mut s, &msg);
+    crate::chat::push(&mut s.chat, msg);
+    Ok(s.chat.clone())
+}
+
+// ---- optional LAN multiplayer (off by default; see lan.rs) ----
+
+fn lan_emitter(app: &tauri::AppHandle) -> crate::lan::Emit {
+    let app = app.clone();
+    Arc::new(move |event: &str, payload: serde_json::Value| {
+        let _ = app.emit(event, payload);
+    })
+}
+
+#[tauri::command]
+pub fn lan_status(state: State<'_, AppState>) -> crate::lan::LanStatus {
+    crate::lan::status(&state.0)
+}
+
+/// Host a LAN game: open the port and wait for one guest. `team`: None = random colours.
+#[tauri::command]
+pub fn lan_host(app: tauri::AppHandle, state: State<'_, AppState>, board_id: String, team: Option<u8>, name: String, port: Option<u16>, time_control: Option<TimeControl>) -> Res<crate::lan::LanStatus> {
+    let cfg = crate::lan::HostConfig { board_id, team, name, port: port.unwrap_or(crate::lan::DEFAULT_PORT), time_control };
+    crate::lan::host(&state.0, cfg, lan_emitter(&app))
+}
+
+/// Join a LAN game as the opponent, or (`watch`) as a spectator.
+#[tauri::command]
+pub async fn lan_join(app: tauri::AppHandle, state: State<'_, AppState>, address: String, name: String, watch: Option<bool>) -> Res<crate::lan::LanStatus> {
+    let inner = state.0.clone();
+    tauri::async_runtime::spawn_blocking(move || crate::lan::join(&inner, &address, &name, watch.unwrap_or(false), lan_emitter(&app))).await.map_err(|e| e.to_string())?
+}
+
+/// Offer a draw ("draw") or ask to take back your last move ("takeback").
+#[tauri::command]
+pub fn lan_offer(state: State<'_, AppState>, kind: String) -> Res<GameView> {
+    let mut s = lock(&state.0.session);
+    crate::lan::offer(&state.0, &mut s, &kind)?;
+    Ok(game_view(&s))
+}
+
+#[tauri::command]
+pub fn lan_answer(state: State<'_, AppState>, accept: bool) -> Res<GameView> {
+    let mut s = lock(&state.0.session);
+    crate::lan::answer(&state.0, &mut s, accept)?;
+    Ok(game_view(&s))
+}
+
+#[tauri::command]
+pub fn lan_leave(state: State<'_, AppState>) -> crate::lan::LanStatus {
+    crate::lan::leave(&state.0, "the other player left the game")
+}
+
+#[tauri::command]
+pub fn app_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}

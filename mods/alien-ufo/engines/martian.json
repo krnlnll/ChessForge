@@ -1,0 +1,9 @@
+{
+  "id": "martian",
+  "name": "Martian (unpredictable)",
+  "backend": { "type": "internal" },
+  "style": "unpredictable",
+  "chaos": 0.55,
+  "elo": 1500,
+  "moveTimeMs": 700
+}

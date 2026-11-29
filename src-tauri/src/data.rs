@@ -1,0 +1,682 @@
+//! Local learning database (SQLite, app data folder).
+//! Stores compact game records, a personal opening book (position -> move ->
+//! results) and per-engine / per-opening stats. "Self-improvement" here means
+//! data-driven opening choices and statistics — NOT training a neural network.
+//! Raw games beyond a cap are pruned; the aggregated book and stats are kept.
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::path::Path;
+
+pub const BOOK_PLIES: usize = 16;
+
+pub struct Db {
+    conn: Connection,
+}
+
+#[derive(Debug, Clone)]
+pub struct GameRecord {
+    pub board_id: String,
+    pub pgn: String,
+    pub moves_uci: Vec<String>,
+    /// Position hash BEFORE each move, same length as `moves_uci`.
+    pub hashes: Vec<u64>,
+    /// Team that made each move.
+    pub movers: Vec<u8>,
+    pub sans: Vec<String>,
+    /// Winning team, None = draw.
+    pub winner: Option<u8>,
+    pub result: String,
+    /// Seat labels per team (engine name or "Human").
+    pub seats: Vec<String>,
+    pub settings_json: String,
+    /// ECO code and opening name (standard chess).
+    pub eco: Option<String>,
+    pub opening: Option<String>,
+    /// Imported from a PGN file: kept for search, but not learned (no book,
+    /// stats or ratings from other people's games).
+    pub imported: bool,
+    /// JSON array: the mover's remaining clock (ms) after each ply, or null (timed games only).
+    pub clocks: Option<String>,
+}
+
+/// One of your stored games (a Human seat), for the profile.
+pub struct HumanGame {
+    pub id: i64,
+    pub ts: i64,
+    pub board_id: String,
+    pub result: String,
+    pub settings: String,
+    pub pgn: String,
+    pub clocks: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameFilter {
+    pub text: Option<String>,
+    pub result: Option<String>,
+    pub board_id: Option<String>,
+    pub from_ts: Option<i64>,
+    pub to_ts: Option<i64>,
+    pub limit: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameRow {
+    pub id: i64,
+    pub ts: i64,
+    pub board_id: String,
+    pub result: String,
+    pub seats: String,
+    pub plies: i64,
+    pub eco: String,
+    pub opening: String,
+}
+
+pub const START_ELO: f64 = 1500.0;
+
+/// Standard Elo update. K = 32 for each player's first 20 games, then 16.
+pub fn elo_update(ra: f64, rb: f64, score_a: f64, games_a: i64, games_b: i64) -> (f64, f64) {
+    let expected_a = 1.0 / (1.0 + 10f64.powf((rb - ra) / 400.0));
+    let k = |g: i64| if g < 20 { 32.0 } else { 16.0 };
+    (ra + k(games_a) * (score_a - expected_a), rb + k(games_b) * ((1.0 - score_a) - (1.0 - expected_a)))
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RatingRow {
+    pub name: String,
+    pub rating: i32,
+    pub games: i64,
+    /// Rating after each game, oldest first.
+    pub history: Vec<i32>,
+}
+
+/// A training position taken from one of your games.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Puzzle {
+    pub id: i64,
+    pub game_id: i64,
+    pub board_id: String,
+    pub fen: String,
+    pub solution: String,
+    pub solution_san: String,
+    pub played: String,
+    pub played_san: String,
+    /// Engine score of the solution, mover's perspective (centipawns).
+    pub best_score: i32,
+    pub class: String,
+    pub side: u8,
+    pub solved: bool,
+    pub attempts: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookMove {
+    pub uci: String,
+    pub games: i64,
+    pub wins: i64,
+    pub draws: i64,
+    pub losses: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatRow {
+    pub key: String,
+    pub board_id: String,
+    pub games: i64,
+    pub wins: i64,
+    pub draws: i64,
+    pub losses: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stats {
+    pub stored_games: i64,
+    pub total_games: i64,
+    pub book_entries: i64,
+    pub engines: Vec<StatRow>,
+    pub openings: Vec<StatRow>,
+    pub recent: Vec<RecentGame>,
+    pub db_bytes: i64,
+    pub prune_cap: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentGame {
+    pub id: i64,
+    pub ts: i64,
+    pub board_id: String,
+    pub result: String,
+    pub seats: String,
+    pub plies: i64,
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{:02x}", x)).collect()
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+impl Db {
+    pub fn open(path: &Path) -> Result<Db, String> {
+        let conn = Connection::open(path).map_err(|e| e.to_string())?;
+        Self::init(conn)
+    }
+
+    /// Consistent copy of the whole database into a new file.
+    pub fn backup_to(&self, path: &Path) -> Result<(), String> {
+        self.conn.backup(rusqlite::MAIN_DB, path, None::<fn(rusqlite::backup::Progress)>).map_err(|e| e.to_string())
+    }
+
+    /// Replace the live database contents with those of `path`.
+    pub fn restore_from(&mut self, path: &Path) -> Result<(), String> {
+        self.conn.restore(rusqlite::MAIN_DB, path, None::<fn(rusqlite::backup::Progress)>).map_err(|e| e.to_string())
+    }
+
+    pub fn memory() -> Result<Db, String> {
+        Self::init(Connection::open_in_memory().map_err(|e| e.to_string())?)
+    }
+
+    fn init(conn: Connection) -> Result<Db, String> {
+        conn.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS games (id INTEGER PRIMARY KEY, ts INTEGER, board_id TEXT, result TEXT, seats TEXT, plies INTEGER, pgn TEXT, settings TEXT);
+             CREATE TABLE IF NOT EXISTS book (board_id TEXT, pos INTEGER, mv TEXT, games INTEGER, wins INTEGER, draws INTEGER, losses INTEGER, PRIMARY KEY(board_id, pos, mv));
+             CREATE TABLE IF NOT EXISTS stats (kind TEXT, key TEXT, board_id TEXT, games INTEGER, wins INTEGER, draws INTEGER, losses INTEGER, PRIMARY KEY(kind, key, board_id));
+             CREATE TABLE IF NOT EXISTS counters (key TEXT PRIMARY KEY, value INTEGER);
+             CREATE TABLE IF NOT EXISTS reviews (key TEXT PRIMARY KEY, json TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS puzzles (id INTEGER PRIMARY KEY, game_id INTEGER, board_id TEXT, fen TEXT, solution TEXT, solution_san TEXT, played TEXT, played_san TEXT,
+                 best_score INTEGER, class TEXT, side INTEGER, solved INTEGER DEFAULT 0, attempts INTEGER DEFAULT 0, ts INTEGER, UNIQUE(game_id, fen));
+             CREATE TABLE IF NOT EXISTS puzzle_scan (game_id INTEGER PRIMARY KEY);
+             CREATE TABLE IF NOT EXISTS ratings (name TEXT PRIMARY KEY, rating REAL NOT NULL, games INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS rating_history (id INTEGER PRIMARY KEY, ts INTEGER, name TEXT, rating REAL);",
+        )
+        .map_err(|e| e.to_string())?;
+        // Columns added after the first release: opening name / ECO per game.
+        let cols: Vec<String> = conn
+            .prepare("SELECT name FROM pragma_table_info('games')")
+            .and_then(|mut st| st.query_map([], |r| r.get::<_, String>(0)).map(|it| it.filter_map(|x| x.ok()).collect()))
+            .map_err(|e| e.to_string())?;
+        for (col, ty) in [("eco", "TEXT"), ("opening", "TEXT"), ("clocks", "TEXT")] {
+            if !cols.iter().any(|c| c == col) {
+                conn.execute_batch(&format!("ALTER TABLE games ADD COLUMN {} {};", col, ty)).map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(Db { conn })
+    }
+
+    // ---------- settings ----------
+    /// Cached post-game review (JSON) for a game key.
+    pub fn review(&self, key: &str) -> Option<String> {
+        self.conn.query_row("SELECT json FROM reviews WHERE key=?1", [key], |r| r.get(0)).optional().ok().flatten()
+    }
+
+    pub fn put_review(&self, key: &str, json: &str) -> Result<(), String> {
+        self.conn.execute("INSERT OR REPLACE INTO reviews(key, json) VALUES(?1, ?2)", [key, json]).map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    pub fn get(&self, key: &str) -> Option<String> {
+        self.conn.query_row("SELECT value FROM settings WHERE key=?1", [key], |r| r.get(0)).optional().ok().flatten()
+    }
+    pub fn set(&self, key: &str, value: &str) -> Result<(), String> {
+        self.conn.execute("INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, value]).map(|_| ()).map_err(|e| e.to_string())
+    }
+    pub fn delete(&self, key: &str) -> Result<(), String> {
+        self.conn.execute("DELETE FROM settings WHERE key=?1", [key]).map(|_| ()).map_err(|e| e.to_string())
+    }
+    pub fn prune_cap(&self) -> i64 {
+        self.get("pruneCap").and_then(|v| v.parse().ok()).unwrap_or(500)
+    }
+
+    // ---------- games / book / stats ----------
+    fn bump(&self, kind: &str, key: &str, board: &str, w: i64, d: i64, l: i64) -> rusqlite::Result<usize> {
+        self.conn.execute(
+            "INSERT INTO stats(kind,key,board_id,games,wins,draws,losses) VALUES(?1,?2,?3,1,?4,?5,?6)
+             ON CONFLICT(kind,key,board_id) DO UPDATE SET games=games+1, wins=wins+?4, draws=draws+?5, losses=losses+?6",
+            params![kind, key, board, w, d, l],
+        )
+    }
+
+    pub fn record_game(&mut self, g: &GameRecord) -> Result<i64, String> {
+        let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute(
+            "INSERT INTO games(ts,board_id,result,seats,plies,pgn,settings,eco,opening,clocks) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            params![now(), g.board_id, g.result, g.seats.join(" vs "), g.moves_uci.len() as i64, g.pgn, g.settings_json, g.eco, g.opening, g.clocks],
+        )
+        .map_err(|e| e.to_string())?;
+        let id = tx.last_insert_rowid();
+        if g.imported {
+            tx.commit().map_err(|e| e.to_string())?;
+            return Ok(id);
+        }
+        let wdl = |team: u8| match g.winner {
+            None => (0, 1, 0),
+            Some(w) if w == team => (1, 0, 0),
+            Some(_) => (0, 0, 1),
+        };
+        for i in 0..g.moves_uci.len().min(BOOK_PLIES) {
+            let (w, d, l) = wdl(g.movers[i]);
+            tx.execute(
+                "INSERT INTO book(board_id,pos,mv,games,wins,draws,losses) VALUES(?1,?2,?3,1,?4,?5,?6)
+                 ON CONFLICT(board_id,pos,mv) DO UPDATE SET games=games+1, wins=wins+?4, draws=draws+?5, losses=losses+?6",
+                params![g.board_id, g.hashes[i] as i64, g.moves_uci[i], w, d, l],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.execute("INSERT INTO counters(key,value) VALUES('total',1) ON CONFLICT(key) DO UPDATE SET value=value+1", []).map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        // Internal Elo among engines (human seats are not rated).
+        if g.seats.len() == 2 && g.seats.iter().all(|s| s != "Human") && g.seats[0] != g.seats[1] {
+            let score = match g.winner {
+                Some(0) => 1.0,
+                Some(_) => 0.0,
+                None => 0.5,
+            };
+            self.rate(&g.seats[0], &g.seats[1], score)?;
+        }
+        // Opening = first 6 plies in SAN (no ECO database bundled).
+        let opening = if g.sans.is_empty() { "(no moves)".to_string() } else { g.sans.iter().take(6).cloned().collect::<Vec<_>>().join(" ") };
+        // Opening stats from team 0's perspective.
+        let (w, d, l) = wdl(0);
+        self.bump("opening", &opening, &g.board_id, w, d, l).map_err(|e| e.to_string())?;
+        for (team, label) in g.seats.iter().enumerate() {
+            let (w, d, l) = wdl(team as u8);
+            self.bump("engine", label, &g.board_id, w, d, l).map_err(|e| e.to_string())?;
+        }
+        self.prune()?;
+        Ok(id)
+    }
+
+    /// Keep only the newest `pruneCap` raw games (book/stats aggregates stay).
+    pub fn prune(&self) -> Result<usize, String> {
+        let cap = self.prune_cap();
+        self.conn.execute("DELETE FROM games WHERE id NOT IN (SELECT id FROM games ORDER BY id DESC LIMIT ?1)", [cap]).map_err(|e| e.to_string())
+    }
+
+    pub fn book_moves(&self, board_id: &str, pos: u64) -> Vec<BookMove> {
+        let Ok(mut st) = self.conn.prepare("SELECT mv,games,wins,draws,losses FROM book WHERE board_id=?1 AND pos=?2 ORDER BY games DESC") else { return vec![] };
+        st.query_map(params![board_id, pos as i64], |r| Ok(BookMove { uci: r.get(0)?, games: r.get(1)?, wins: r.get(2)?, draws: r.get(3)?, losses: r.get(4)? }))
+            .map(|it| it.filter_map(|x| x.ok()).collect())
+            .unwrap_or_default()
+    }
+
+    fn rows(&self, kind: &str) -> Vec<StatRow> {
+        let Ok(mut st) = self.conn.prepare("SELECT key,board_id,games,wins,draws,losses FROM stats WHERE kind=?1 ORDER BY games DESC LIMIT 50") else { return vec![] };
+        st.query_map([kind], |r| Ok(StatRow { key: r.get(0)?, board_id: r.get(1)?, games: r.get(2)?, wins: r.get(3)?, draws: r.get(4)?, losses: r.get(5)? }))
+            .map(|it| it.filter_map(|x| x.ok()).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn stats(&self) -> Stats {
+        let one = |sql: &str| -> i64 { self.conn.query_row(sql, [], |r| r.get(0)).unwrap_or(0) };
+        let recent = self
+            .conn
+            .prepare("SELECT id,ts,board_id,result,seats,plies FROM games ORDER BY id DESC LIMIT 20")
+            .and_then(|mut st| {
+                st.query_map([], |r| Ok(RecentGame { id: r.get(0)?, ts: r.get(1)?, board_id: r.get(2)?, result: r.get(3)?, seats: r.get(4)?, plies: r.get(5)? }))
+                    .map(|it| it.filter_map(|x| x.ok()).collect::<Vec<_>>())
+            })
+            .unwrap_or_default();
+        Stats {
+            stored_games: one("SELECT COUNT(*) FROM games"),
+            total_games: one("SELECT value FROM counters WHERE key='total'"),
+            book_entries: one("SELECT COUNT(*) FROM book"),
+            engines: self.rows("engine"),
+            openings: self.rows("opening"),
+            recent,
+            db_bytes: one("SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()"),
+            prune_cap: self.prune_cap(),
+        }
+    }
+
+    // ---------- puzzles from your own games ----------
+
+    /// Stored games not yet scanned for puzzles: (id, board_id, seats, pgn), newest first.
+    pub fn unscanned_games(&self, limit: i64) -> Vec<(i64, String, String, String)> {
+        let Ok(mut st) = self.conn.prepare(
+            "SELECT id, board_id, seats, pgn FROM games WHERE id NOT IN (SELECT game_id FROM puzzle_scan) ORDER BY id DESC LIMIT ?1",
+        ) else {
+            return vec![];
+        };
+        st.query_map([limit], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).map(|it| it.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+    }
+
+    pub fn mark_scanned(&self, game_id: i64) -> Result<(), String> {
+        self.conn.execute("INSERT OR IGNORE INTO puzzle_scan(game_id) VALUES(?1)", [game_id]).map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    pub fn add_puzzle(&self, p: &Puzzle) -> Result<bool, String> {
+        self.conn
+            .execute(
+                "INSERT OR IGNORE INTO puzzles(game_id,board_id,fen,solution,solution_san,played,played_san,best_score,class,side,ts) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+                params![p.game_id, p.board_id, p.fen, p.solution, p.solution_san, p.played, p.played_san, p.best_score, p.class, p.side, now()],
+            )
+            .map(|n| n > 0)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn puzzles(&self) -> Vec<Puzzle> {
+        let Ok(mut st) = self.conn.prepare(
+            "SELECT id,game_id,board_id,fen,solution,solution_san,played,played_san,best_score,class,side,solved,attempts FROM puzzles ORDER BY solved ASC, id DESC",
+        ) else {
+            return vec![];
+        };
+        st.query_map([], |r| {
+            Ok(Puzzle {
+                id: r.get(0)?,
+                game_id: r.get(1)?,
+                board_id: r.get(2)?,
+                fen: r.get(3)?,
+                solution: r.get(4)?,
+                solution_san: r.get(5)?,
+                played: r.get(6)?,
+                played_san: r.get(7)?,
+                best_score: r.get(8)?,
+                class: r.get(9)?,
+                side: r.get(10)?,
+                solved: r.get::<_, i64>(11)? != 0,
+                attempts: r.get(12)?,
+            })
+        })
+        .map(|it| it.filter_map(|x| x.ok()).collect())
+        .unwrap_or_default()
+    }
+
+    pub fn puzzle_result(&self, id: i64, solved: bool) -> Result<(), String> {
+        self.conn
+            .execute("UPDATE puzzles SET attempts=attempts+1, solved=MAX(solved, ?2) WHERE id=?1", params![id, solved as i64])
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    // ---------- internal Elo ----------
+
+    fn rating_of(&self, name: &str) -> (f64, i64) {
+        self.conn.query_row("SELECT rating, games FROM ratings WHERE name=?1", [name], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok().flatten().unwrap_or((START_ELO, 0))
+    }
+
+    /// Update both ratings after a game; `score_a` is 1, 0.5 or 0 for `a`.
+    pub fn rate(&self, a: &str, b: &str, score_a: f64) -> Result<(), String> {
+        let (ra, ga) = self.rating_of(a);
+        let (rb, gb) = self.rating_of(b);
+        let (na, nb) = elo_update(ra, rb, score_a, ga, gb);
+        let ts = now();
+        for (name, r, g) in [(a, na, ga + 1), (b, nb, gb + 1)] {
+            self.conn
+                .execute("INSERT INTO ratings(name,rating,games) VALUES(?1,?2,?3) ON CONFLICT(name) DO UPDATE SET rating=?2, games=?3", params![name, r, g])
+                .map_err(|e| e.to_string())?;
+            self.conn.execute("INSERT INTO rating_history(ts,name,rating) VALUES(?1,?2,?3)", params![ts, name, r]).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Leaderboard, best first, with each engine's rating history.
+    pub fn leaderboard(&self) -> Vec<RatingRow> {
+        let Ok(mut st) = self.conn.prepare("SELECT name, rating, games FROM ratings ORDER BY rating DESC") else { return vec![] };
+        let rows: Vec<(String, f64, i64)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map(|it| it.filter_map(|x| x.ok()).collect()).unwrap_or_default();
+        rows.into_iter()
+            .map(|(name, rating, games)| {
+                let history = self
+                    .conn
+                    .prepare("SELECT rating FROM rating_history WHERE name=?1 ORDER BY id")
+                    .and_then(|mut st| st.query_map([&name], |r| r.get::<_, f64>(0)).map(|it| it.filter_map(|x| x.ok()).collect::<Vec<_>>()))
+                    .unwrap_or_default();
+                RatingRow { name, rating: rating.round() as i32, games, history: history.into_iter().map(|x| x.round() as i32).collect() }
+            })
+            .collect()
+    }
+
+    // ---------- searchable game database ----------
+
+    /// Fill in opening names for stored standard games that lack one.
+    pub fn backfill_openings(&self, rules: std::sync::Arc<crate::core::rules::Rules>, limit: i64) -> Result<usize, String> {
+        let rows: Vec<(i64, String)> = self
+            .conn
+            .prepare("SELECT id, pgn FROM games WHERE eco IS NULL AND board_id='standard' ORDER BY id DESC LIMIT ?1")
+            .and_then(|mut st| st.query_map([limit], |r| Ok((r.get(0)?, r.get(1)?))).map(|it| it.filter_map(|x| x.ok()).collect()))
+            .map_err(|e| e.to_string())?;
+        let mut n = 0;
+        for (id, pgn) in rows {
+            let op = crate::core::pgn::parse_pgn(&pgn).first().and_then(|g| crate::core::pgn::replay(rules.clone(), g).ok()).and_then(|g| crate::core::eco::opening_of(&g));
+            let (eco, name) = op.map(|o| (o.eco, o.name)).unwrap_or_else(|| ("-".into(), String::new()));
+            self.conn.execute("UPDATE games SET eco=?2, opening=?3 WHERE id=?1", params![id, eco, name]).map_err(|e| e.to_string())?;
+            n += 1;
+        }
+        Ok(n)
+    }
+
+    pub fn search_games(&self, f: &GameFilter) -> Vec<GameRow> {
+        let mut sql = String::from("SELECT id,ts,board_id,result,seats,plies,COALESCE(eco,''),COALESCE(opening,'') FROM games WHERE 1=1");
+        let mut args: Vec<Box<dyn rusqlite::ToSql>> = vec![];
+        if let Some(t) = f.text.as_ref().map(|t| t.trim()).filter(|t| !t.is_empty()) {
+            sql += " AND (seats LIKE ?{n} OR opening LIKE ?{n} OR eco LIKE ?{n} OR pgn LIKE ?{n})";
+            let n = args.len() + 1;
+            sql = sql.replace("{n}", &n.to_string());
+            args.push(Box::new(format!("%{}%", t)));
+        }
+        for (col, val) in [("result", &f.result), ("board_id", &f.board_id)] {
+            if let Some(v) = val.as_ref().filter(|v| !v.is_empty()) {
+                sql += &format!(" AND {} = ?{}", col, args.len() + 1);
+                args.push(Box::new(v.clone()));
+            }
+        }
+        if let Some(from) = f.from_ts {
+            sql += &format!(" AND ts >= ?{}", args.len() + 1);
+            args.push(Box::new(from));
+        }
+        if let Some(to) = f.to_ts {
+            sql += &format!(" AND ts <= ?{}", args.len() + 1);
+            args.push(Box::new(to));
+        }
+        sql += &format!(" ORDER BY id DESC LIMIT {}", f.limit.unwrap_or(200).clamp(1, 1000));
+        let Ok(mut st) = self.conn.prepare(&sql) else { return vec![] };
+        let params: Vec<&dyn rusqlite::ToSql> = args.iter().map(|b| b.as_ref()).collect();
+        st.query_map(params.as_slice(), |r| {
+            Ok(GameRow { id: r.get(0)?, ts: r.get(1)?, board_id: r.get(2)?, result: r.get(3)?, seats: r.get(4)?, plies: r.get(5)?, eco: r.get(6)?, opening: r.get(7)? })
+        })
+        .map(|it| it.filter_map(|x| x.ok()).collect())
+        .unwrap_or_default()
+    }
+
+    /// Your games (a seat labelled "Human"), oldest first.
+    pub fn human_games(&self) -> Vec<HumanGame> {
+        let Ok(mut st) = self.conn.prepare("SELECT id, ts, board_id, result, settings, pgn, clocks FROM games WHERE seats LIKE '%Human%' ORDER BY id") else { return vec![] };
+        st.query_map([], |r| Ok(HumanGame { id: r.get(0)?, ts: r.get(1)?, board_id: r.get(2)?, result: r.get(3)?, settings: r.get::<_, Option<String>>(4)?.unwrap_or_default(), pgn: r.get(5)?, clocks: r.get(6)? }))
+            .map(|it| it.filter_map(|x| x.ok()).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn game_pgn(&self, id: i64) -> Option<String> {
+        self.conn.query_row("SELECT pgn FROM games WHERE id=?1", [id], |r| r.get(0)).optional().ok().flatten()
+    }
+
+    /// Admin: wipe learning data (keeps settings and the license).
+    pub fn reset_learning(&self) -> Result<(), String> {
+        self.conn.execute_batch("DELETE FROM games; DELETE FROM book; DELETE FROM stats; DELETE FROM counters; DELETE FROM reviews; DELETE FROM puzzles; DELETE FROM puzzle_scan; DELETE FROM ratings; DELETE FROM rating_history; VACUUM;").map_err(|e| e.to_string())
+    }
+
+    // ---------- license ----------
+    // SOFT GATE ONLY: a local check can always be bypassed by a determined user
+    // (they own the machine and the binary). Real protection would need a server,
+    // which is out of scope and not free to run. This only deters casual use.
+
+    /// Create the admin key on first run. Returns the raw key while it has not
+    /// been acknowledged yet (shown to the user exactly once).
+    pub fn license_init(&self) -> Result<(), String> {
+        if self.get("license.hash").is_some() {
+            return Ok(());
+        }
+        let mut raw = [0u8; 15];
+        let mut salt = [0u8; 16];
+        getrandom::fill(&mut raw).map_err(|e| e.to_string())?;
+        getrandom::fill(&mut salt).map_err(|e| e.to_string())?;
+        const ALPHA: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        // 15 bytes = 120 bits -> 24 base32 chars, grouped 6x4.
+        let mut bits: u128 = 0;
+        for b in raw {
+            bits = (bits << 8) | b as u128;
+        }
+        let chars: String = (0..24).map(|i| ALPHA[((bits >> (115 - i * 5)) & 31) as usize] as char).collect();
+        let key = chars.as_bytes().chunks(4).map(|c| std::str::from_utf8(c).unwrap_or("")).collect::<Vec<_>>().join("-");
+        self.set("license.salt", &hex(&salt))?;
+        self.set("license.hash", &Self::hash(&hex(&salt), &key))?;
+        self.set("license.reveal", &key)
+    }
+
+    fn hash(salt: &str, key: &str) -> String {
+        let norm: String = key.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_uppercase();
+        hex(&Sha256::digest(format!("{}:{}", salt, norm).as_bytes()))
+    }
+
+    pub fn license_pending_reveal(&self) -> Option<String> {
+        self.get("license.reveal")
+    }
+
+    pub fn license_ack(&self) -> Result<(), String> {
+        self.delete("license.reveal")
+    }
+
+    pub fn license_verify(&self, key: &str) -> bool {
+        match (self.get("license.salt"), self.get("license.hash")) {
+            (Some(s), Some(h)) => {
+                let got = Self::hash(&s, key);
+                // Length-constant comparison.
+                got.len() == h.len() && got.bytes().zip(h.bytes()).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0
+            }
+            _ => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rec(winner: Option<u8>, first: &str) -> GameRecord {
+        GameRecord {
+            board_id: "standard".into(),
+            pgn: "[Event \"t\"]".into(),
+            moves_uci: vec![first.into(), "e7e5".into()],
+            hashes: vec![111, 222],
+            movers: vec![0, 1],
+            sans: vec!["e4".into(), "e5".into()],
+            winner,
+            result: "1-0".into(),
+            seats: vec!["Human".into(), "ChessForge Internal".into()],
+            settings_json: "{}".into(),
+            eco: None,
+            opening: None,
+            imported: false,
+            clocks: None,
+        }
+    }
+
+    #[test]
+    fn records_book_stats_and_prunes() {
+        let mut db = Db::memory().unwrap();
+        db.set("pruneCap", "2").unwrap();
+        db.record_game(&rec(Some(0), "e2e4")).unwrap();
+        db.record_game(&rec(None, "e2e4")).unwrap();
+        db.record_game(&rec(Some(1), "d2d4")).unwrap();
+        let b = db.book_moves("standard", 111);
+        let e4 = b.iter().find(|m| m.uci == "e2e4").unwrap();
+        assert_eq!((e4.games, e4.wins, e4.draws, e4.losses), (2, 1, 1, 0));
+        let s = db.stats();
+        assert_eq!(s.stored_games, 2, "pruned to cap");
+        assert_eq!(s.total_games, 3, "aggregates survive pruning");
+        let human = s.engines.iter().find(|r| r.key == "Human").unwrap();
+        assert_eq!((human.games, human.wins, human.draws, human.losses), (3, 1, 1, 1));
+    }
+
+    #[test]
+    fn license_key_shown_once_and_verifies() {
+        let db = Db::memory().unwrap();
+        db.license_init().unwrap();
+        let key = db.license_pending_reveal().unwrap();
+        assert_eq!(key.len(), 29);
+        assert!(db.license_verify(&key));
+        assert!(db.license_verify(&key.to_lowercase().replace('-', "")));
+        assert!(!db.license_verify("AAAA-BBBB-CCCC-DDDD-EEEE-FFFF"));
+        db.license_ack().unwrap();
+        assert!(db.license_pending_reveal().is_none());
+        db.license_init().unwrap();
+        assert!(db.license_verify(&key), "init is idempotent");
+        assert!(db.get("license.hash").unwrap() != key);
+    }
+
+    #[test]
+    fn search_filters_openings_and_imported_games_are_not_learned() {
+        use std::sync::Arc;
+        let rules = Arc::new(crate::core::standard_rules());
+        let mut db = Db::memory().unwrap();
+        let play = |moves: &[&str]| {
+            let mut g = crate::core::game::Game::new(rules.clone());
+            for m in moves {
+                g.play_uci(m).unwrap();
+            }
+            g
+        };
+        let ruy = play(&["e2e4", "e7e5", "g1f3", "b8c6", "f1b5"]);
+        db.record_game(&GameRecord::from_game(&ruy, vec!["Alpha".into(), "Beta".into()], "{}".into(), &[])).unwrap();
+        let sic = play(&["e2e4", "c7c5"]);
+        let mut rec = GameRecord::from_game(&sic, vec!["Kasparov".into(), "Karpov".into()], "{}".into(), &[]);
+        rec.imported = true;
+        db.record_game(&rec).unwrap();
+        let all = db.search_games(&GameFilter::default());
+        assert_eq!(all.len(), 2);
+        let f = |text: &str| db.search_games(&GameFilter { text: Some(text.into()), ..Default::default() });
+        assert_eq!(f("Ruy Lopez").len(), 1);
+        assert_eq!(f("C60")[0].seats, "Alpha vs Beta");
+        assert_eq!(f("Kasparov")[0].opening, "Sicilian Defense");
+        assert_eq!(db.search_games(&GameFilter { board_id: Some("other".into()), ..Default::default() }).len(), 0);
+        // Only the played game fed the learning data.
+        assert_eq!(db.stats().total_games, 1);
+        assert_eq!(db.leaderboard().len(), 2, "Alpha and Beta rated; the imported players not");
+        // Backfill fills games stored before openings were recorded.
+        db.conn.execute("UPDATE games SET eco=NULL, opening=NULL", []).unwrap();
+        assert_eq!(db.backfill_openings(rules.clone(), 10).unwrap(), 2);
+        assert_eq!(f("Sicilian").len(), 1);
+    }
+}
+
+impl GameRecord {
+    pub fn from_game(g: &crate::core::game::Game, seats: Vec<String>, settings_json: String, tags: &[(&str, String)]) -> GameRecord {
+        use crate::core::game::Outcome;
+        let n = g.moves.len();
+        let opening = crate::core::eco::opening_of(g);
+        GameRecord {
+            board_id: g.rules.board.id.clone(),
+            pgn: g.pgn(tags),
+            moves_uci: g.moves[..n].iter().map(|m| m.uci.clone()).collect(),
+            hashes: g.positions[..n].iter().map(|p| p.hash).collect(),
+            movers: g.moves[..n].iter().map(|m| m.team).collect(),
+            sans: g.moves[..n].iter().map(|m| m.san.clone()).collect(),
+            winner: match g.outcome() {
+                Outcome::Win { team, .. } => Some(team),
+                _ => None,
+            },
+            result: match g.outcome() {
+                Outcome::Win { team, reason } => format!("{} wins ({})", g.rules.teams[team as usize].name, reason),
+                Outcome::Draw { reason } => format!("Draw ({})", reason),
+                Outcome::Ongoing => "*".into(),
+            },
+            seats,
+            settings_json,
+            eco: opening.as_ref().map(|o| o.eco.clone()),
+            opening: opening.map(|o| o.name),
+            imported: false,
+            clocks: None,
+        }
+    }
+}

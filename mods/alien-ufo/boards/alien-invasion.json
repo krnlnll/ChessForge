@@ -1,0 +1,22 @@
+{
+  "id": "alien-invasion",
+  "name": "Alien Invasion (8x8)",
+  "description": "Standard chess, but bishops are Aliens and the queen-side knights are UFOs. Internal engine only.",
+  "width": 8,
+  "height": 8,
+  "teams": [
+    { "name": "White", "color": "#f4f1e8", "forward": "north" },
+    { "name": "Black", "color": "#23232b", "forward": "south" }
+  ],
+  "layout": [
+    "R1 U1 A1 Q1 K1 A1 N1 R1",
+    "P1 P1 P1 P1 P1 P1 P1 P1",
+    ". . . . . . . .",
+    ". . . . . . . .",
+    ". . . . . . . .",
+    ". . . . . . . .",
+    "P0 P0 P0 P0 P0 P0 P0 P0",
+    "R0 U0 A0 Q0 K0 A0 N0 R0"
+  ],
+  "promotionTo": ["queen", "rook", "alien", "ufo", "knight"]
+}

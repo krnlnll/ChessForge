@@ -1,0 +1,6 @@
+{
+  "id": "saucer",
+  "name": "Saucer pawns",
+  "description": "Example colored piece set: replaces only the pawn with a tiny flying saucer. Unlisted pieces use the default Minimal art.",
+  "art": { "pawn": "art/saucer-pawn.svg" }
+}

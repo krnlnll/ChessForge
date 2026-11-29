@@ -1,0 +1,78 @@
+{
+  "id": "troubadour",
+  "name": {
+    "en": "Troubadour",
+    "es": "Trovador"
+  },
+  "style": "romantic",
+  "elo": 1800,
+  "avatar": "avatars/troubadour.svg",
+  "phrases": {
+    "en": {
+      "open": [
+        "{san}! Chess is a poem, and this line rhymes ({eval}).",
+        "Leave the boring move: {san}!"
+      ],
+      "agree": [
+        "{san} — {other} has a poet's heart after all."
+      ],
+      "disagree": [
+        "{otherSan}? Prose, {other}! {san} is poetry ({eval})."
+      ],
+      "retort": [
+        "Your {otherSan} scores {otherEval} in my book, {other}; {san} sings at {eval}."
+      ],
+      "mate": [
+        "{san}, the final verse: mate!"
+      ],
+      "winning": [
+        "{eval}! The audience rises."
+      ],
+      "losing": [
+        "{eval}... a tragedy, but a beautiful one."
+      ],
+      "move": [
+        "{san}! For glory."
+      ],
+      "expected": [
+        "{san}, the line I wrote for you, {other}."
+      ],
+      "surprised": [
+        "{san}! A twist in the plot, {other}."
+      ]
+    },
+    "es": {
+      "open": [
+        "¡{san}! El ajedrez es un poema y esta línea rima ({eval}).",
+        "Deja la jugada aburrida: ¡{san}!"
+      ],
+      "agree": [
+        "{san}... al final {other} tiene corazón de poeta."
+      ],
+      "disagree": [
+        "¿{otherSan}? ¡Prosa, {other}! {san} es poesía ({eval})."
+      ],
+      "retort": [
+        "Tu {otherSan} vale {otherEval} en mi libro, {other}; {san} canta a {eval}."
+      ],
+      "mate": [
+        "{san}, el verso final: ¡mate!"
+      ],
+      "winning": [
+        "¡{eval}! El público se pone de pie."
+      ],
+      "losing": [
+        "{eval}... una tragedia, pero hermosa."
+      ],
+      "move": [
+        "¡{san}! Por la gloria."
+      ],
+      "expected": [
+        "{san}, el verso que escribí para ti, {other}."
+      ],
+      "surprised": [
+        "¡{san}! Un giro en la trama, {other}."
+      ]
+    }
+  }
+}

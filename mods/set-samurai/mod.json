@@ -1,0 +1,10 @@
+{
+  "id": "set-samurai",
+  "name": "Samurai piece set",
+  "version": "1.0.0",
+  "author": "ChessForge",
+  "description": "Illustrated piece art (original, made for ChessForge): Red lacquer and gold: kabuto helmets for the royals, pagoda rooks, straw-hatted monks and armoured horses. Art only — rules do not change.",
+  "pieceSets": [
+    "piecesets/samurai.json"
+  ]
+}

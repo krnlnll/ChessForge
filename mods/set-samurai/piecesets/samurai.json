@@ -1,0 +1,13 @@
+{
+  "id": "samurai",
+  "name": "Samurai",
+  "description": "Red lacquer and gold: kabuto helmets for the royals, pagoda rooks, straw-hatted monks and armoured horses.",
+  "art": {
+    "pawn": "art/pawn.svg",
+    "rook": "art/rook.svg",
+    "bishop": "art/bishop.svg",
+    "knight": "art/knight.svg",
+    "queen": "art/queen.svg",
+    "king": "art/king.svg"
+  }
+}

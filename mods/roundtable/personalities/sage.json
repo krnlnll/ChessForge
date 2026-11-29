@@ -1,0 +1,86 @@
+{
+  "id": "sage",
+  "name": {
+    "en": "Sage",
+    "es": "Sabia"
+  },
+  "style": "positional",
+  "elo": 1850,
+  "avatar": "avatars/sage.svg",
+  "phrases": {
+    "en": {
+      "open": [
+        "{san}. Quiet, solid, and {eval} — no hurry.",
+        "I prefer {san}: better squares, better structure ({eval}).",
+        "{san}; after {reply} the pieces fall into place."
+      ],
+      "agree": [
+        "{san}, as {other} says. Sound chess.",
+        "Agreed with {other}: {san} keeps everything in place."
+      ],
+      "disagree": [
+        "Disagree, {other}. {otherSan} loosens things; {san} keeps it calm ({eval}).",
+        "{otherSan} is playable, {other}, but {san} is cleaner ({eval})."
+      ],
+      "retort": [
+        "I count {otherSan} at {otherEval}, {other}. {san} holds {eval} with no risk."
+      ],
+      "mate": [
+        "{san}. The position simply collapses — mate follows."
+      ],
+      "winning": [
+        "{eval}. Small advantages, added together."
+      ],
+      "losing": [
+        "{eval}. The structure failed me; I will defend patiently."
+      ],
+      "move": [
+        "{san}. Improve the worst piece.",
+        "{san}, one small step ({eval})."
+      ],
+      "expected": [
+        "{san}, the natural move, {other}."
+      ],
+      "surprised": [
+        "{san}? Interesting, {other}, but it costs you structure."
+      ]
+    },
+    "es": {
+      "open": [
+        "{san}. Tranquilo, sólido y {eval}: sin prisa.",
+        "Prefiero {san}: mejores casillas, mejor estructura ({eval}).",
+        "{san}; después de {reply} las piezas se acomodan solas."
+      ],
+      "agree": [
+        "{san}, como dice {other}. Ajedrez sano.",
+        "De acuerdo con {other}: {san} lo mantiene todo en su sitio."
+      ],
+      "disagree": [
+        "No estoy de acuerdo, {other}. {otherSan} afloja la posición; {san} la mantiene tranquila ({eval}).",
+        "{otherSan} se puede jugar, {other}, pero {san} es más limpio ({eval})."
+      ],
+      "retort": [
+        "Yo cuento {otherSan} en {otherEval}, {other}. {san} mantiene {eval} sin riesgo."
+      ],
+      "mate": [
+        "{san}. La posición se derrumba sola: sigue el mate."
+      ],
+      "winning": [
+        "{eval}. Pequeñas ventajas, una sobre otra."
+      ],
+      "losing": [
+        "{eval}. La estructura me falló; defenderé con paciencia."
+      ],
+      "move": [
+        "{san}. Mejorar la peor pieza.",
+        "{san}, un pasito más ({eval})."
+      ],
+      "expected": [
+        "{san}, la jugada natural, {other}."
+      ],
+      "surprised": [
+        "¿{san}? Interesante, {other}, pero te cuesta la estructura."
+      ]
+    }
+  }
+}

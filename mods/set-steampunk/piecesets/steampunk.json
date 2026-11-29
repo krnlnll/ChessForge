@@ -1,0 +1,13 @@
+{
+  "id": "steampunk",
+  "name": "Steampunk",
+  "description": "Copper gears, rivets and pipes on cream and black pieces.",
+  "art": {
+    "pawn": "art/pawn.svg",
+    "rook": "art/rook.svg",
+    "bishop": "art/bishop.svg",
+    "knight": "art/knight.svg",
+    "queen": "art/queen.svg",
+    "king": "art/king.svg"
+  }
+}

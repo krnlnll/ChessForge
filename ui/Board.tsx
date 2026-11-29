@@ -1,0 +1,410 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { DROP, type GameView, type LegalView, type PieceView } from "./api";
+import { outlineFor, pieceKeys, screenDims, sqName, svgInner, toScreen } from "./geometry";
+import { boardName, pieceName, t, teamName } from "./i18n";
+
+export interface Arrow {
+  from: number; to: number; color: string; width?: number; opacity?: number;
+  /** Colour-blind mode: dash pattern, head shape and a contrasting halo. */
+  dash?: string; head?: "arrow" | "square" | "dot"; halo?: boolean;
+}
+export interface Block { cell: number; color: string; dashed?: boolean }
+export interface Dot { cell: number; label: string; color: string }
+export interface Marks { arrows: Arrow[]; blocks: Block[]; dots: Dot[] }
+
+const S = 100;
+const LIFT = 1.14;
+const DRAG_PX = 4;
+
+interface Props {
+  view: GameView;
+  pieces: Map<string, PieceView>;
+  art: (p: PieceView | undefined) => string | null;
+  rot: number;
+  interactive: boolean;
+  /** Ask the Rust core to play; resolves false if it was rejected. */
+  onMove: (uci: string) => Promise<boolean>;
+  marks: Marks;
+  coords: boolean;
+  showLegal: boolean;
+  /** Moves offered for interaction (defaults to the legal moves; pre-move hints otherwise). */
+  legal?: LegalView[];
+  /** Crazyhouse: piece id selected in the hand; its drop squares become targets. */
+  dropKind?: string | null;
+  onDropDone?: () => void;
+}
+
+interface Drag { cell: number; pointerId: number; x0: number; y0: number; moved: boolean; wasSelected: boolean; el: SVGGElement | null }
+
+export function Board({ view, pieces, art, rot, interactive, onMove, marks, coords, showLegal, legal, dropKind, onDropDone }: Props) {
+  const [sel, setSel] = useState<number | null>(null);
+  const [promo, setPromo] = useState<LegalView[] | null>(null);
+  const [dragCell, setDragCell] = useState<number | null>(null);
+  const [hover, setHover] = useState<number | null>(null);
+  const [cursor, setCursor] = useState<number | null>(null);
+  const [focused, setFocused] = useState(false);
+  const [said, setSaid] = useState("");
+  const svgRef = useRef<SVGSVGElement>(null);
+  const drag = useRef<Drag | null>(null);
+  const displaced = useRef<{ el: SVGGElement; home: string } | null>(null);
+  const prev = useRef<{ view: GameView | null; keys: Map<number, number> }>({ view: null, keys: new Map() });
+  const keys = useMemo(() => pieceKeys(prev.current.view, prev.current.keys, view), [view]);
+  useEffect(() => {
+    prev.current = { view, keys };
+    setSel(null);
+    setPromo(null);
+    displaced.current = null;
+  }, [view, keys]);
+
+  const { width: w, height: h } = view;
+  const [sw, sh] = screenDims(w, h, rot);
+  const pos = (c: number) => toScreen(c, w, h, rot);
+  const centre = (c: number): [number, number] => {
+    const [x, y] = pos(c);
+    return [x * S + S / 2, y * S + S / 2];
+  };
+  const home = (c: number) => {
+    const [x, y] = pos(c);
+    return `translate(${x * S}px, ${y * S}px)`;
+  };
+  // Screen square -> cell (only active cells).
+  const cellAtSq = useMemo(() => {
+    const m = new Map<string, number>();
+    view.active.forEach((on, c) => {
+      if (!on) return;
+      const [x, y] = toScreen(c, w, h, rot);
+      m.set(`${x},${y}`, c);
+    });
+    return m;
+  }, [view.active, w, h, rot]);
+
+  const offered = legal ?? view.legal;
+  const movesFrom = (c: number) => offered.filter((m) => m.from === c);
+  const dropTargets = dropKind ? offered.filter((m) => m.from === DROP && m.promo === dropKind) : [];
+  const targets = dropKind ? dropTargets : sel === null ? [] : movesFrom(sel);
+
+  function svgPoint(e: { clientX: number; clientY: number }): [number, number] {
+    const svg = svgRef.current!;
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM()!.inverse());
+    return [p.x, p.y];
+  }
+  const cellAt = (x: number, y: number) => cellAtSq.get(`${Math.floor(x / S)},${Math.floor(y / S)}`) ?? null;
+  const pieceEl = (c: number) => svgRef.current?.querySelector<SVGGElement>(`g.piece[data-cell="${c}"]`) ?? null;
+
+  function restore() {
+    const d = displaced.current;
+    if (!d) return;
+    d.el.style.transform = d.home;
+    displaced.current = null;
+  }
+
+  /** Try a move from `from` to `to`; the Rust core still decides legality. */
+  function attempt(from: number, to: number) {
+    const ms = movesFrom(from).filter((m) => m.to === to);
+    if (ms.length > 1) {
+      setPromo(ms);
+      return true;
+    }
+    if (ms.length === 1) {
+      onMove(ms[0].uci).then((ok) => {
+        if (!ok) restore();
+      });
+      return true;
+    }
+    return false;
+  }
+
+  // ---- keyboard play: arrows move a cursor, Enter/Space picks or places, Esc cancels ----
+  const describe = (c: number) => {
+    const cell = view.cells[c];
+    if (!cell) return t("board.kbEmpty", { sq: sqName(c, w) });
+    const pv = pieces.get(cell.piece);
+    return t("board.pieceOn", { team: teamName(view.teams[cell.team]?.name ?? ""), piece: pv ? pieceName(pv.id, pv.name) : cell.piece, sq: sqName(c, w) });
+  };
+  const startCell = () => {
+    const mine = view.cells.findIndex((c, i) => c && c.team === view.side && offered.some((m) => m.from === i));
+    return mine >= 0 ? mine : view.active.findIndex((a) => a);
+  };
+  function onKey(e: React.KeyboardEvent<SVGSVGElement>) {
+    const dirs: Record<string, [number, number]> = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+    const cur = cursor ?? startCell();
+    if (dirs[e.key]) {
+      e.preventDefault();
+      const [dx, dy] = dirs[e.key];
+      let [x, y] = pos(cur);
+      for (let k = 0; k < Math.max(sw, sh); k++) {
+        x += dx;
+        y += dy;
+        const c = cellAtSq.get(`${x},${y}`);
+        if (c !== undefined) {
+          setCursor(c);
+          const hint = targets.some((m) => m.to === c) ? ` · ${t("board.kbTarget")}` : "";
+          setSaid(describe(c) + hint);
+          return;
+        }
+        if (x < -1 || y < -1 || x > sw || y > sh) return;
+      }
+      return;
+    }
+    if (e.key === "Escape") {
+      setSel(null);
+      setSaid(t("board.kbCancelled"));
+      return;
+    }
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault();
+    if (!interactive) return setSaid(t("board.kbNotYourTurn"));
+    if (dropKind) {
+      const m = dropTargets.find((d) => d.to === cur);
+      onDropDone?.();
+      if (m) onMove(m.uci);
+      return;
+    }
+    if (sel !== null && targets.some((m) => m.to === cur)) {
+      attempt(sel, cur);
+      return;
+    }
+    const n = movesFrom(cur).length;
+    if (n) {
+      setSel(cur);
+      setSaid(t("board.kbSelected", { what: describe(cur), n }));
+    } else {
+      setSel(null);
+      setSaid(t("board.kbNoMoves", { what: describe(cur) }));
+    }
+  }
+
+  function onPointerDown(e: React.PointerEvent<SVGSVGElement>) {
+    if (e.button !== 0 || !interactive) return;
+    if (promo) {
+      setPromo(null);
+      restore();
+      return;
+    }
+    const [x, y] = svgPoint(e);
+    const c = cellAt(x, y);
+    if (dropKind) {
+      const m = dropTargets.find((d) => d.to === c);
+      onDropDone?.();
+      if (m) onMove(m.uci);
+      return;
+    }
+    if (c === null) return setSel(null);
+    if (sel !== null && sel !== c && targets.some((m) => m.to === c)) {
+      attempt(sel, c);
+      return;
+    }
+    if (movesFrom(c).length) {
+      drag.current = { cell: c, pointerId: e.pointerId, x0: e.clientX, y0: e.clientY, moved: false, wasSelected: sel === c, el: pieceEl(c) };
+      svgRef.current!.setPointerCapture(e.pointerId);
+      setSel(c);
+    } else {
+      setSel(null);
+    }
+  }
+
+  function onPointerMove(e: React.PointerEvent<SVGSVGElement>) {
+    const d = drag.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < DRAG_PX) return;
+    if (!d.moved) {
+      d.moved = true;
+      setDragCell(d.cell);
+    }
+    const [x, y] = svgPoint(e);
+    if (d.el) d.el.style.transform = `translate(${x - (S / 2) * LIFT}px, ${y - (S / 2) * LIFT}px) scale(${LIFT})`;
+    const over = cellAt(x, y);
+    setHover((h0) => (h0 === over ? h0 : over));
+  }
+
+  function endDrag(e: React.PointerEvent<SVGSVGElement>, cancelled: boolean) {
+    const d = drag.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    drag.current = null;
+    svgRef.current?.releasePointerCapture(e.pointerId);
+    setDragCell(null);
+    setHover(null);
+    if (!d.moved) {
+      // A plain click: clicking the selected piece again deselects it.
+      if (d.wasSelected) setSel(null);
+      return;
+    }
+    const [x, y] = svgPoint(e);
+    const to = cancelled ? null : cellAt(x, y);
+    if (d.el) {
+      displaced.current = { el: d.el, home: home(d.cell) };
+      if (to !== null && to !== d.cell && movesFrom(d.cell).some((m) => m.to === to)) {
+        // Snap onto the target square while the core confirms the move.
+        d.el.style.transform = home(to);
+        if (attempt(d.cell, to)) return;
+      }
+      restore();
+    }
+  }
+
+  const lightDark = (c: number) => (c % w + Math.floor(c / w)) % 2 === 1;
+  const lastCells = view.last ? [view.last.from, view.last.to].filter((c) => c < view.cells.length) : [];
+  const order = view.cells.map((cell, c) => ({ cell, c })).filter((x) => x.cell);
+  if (dragCell !== null) order.sort((a, b) => (a.c === dragCell ? 1 : b.c === dragCell ? -1 : 0));
+
+  return (
+    <svg
+      ref={svgRef}
+      className={`board${interactive ? "" : " locked"}`}
+      viewBox={`-10 -10 ${sw * S + 20} ${sh * S + 20}`}
+      role="img"
+      aria-label={t("board.aria", { board: boardName(view.boardId, view.boardName), team: teamName(view.teams[view.side]?.name ?? "") })}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={(e) => endDrag(e, false)}
+      onPointerCancel={(e) => endDrag(e, true)}
+      tabIndex={0}
+      onKeyDown={onKey}
+      onFocus={() => { setFocused(true); if (cursor === null) { const c = startCell(); setCursor(c); setSaid(describe(c)); } }}
+      onBlur={() => setFocused(false)}
+    >
+      <defs>
+        <marker id="ah-plain" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="3.2" markerHeight="3.2" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="context-stroke" />
+        </marker>
+        <marker id="ah-square" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="2.6" markerHeight="2.6" orient="auto">
+          <rect x="1" y="1" width="8" height="8" fill="context-stroke" />
+        </marker>
+        <marker id="ah-dot" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="2.8" markerHeight="2.8" orient="auto">
+          <circle cx="5" cy="5" r="4" fill="context-stroke" />
+        </marker>
+      </defs>
+      <rect x={-10} y={-10} width={sw * S + 20} height={sh * S + 20} rx={12} className="board-frame" />
+      {view.active.map((on, c) => {
+        if (!on) return null;
+        const [x, y] = pos(c);
+        return <rect key={c} data-cell={c} x={x * S} y={y * S} width={S} height={S} className={lightDark(c) ? "sq light" : "sq dark"} />;
+      })}
+      {view.goal.map((c) => {
+        const [x, y] = pos(c);
+        return <rect key={`g${c}`} x={x * S + 2} y={y * S + 2} width={S - 4} height={S - 4} className="hl-goal" />;
+      })}
+      {lastCells.map((c, i) => {
+        const [x, y] = pos(c);
+        return <rect key={`l${i}`} x={x * S} y={y * S} width={S} height={S} className="hl-last" />;
+      })}
+      {marks.blocks.map((b, i) => {
+        const [x, y] = pos(b.cell);
+        return <rect key={`b${i}`} x={x * S + 4} y={y * S + 4} width={S - 8} height={S - 8} rx={8} style={{ fill: b.color }} className={`mark-block${b.dashed ? " dashed" : ""}`} />;
+      })}
+      {view.check.map((c) => {
+        const [x, y] = centre(c);
+        return <circle key={`c${c}`} cx={x} cy={y} r={S * 0.48} className="hl-check" />;
+      })}
+      {sel !== null && (() => {
+        const [x, y] = pos(sel);
+        return <rect x={x * S} y={y * S} width={S} height={S} className="hl-sel" />;
+      })()}
+      {focused && cursor !== null && (() => {
+        const [x, y] = pos(cursor);
+        return <rect x={x * S + 4} y={y * S + 4} width={S - 8} height={S - 8} rx={6} className="hl-cursor" />;
+      })()}
+      {hover !== null && targets.some((m) => m.to === hover) && (() => {
+        const [x, y] = pos(hover);
+        return <rect x={x * S + 3} y={y * S + 3} width={S - 6} height={S - 6} className="hl-hover" />;
+      })()}
+      {coords && view.active.map((on, c) => {
+        if (!on) return null;
+        const [x, y] = pos(c);
+        const below = cellAtSq.get(`${x},${y + 1}`);
+        const left = cellAtSq.get(`${x - 1},${y}`);
+        return (
+          <g key={`k${c}`} className="coord">
+            {below === undefined && <text x={x * S + S - 6} y={y * S + S - 6} textAnchor="end">{sqName(c, w).replace(/\d+$/, "")}</text>}
+            {left === undefined && <text x={x * S + 5} y={y * S + 17}>{sqName(c, w).replace(/^[a-z]+/, "")}</text>}
+          </g>
+        );
+      })}
+
+      {showLegal && targets.map((m, i) => {
+        const [x, y] = centre(m.to);
+        const capture = !!view.cells[m.to] || m.san.includes("x");
+        return capture
+          ? <circle key={`t${i}`} cx={x} cy={y} r={S * 0.44} className="target-cap" />
+          : <circle key={`t${i}`} cx={x} cy={y} r={S * 0.15} className="target" />;
+      })}
+
+      {order.map(({ cell, c }) => {
+        const pv = pieces.get(cell!.piece);
+        const team = view.teams[cell!.team];
+        const color = team?.color ?? "#888";
+        const markup = art(pv);
+        const style = { transform: home(c), color, ["--pc-outline" as string]: outlineFor(color) };
+        return (
+          <g key={keys.get(c)} data-cell={c} className={`piece${cell!.frozen ? " frozen" : ""}${dragCell === c ? " dragging" : ""}`} style={style}>
+            {markup ? (
+              <svg x={4} y={4} width={S - 8} height={S - 8} viewBox="0 0 100 100" dangerouslySetInnerHTML={{ __html: svgInner(markup) }} />
+            ) : (
+              <text x={S / 2} y={S / 2 + 14} textAnchor="middle" className="glyph">{pv?.symbol ?? "?"}</text>
+            )}
+            {cell!.frozen && <text x={S - 10} y={24} textAnchor="end" className="frost">❄</text>}
+            <title>{t("board.pieceOn", { team: teamName(team?.name ?? ""), piece: pv ? pieceName(pv.id, pv.name) : cell!.piece, sq: sqName(c, w) })}</title>
+          </g>
+        );
+      })}
+
+      <g pointerEvents="none">
+        {marks.arrows.map((a, i) => {
+          const [x1, y1] = centre(a.from);
+          const [x2, y2] = centre(a.to);
+          const dx = x2 - x1;
+          const dy = y2 - y1;
+          const len = Math.hypot(dx, dy) || 1;
+          const line = { x1: x1 + (dx / len) * 18, y1: y1 + (dy / len) * 18, x2: x2 - (dx / len) * 26, y2: y2 - (dy / len) * 26 };
+          return (
+            <g key={`a${i}`}>
+              {a.halo && <line {...line} className="arrow-halo" strokeWidth={(a.width ?? 14) + 7} strokeDasharray={a.dash} strokeLinecap="round" />}
+              <line {...line} style={{ stroke: a.color }} strokeWidth={a.width ?? 14} strokeOpacity={a.halo ? 1 : a.opacity ?? 0.8} strokeDasharray={a.dash}
+                strokeLinecap="round" markerEnd={`url(#ah-${a.head === "square" ? "square" : a.head === "dot" ? "dot" : "plain"})`} />
+            </g>
+          );
+        })}
+        {marks.dots.map((d, i) => {
+          const [x, y] = centre(d.cell);
+          return (
+            <g key={`d${i}`}>
+              <circle cx={x + 30} cy={y - 30} r={14} style={{ fill: d.color }} opacity={0.92} />
+              <text x={x + 30} y={y - 24} textAnchor="middle" className="dot-label">{d.label}</text>
+            </g>
+          );
+        })}
+      </g>
+
+      {promo && (() => {
+        const [x, y] = centre(promo[0].to);
+        const n = promo.length;
+        const bw = n * 86 + 14;
+        const left = Math.min(Math.max(x - bw / 2, 0), sw * S - bw);
+        const top = Math.min(Math.max(y - 50, 0), sh * S - 100);
+        const team = view.teams[view.side];
+        return (
+          <g className="promo" role="group" aria-label={t("board.promoChoose")}>
+            <rect x={left} y={top} width={bw} height={100} rx={14} className="promo-bg" />
+            {promo.map((m, i) => {
+              const pv = m.promo ? pieces.get(m.promo) : undefined;
+              const markup = art(pv);
+              return (
+                <g key={m.uci} transform={`translate(${left + 10 + i * 86}, ${top + 8})`} className="promo-opt" tabIndex={0} role="button" aria-label={t("board.promoteTo", { piece: pv ? pieceName(pv.id, pv.name) : m.promo ?? "" })}
+                  onPointerDown={(e) => { e.stopPropagation(); setPromo(null); onMove(m.uci).then((ok) => { if (!ok) restore(); }); }}
+                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { setPromo(null); onMove(m.uci); } }}
+                  style={{ color: team?.color, ["--pc-outline" as string]: outlineFor(team?.color ?? "#888") }}>
+                  <rect width={84} height={84} rx={10} className="promo-cell" />
+                  {markup && <svg x={4} y={4} width={76} height={76} viewBox="0 0 100 100" dangerouslySetInnerHTML={{ __html: svgInner(markup) }} />}
+                  <title>{pv ? pieceName(pv.id, pv.name) : ""}</title>
+                </g>
+              );
+            })}
+          </g>
+        );
+      })()}
+      <foreignObject x={0} y={0} width={1} height={1}>
+        <div className="sr-only" aria-live="polite">{said}</div>
+      </foreignObject>
+    </svg>
+  );
+}

@@ -1,0 +1,868 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Activity, Cpu, Database, GraduationCap, Moon, Network, PanelLeftClose, PanelLeftOpen, Palette, Puzzle, Settings, ShieldCheck, Sun, Swords, Trophy } from "lucide-react";
+import { api, errText, newSpec, scoreText, type AnalysisView, type CatalogView, type Decision, type GameView, type LanStatus, type RtLine, type LegalView, type LicenseStatus, type MoveClass, type Note, type PieceView, type Puzzle as PuzzleData, type Review, type Seat, type TimeControl, type TournamentState } from "./api";
+import { ClockFace } from "./clock";
+import { PositionEditor } from "./editor";
+import { CLS, EndCard, ReviewCard, reviewMatches } from "./review";
+import { LearnCard, LearnPanel, TeacherCard, type LearnMode } from "./learn";
+import { LiveCard, type LiveGame } from "./compete";
+import { ModsHub } from "./modkit";
+import { GamesBrowser, OpeningCard } from "./data";
+import { exportGif, exportPng } from "./exporter";
+import { ChatCard } from "./chat";
+import { RoundtableCard, useRoundtableEvents } from "./roundtable";
+import { LanBar, LanPanel } from "./lan";
+import { Welcome } from "./welcome";
+import { save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { listen } from "@tauri-apps/api/event";
+import { Board, type Marks } from "./Board";
+import { evalFill, outlineFor, svgInner } from "./geometry";
+import { allThemes, applyTheme, defaultChoice, isDark, type CustomColors, type ThemeChoice } from "./themes";
+import { allSets, artFor } from "./pieceSets";
+import { AnalysisCard, GameCard, MovesCard, PlayPanel } from "./panels";
+import { EnginesPanel, StatsPanel, TournamentPanel } from "./managers";
+import { Appearance, SettingsPanel } from "./settings";
+import { Drawer, Modal, Toasts, type ToastMsg } from "./ui";
+import { TOUR_KEY, Tutorial, tourSignal } from "./Tutorial";
+import { playMoveSound, type SoundProfile } from "./sound";
+import { checkForUpdate, type UpdateInfo } from "./update";
+import { boardName, engineName, errorText, pieceName, reasonText, setLang, styleLabel, t, teamName, type Lang } from "./i18n";
+
+const PREFS_VERSION = 2;
+
+export interface Prefs {
+  v: number;
+  lang: Lang;
+  theme: ThemeChoice;
+  custom: CustomColors;
+  pieceSet: string;
+  arrows: boolean;
+  blocks: boolean;
+  chat: boolean;
+  showBest: boolean;
+  showWorst: boolean;
+  showPv: boolean;
+  trail: boolean;
+  live: boolean;
+  analysisEngine: string | null;
+  analysisMs: number;
+  delay: number;
+  rot: number;
+  coords: boolean;
+  showLegal: boolean;
+  animMs: number;
+  sound: boolean;
+  railOpen: boolean;
+  sideOpen: boolean;
+  timeControl: TimeControl | null;
+  reviewMs: number;
+  randomColors: boolean;
+  teacher: boolean;
+  soundProfile: SoundProfile | "theme";
+  colorblind: boolean;
+  welcome: boolean;
+  lanName: string;
+}
+
+const defaultPrefs: Prefs = {
+  v: PREFS_VERSION, lang: "en", theme: defaultChoice, custom: {}, pieceSet: "minimal", arrows: true, blocks: false, chat: true, showBest: true, showWorst: true,
+  showPv: true, trail: true, live: false, analysisEngine: null, analysisMs: 700, delay: 500, rot: 0, coords: true, showLegal: true, animMs: 200,
+  sound: true, railOpen: false, sideOpen: true, timeControl: null, reviewMs: 250, randomColors: false, teacher: false, soundProfile: "theme", colorblind: false, welcome: true, lanName: "",
+};
+
+type DrawerKind = "play" | "engines" | "tournaments" | "learn" | "mods" | "themes" | "database" | "lan" | "settings";
+type SettingsSection = "appearance" | "about";
+
+export function parseSq(name: string, w: number): number {
+  const x = name.charCodeAt(0) - 97;
+  const y = parseInt(name.slice(1), 10) - 1;
+  return y * w + x;
+}
+
+export function uciCells(uci: string, w: number): [number, number] {
+  const m = /^([a-z]\d+)([a-z]\d+)/.exec(uci);
+  return m ? [parseSq(m[1], w), parseSq(m[2], w)] : [0, 0];
+}
+
+const STRIP = 36;
+const GAP = 8;
+const EVAL_W = 14;
+
+export default function App() {
+  const [catalog, setCatalog] = useState<CatalogView | null>(null);
+  const [view, setView] = useState<GameView | null>(null);
+  const [prefs, setPrefsState] = useState<Prefs>(defaultPrefs);
+  const [analysis, setAnalysis] = useState<AnalysisView | null>(null);
+  const [decision, setDecision] = useState<Decision | null>(null);
+  const [chatLog, setChatLog] = useState<string[]>([]);
+  const [paused, setPaused] = useState(true);
+  const [thinking, setThinking] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [toasts, setToasts] = useState<ToastMsg[]>([]);
+  const [drawer, setDrawer] = useState<DrawerKind | null>(null);
+  const [settingsFocus, setSettingsFocus] = useState<SettingsSection | undefined>(undefined);
+  const [license, setLicense] = useState<LicenseStatus | null>(null);
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [tour, setTour] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [review, setReview] = useState<Review | null>(null);
+  const [reviewProgress, setReviewProgress] = useState<{ done: number; total: number } | null>(null);
+  const [showReview, setShowReview] = useState(false);
+  const [premove, setPremove] = useState<string | null>(null);
+  const [premoveHints, setPremoveHints] = useState<LegalView[] | null>(null);
+  const [dropKind, setDropKind] = useState<string | null>(null);
+  const [learn, setLearn] = useState<LearnMode | null>(null);
+  const [hinting, setHinting] = useState(false);
+  const [notes, setNotes] = useState<Note[] | null>(null);
+  const [teaching, setTeaching] = useState(false);
+  const [watching, setWatching] = useState(false);
+  const [live, setLive] = useState<LiveGame | null>(null);
+  const [tourState, setTourState] = useState<TournamentState | null>(null);
+  const [exporting, setExporting] = useState<string | null>(null);
+  const [welcome, setWelcome] = useState(false);
+  const [moveSaid, setMoveSaid] = useState("");
+  const [rtFeed, setRtFeedState] = useState<RtLine[]>([]);
+  const [rtFocus, setRtFocus] = useState<string | null>(null);
+  const [lanSt, setLanSt] = useState<LanStatus | null>(null);
+  const [area, setArea] = useState({ w: 0, h: 0 });
+  const busy = useRef(false);
+  // Roundtable feed: council lines, engine banter and tournament banter (newest last, capped).
+  const setRtFeed = useCallback((f: (old: RtLine[]) => RtLine[]) => setRtFeedState((old) => f(old).slice(-80)), []);
+  const addRt = useCallback((l: RtLine) => setRtFeed((old) => [...old, l]), [setRtFeed]);
+  useRoundtableEvents(addRt);
+  const lastDrawer = useRef<DrawerKind>("play");
+  const toastId = useRef(1);
+  const tourChecked = useRef(false);
+  const prevCursor = useRef<{ hash: string; cursor: number } | null>(null);
+  const areaRef = useRef<HTMLDivElement>(null);
+  setLang(prefs.lang);
+
+  const toast = useCallback((text: string, kind: ToastMsg["kind"] = "info") => {
+    setToasts((t) => (t.some((x) => x.text === text) ? t : [...t.slice(-3), { id: toastId.current++, text, kind }]));
+  }, []);
+  const closeToast = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
+  const fail = useCallback((e: unknown) => toast(errorText(errText(e)), "error"), [toast]);
+
+  const setPrefs = useCallback((p: Partial<Prefs>) => {
+    setPrefsState((old) => {
+      const next = { ...old, ...p };
+      api.settingsSet("ui", JSON.stringify(next)).catch(() => undefined);
+      return next;
+    });
+  }, []);
+
+  // Boot.
+  useEffect(() => {
+    (async () => {
+      try {
+        const [c, v, s, lic] = await Promise.all([api.catalog(), api.state(), api.settingsGet(), api.licenseStatus()]);
+        setCatalog(c);
+        setView(v);
+        setLicense(lic);
+        if (s.ui) {
+          try {
+            const saved = JSON.parse(s.ui) as Partial<Prefs>;
+            // Prefs from before the redesign keep their behaviour but adopt the new default look.
+            const migrated = saved.v === PREFS_VERSION ? saved : { ...saved, v: PREFS_VERSION, theme: defaultChoice, pieceSet: "minimal", custom: {} };
+            setPrefsState({ ...defaultPrefs, ...migrated });
+          } catch {
+            /* corrupt prefs: keep defaults */
+          }
+        }
+        if (s.updateEnabled === "true" && s.updateRepo) {
+          checkForUpdate(s.updateRepo).then(setUpdate).catch(() => undefined);
+        }
+      } catch (e) {
+        fail(e);
+      }
+    })();
+  }, [fail]);
+
+  const themes = useMemo(() => allThemes(catalog?.themes ?? []), [catalog]);
+  useEffect(() => applyTheme(prefs.theme, themes, prefs.custom), [prefs.theme, prefs.custom, themes]);
+  useEffect(() => document.documentElement.style.setProperty("--move-ms", `${prefs.animMs}ms`), [prefs.animMs]);
+
+  const sets = useMemo(() => allSets(catalog?.pieceSets ?? []), [catalog]);
+  const pieces = useMemo(() => new Map<string, PieceView>((catalog?.pieces ?? []).map((p) => [p.id, p])), [catalog]);
+  const art = useCallback((p: PieceView | undefined) => artFor(sets, prefs.pieceSet, p), [sets, prefs.pieceSet]);
+
+  // Board size: fit the stage, keeping room for player strips and the eval bar.
+  useLayoutEffect(() => {
+    const el = areaRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setArea({ w: e.contentRect.width, h: e.contentRect.height }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [view === null]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Move sounds.
+  useEffect(() => {
+    if (!view) return;
+    const p = prevCursor.current;
+    if (prefs.sound && p && view.cursor === p.cursor + 1 && view.cursor === view.history.length) {
+      playMoveSound(view.history[view.cursor - 1].san.includes("x"), prefs.soundProfile === "theme" ? undefined : prefs.soundProfile);
+    }
+    prevCursor.current = { hash: view.hash, cursor: view.cursor };
+  }, [view, prefs.sound]);
+
+  // A finished game leaves nothing to play: show the Play button again.
+  useEffect(() => {
+    if (view && view.outcome.type !== "ongoing") setPaused(true);
+  }, [view]);
+
+  // Engine seats move automatically (engine-vs-engine and human-vs-engine).
+  useEffect(() => {
+    if (!view || paused || busy.current || view.outcome.type !== "ongoing") return;
+    const seat = view.seats[view.side];
+    if (!seat || seat.human || seat.remote) return;
+    const t = window.setTimeout(async () => {
+      busy.current = true;
+      setThinking(true);
+      try {
+        const r = await api.engineMove();
+        if (r.decision) setDecision(r.decision);
+        if (r.banter.length) setRtFeed((old) => [...old, ...r.banter]);
+        setView(r.applied ? r.view : await api.state());
+      } catch (e) {
+        fail(e);
+        setPaused(true);
+      } finally {
+        busy.current = false;
+        setThinking(false);
+      }
+    }, Math.max(0, prefs.delay));
+    return () => window.clearTimeout(t);
+  }, [view, paused, prefs.delay, fail]);
+
+  const runAnalysis = useCallback(async (v: GameView) => {
+    // No engine help in a running game against a person (the core refuses too).
+    if (v.outcome.type !== "ongoing" || v.seats.some((s) => s.remote)) return;
+    setAnalyzing(true);
+    try {
+      const a = await api.analyze(prefs.analysisEngine, prefs.analysisMs);
+      setAnalysis(a);
+      if (prefs.chat && a.ranked.length) {
+        const best = a.ranked[0];
+        const worst = a.ranked[a.ranked.length - 1];
+        const who = teamName(v.teams[v.side]?.name ?? "");
+        const line = a.pv.slice(0, 5).map((m) => m.san).join(" ");
+        setChatLog((log) => [
+          t("chat.line", { n: v.fullmove, who, best: best.san, bs: scoreText(best.score, a.mate), worst: worst.san, ws: scoreText(worst.score, false), line }),
+          ...log,
+        ].slice(0, 60));
+      }
+    } catch (e) {
+      // Superseded analyses are expected; show real failures only.
+      if (!String(e).includes("game is over")) fail(e);
+    } finally {
+      setAnalyzing(false);
+    }
+  }, [prefs.analysisEngine, prefs.analysisMs, prefs.chat, fail]);
+
+  useEffect(() => {
+    if (!view || !prefs.live) return;
+    const t = window.setTimeout(() => runAnalysis(view), 120);
+    return () => window.clearTimeout(t);
+  }, [view?.hash, view?.cursor, prefs.live]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const act = useCallback(async (p: Promise<GameView>): Promise<boolean> => {
+    try {
+      setView(await p);
+      return true;
+    } catch (e) {
+      fail(e);
+      return false;
+    }
+  }, [fail]);
+
+  const newGame = useCallback((board: string, seats: Seat[], timed = true) => {
+    setAnalysis(null);
+    setDecision(null);
+    setPaused(true);
+    const two = catalog?.boards.find((b) => b.id === board)?.teams.length === 2;
+    return act(api.newGame(board, seats, timed && two ? prefs.timeControl : null));
+  }, [act, catalog, prefs.timeControl]);
+
+  // Post-game review: progress events, cached results when a game ends.
+  useEffect(() => {
+    const un = listen<{ done: number; total: number }>("review", (e) => setReviewProgress(e.payload));
+    return () => { un.then((f) => f()); };
+  }, []);
+  const over = view ? view.outcome.type !== "ongoing" : false;
+  useEffect(() => {
+    if (!over || !view || view.teams.length !== 2 || !view.history.length) return;
+    api.cachedReview(prefs.reviewMs).then((r) => { if (r) { setReview(r); setShowReview(true); } }).catch(() => undefined);
+  }, [over, view?.history.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const runReview = useCallback(() => {
+    setShowReview(true);
+    setReview(null);
+    setReviewProgress({ done: 0, total: 1 });
+    api.reviewGame(prefs.reviewMs).then(setReview, (e) => { fail(e); setShowReview(false); }).finally(() => setReviewProgress(null));
+  }, [prefs.reviewMs, fail]);
+  const rematch = useCallback(async () => {
+    setReview(null);
+    setShowReview(false);
+    setAnalysis(null);
+    setDecision(null);
+    if (await act(api.rematch(prefs.randomColors))) setPaused(false);
+  }, [act, prefs.randomColors]);
+
+  // Pre-moves (human vs engine): while an engine is on move, the human may queue
+  // one move. The core offers hints; when the human's turn starts the move is
+  // played only if the core lists it as legal, otherwise it is discarded.
+  const humanTeam = view && view.teams.length === 2 && view.outcome.type === "ongoing" && !view.seats[view.side]?.human
+    ? view.seats.findIndex((s) => s.human) : -1;
+  useEffect(() => {
+    if (humanTeam < 0 || paused || !view) { setPremoveHints(null); return; }
+    api.premoveTargets(humanTeam).then(setPremoveHints).catch(() => setPremoveHints(null));
+  }, [view?.hash, humanTeam, paused]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!premove || !view) return;
+    if (view.outcome.type !== "ongoing") { setPremove(null); return; }
+    if (!view.seats[view.side]?.human) return;
+    const uci = premove;
+    setPremove(null);
+    if (view.legal.some((m) => m.uci === uci)) {
+      act(api.play(uci, false)).then((ok) => { if (ok) setPaused(false); });
+    } else {
+      toast(t("premove.discarded", { move: uci }));
+    }
+  }, [view, premove]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---- optional LAN games: the core pushes every remote move and status change ----
+  useEffect(() => {
+    const a = listen<GameView>("lan-view", (e) => {
+      setView(e.payload);
+      setPaused(false); // lets you queue pre-moves while the other player thinks
+      if (e.payload.history.length === 0) { setAnalysis(null); setDecision(null); setReview(null); setShowReview(false); }
+    });
+    api.lanStatus().then(setLanSt).catch(() => undefined);
+    const b = listen<LanStatus>("lan", (e) => {
+      setLanSt(e.payload);
+      if (e.payload.error) toast(errorText(e.payload.error), "error");
+      api.state().then(setView).catch(() => undefined); // e.g. the opponent left: their seat is now local
+    });
+    return () => { a.then((f) => f()); b.then((f) => f()); };
+  }, [toast]);
+
+  // ---- live tournament viewing ----
+  useEffect(() => {
+    if (!watching) return;
+    api.tournamentStatus().then(setTourState).catch(() => undefined);
+    const a = listen<LiveGame>("tournament-live", (e) => {
+      setLive(e.payload);
+      if (e.payload.banter.length) setRtFeed((old) => [...old, ...e.payload.banter]);
+    });
+    const b = listen<TournamentState>("tournament", (e) => setTourState(e.payload));
+    return () => { a.then((f) => f()); b.then((f) => f()); };
+  }, [watching, setRtFeed]);
+
+  // ---- learning modes (puzzles, opening trainer, endgames) and teacher notes ----
+  const startPuzzle = useCallback(async (p: PuzzleData) => {
+    setDrawer(null);
+    setPaused(true);
+    if (await act(api.puzzleLoad(p.id))) setLearn({ kind: "puzzle", puzzle: p, result: null, reveal: false });
+  }, [act]);
+  const nextPuzzle = useCallback(async () => {
+    const all = await api.puzzlesList().catch(() => [] as PuzzleData[]);
+    const cur = learn?.kind === "puzzle" ? learn.puzzle.id : -1;
+    const next = all.find((p) => !p.solved && p.id !== cur) ?? all.find((p) => p.id !== cur);
+    if (next) startPuzzle(next); else toast(t("learn.noMorePuzzles"));
+  }, [learn, startPuzzle, toast]);
+  const trainerReply = useCallback(() => {
+    window.setTimeout(async () => {
+      try {
+        const r = await api.trainerReply();
+        setView(r.view);
+        if (r.outOfBook) setLearn((l) => (l?.kind === "trainer" ? { ...l, outOfBook: true } : l));
+      } catch (e) { fail(e); }
+    }, 450);
+  }, [fail]);
+  const startTrainer = useCallback(async (team: number) => {
+    setDrawer(null);
+    setPaused(true);
+    if (await act(api.trainerStart(team))) {
+      setLearn({ kind: "trainer", team, last: null, outOfBook: false, deviations: 0, inBook: 0 });
+      if (team === 1) trainerReply();
+    }
+  }, [act, trainerReply]);
+  const startEndgame = useCallback(async (eg: string, index: number) => {
+    setDrawer(null);
+    if (await act(api.endgameStart(eg, index))) {
+      setLearn({ kind: "endgame", eg, hint: null });
+      setPaused(false);
+    }
+  }, [act]);
+  useEffect(() => {
+    const lanLive = !!view && view.outcome.type === "ongoing" && view.seats.some((s) => s.remote);
+    if (!prefs.teacher || !view || view.cursor === 0 || learn?.kind === "puzzle" || lanLive) { setNotes(null); return; }
+    const ply = view.cursor;
+    const h = window.setTimeout(() => {
+      setTeaching(true);
+      api.explainPly(ply).then(setNotes, () => setNotes(null)).finally(() => setTeaching(false));
+    }, 150);
+    return () => window.clearTimeout(h);
+  }, [prefs.teacher, view?.hash, view?.cursor, learn?.kind]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Clock rendering: remaining times are relative to when this view arrived.
+  const receivedAt = useMemo(() => performance.now(), [view]); // eslint-disable-line react-hooks/exhaustive-deps
+  const onClockExpire = useCallback(() => {
+    api.state().then(setView).catch(fail);
+  }, [fail]);
+
+  const openDrawer = useCallback((k: DrawerKind | null, focus?: SettingsSection) => {
+    const next = drawer === k && !focus ? null : k;
+    setDrawer(next);
+    setSettingsFocus(focus);
+    if (next) {
+      lastDrawer.current = next;
+      tourSignal(`drawer:${next}`);
+    }
+  }, [drawer]);
+
+  const startTour = useCallback(async () => {
+    setDrawer(null);
+    setPrefs({ sideOpen: true });
+    const v = await api.state().catch(() => null);
+    const ready = v && v.outcome.type === "ongoing" && v.seats[v.side]?.human && v.standard;
+    if (!ready) await newGame("standard", [{ human: true, engine: null }, { human: false, engine: newSpec({ elo: 1500 }) }], false);
+    setTour(true);
+  }, [setPrefs, newGame]);
+
+  // First run: the tour starts once the one-time admin key has been acknowledged.
+  useEffect(() => {
+    if (tourChecked.current || !view || !license || license.pendingKey) return;
+    tourChecked.current = true;
+    if (localStorage.getItem(TOUR_KEY) !== "done") startTour();
+    else if (prefs.welcome) setWelcome(true);
+  }, [view, license, startTour]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Screen readers: announce every new move.
+  useEffect(() => {
+    if (!view || view.cursor === 0 || view.cursor !== view.history.length) return;
+    const m = view.history[view.cursor - 1];
+    setMoveSaid(t("board.moveSaid", { team: teamName(view.teams[m.team]?.name ?? ""), san: m.san }));
+  }, [view?.cursor, view?.hash]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!view || !catalog) {
+    return (
+      <div className="boot">
+        {toasts.length ? t("boot.error", { msg: toasts[toasts.length - 1].text }) : t("boot.loading")}
+      </div>
+    );
+  }
+
+  const seat = view.seats[view.side];
+  const humanTurn = !!seat?.human;
+  const godAllowed = !humanTurn && !seat?.remote && paused && !view.godLock;
+  const trainerWaiting = learn?.kind === "trainer" && view.side !== learn.team;
+  const puzzleDone = learn?.kind === "puzzle" && !!learn.result?.correct;
+  const interactive = view.outcome.type === "ongoing" && (humanTurn || godAllowed) && !trainerWaiting && !puzzleDone;
+  const lanLive = view.outcome.type === "ongoing" && view.seats.some((s) => s.remote);
+
+  const fresh = analysis && analysis.hash === view.hash ? analysis : null;
+  const marks: Marks = { arrows: [], blocks: [], dots: [] };
+  const mix = (v: string, pct: number) => `color-mix(in srgb, var(${v}) ${pct}%, transparent)`;
+  if (prefs.trail) {
+    const n = view.teams.length;
+    for (let i = Math.max(0, view.cursor - n); i < view.cursor - 1; i++) {
+      const [a, b] = uciCells(view.history[i].uci, view.width);
+      marks.arrows.push({ from: a, to: b, color: "var(--mark-trail)", width: 8, opacity: 0.45 });
+    }
+  }
+  if (fresh && fresh.ranked.length) {
+    const best = fresh.ranked[0];
+    const worst = fresh.ranked[fresh.ranked.length - 1];
+    // Colour-blind mode: Okabe-Ito colours plus shape (head) and pattern (dash) and a halo.
+    const cb = prefs.colorblind;
+    const col = (k: "best" | "worst" | "pv") => (cb ? `var(--cb-${k})` : `var(--mark-${k})`);
+    if (prefs.showPv) {
+      fresh.pv.slice(1, 5).forEach((m, i) => {
+        marks.dots.push({ cell: m.to, label: String(i + 2), color: col("pv") });
+        if (prefs.arrows) marks.arrows.push({ from: m.from, to: m.to, color: col("pv"), width: 7, opacity: 0.5, ...(cb ? { dash: "2 14", head: "dot" as const, halo: true } : {}) });
+      });
+    }
+    if (prefs.showWorst && fresh.ranked.length > 1) {
+      if (prefs.arrows) marks.arrows.push({ from: worst.from, to: worst.to, color: col("worst"), width: 12, ...(cb ? { dash: "16 12", head: "square" as const, halo: true } : {}) });
+      if (prefs.blocks) marks.blocks.push({ cell: worst.from, color: cb ? mix("--cb-worst", 35) : mix("--mark-worst", 35), dashed: cb }, { cell: worst.to, color: cb ? mix("--cb-worst", 50) : mix("--mark-worst", 50), dashed: cb });
+    }
+    if (prefs.showBest) {
+      if (prefs.arrows) marks.arrows.push({ from: best.from, to: best.to, color: col("best"), width: 15, ...(cb ? { head: "arrow" as const, halo: true } : {}) });
+      if (prefs.blocks) marks.blocks.push({ cell: best.from, color: cb ? mix("--cb-best", 35) : mix("--mark-best", 35) }, { cell: best.to, color: cb ? mix("--cb-best", 55) : mix("--mark-best", 55) });
+    }
+  }
+
+  const activeReview = reviewMatches(review, view) ? review : null;
+  const classes = activeReview ? new Map<number, MoveClass>(activeReview.moves.map((m) => [m.ply, m.class])) : undefined;
+  if (activeReview && view.last && view.cursor > 0) {
+    const c = activeReview.moves[view.cursor - 1]?.class;
+    if (c) marks.dots.push({ cell: view.last.to, label: CLS[c].sym, color: CLS[c].color });
+  }
+
+  if (learn?.kind === "puzzle" && learn.reveal) {
+    const [a, b] = uciCells(learn.puzzle.solution, view.width);
+    marks.arrows.push({ from: a, to: b, color: "var(--mark-best)", width: 15 });
+  }
+  if (learn?.kind === "endgame" && learn.hint) {
+    for (const c of learn.hint.boxCells) marks.blocks.push({ cell: c, color: "var(--hl-box)" });
+    for (const c of learn.hint.keyCells) marks.blocks.push({ cell: c, color: "var(--hl-key)" });
+  }
+  if (rtFocus) {
+    const [a, b] = uciCells(rtFocus, view.width);
+    marks.arrows.push({ from: a, to: b, color: "var(--accent)", width: 13, opacity: 0.85 });
+  }
+  if (premove) {
+    const [a, b] = uciCells(premove, view.width);
+    marks.blocks.push({ cell: a, color: "var(--hl-premove)" }, { cell: b, color: "var(--hl-premove)" });
+  }
+  const premoving = humanTeam >= 0 && !!premoveHints && !paused;
+
+  // While watching a tournament the stage shows its current game (read-only).
+  const stageView = watching && live ? live.view : view;
+
+  const two = view.teams.length === 2;
+  const fill = fresh && two ? evalFill(fresh.team0Score) : 0.5;
+  const swh = prefs.rot % 2 === 0 ? [view.width, view.height] : [view.height, view.width];
+  const ratio = (swh[0] * 100 + 20) / (swh[1] * 100 + 20);
+  const availW = area.w - (two ? EVAL_W + GAP : 0);
+  const availH = area.h - (two ? 2 * (STRIP + GAP) : STRIP + GAP);
+  const bw = Math.max(160, Math.min(availW, availH * ratio));
+  const bh = bw / ratio;
+  const topTeam = prefs.rot === 2 ? 0 : 1;
+  const status = statusText(view, thinking, paused, godAllowed);
+  const dark = isDark(themes, prefs.theme);
+
+  const player = (ti: number) => {
+    const s = view.seats[ti];
+    const e = s?.engine;
+    const st = e ? catalog.styles.find((x) => x.id === e.style) : undefined;
+    const label = s?.remote ? t("lan.seat", { name: s.remote }) : s?.human ? t("seat.human") : e ? `${engineName(e)} · ${st ? styleLabel(st.id, st.label) : e.style}${e.elo ? ` · ${e.elo}` : ""}` : "";
+    return (
+      <div key={ti} className={`player${view.side === ti && view.outcome.type === "ongoing" ? " on" : ""}${view.alive[ti] ? "" : " out"}`} style={two ? { width: bw } : undefined}>
+        <span className="swatch" style={{ background: view.teams[ti].color }} />
+        <b>{teamName(view.teams[ti].name)}</b>
+        <span className="seat-label grow">{label}</span>
+        {view.checks && <span className="checks-count" title={t("variant.checksTitle")}>✚ {view.checks[0][ti]}/{view.checks[1]}</span>}
+        {view.hands.length > 0 && (
+          <span className="pocket" role="group" aria-label={t("variant.hand", { team: teamName(view.teams[ti].name) })}>
+            {view.hands[ti].length === 0 && <span className="hint">{t("variant.handEmpty")}</span>}
+            {view.hands[ti].map((h) => {
+              const pv = pieces.get(h.piece);
+              const mine = interactive && view.side === ti;
+              const markup = art(pv);
+              const col = view.teams[ti].color;
+              return (
+                <button key={h.piece} className="pocket-piece" aria-pressed={dropKind === h.piece} disabled={!mine}
+                  aria-label={t("variant.dropAria", { piece: pv ? pieceName(pv.id, pv.name) : h.piece, n: h.count })}
+                  onClick={() => setDropKind(dropKind === h.piece ? null : h.piece)}
+                  style={{ color: col, ["--pc-outline" as string]: outlineFor(col) } as CSSProperties}>
+                  {markup ? <svg viewBox="0 0 100 100" dangerouslySetInnerHTML={{ __html: svgInner(markup) }} /> : pv?.symbol}
+                  {h.count > 1 && <b>{h.count}</b>}
+                </button>
+              );
+            })}
+          </span>
+        )}
+        {thinking && view.side === ti && <span className="pulse" aria-label={t("status.thinkingShort")} />}
+        {view.clock && <ClockFace clock={view.clock} team={ti} receivedAt={receivedAt} onExpire={onClockExpire} />}
+      </div>
+    );
+  };
+
+  const rail: { k: DrawerKind | "analysis"; label: string; icon: typeof Swords }[] = [
+    { k: "play", label: t("rail.play"), icon: Swords },
+    { k: "engines", label: t("rail.engines"), icon: Cpu },
+    { k: "tournaments", label: t("rail.tournaments"), icon: Trophy },
+    { k: "learn", label: t("rail.learn"), icon: GraduationCap },
+    { k: "analysis", label: t("rail.analysis"), icon: Activity },
+    { k: "mods", label: t("rail.mods"), icon: Puzzle },
+    { k: "themes", label: t("rail.themes"), icon: Palette },
+    { k: "database", label: t("rail.database"), icon: Database },
+    { k: "lan", label: t("rail.lan"), icon: Network },
+    { k: "settings", label: t("rail.settings"), icon: Settings },
+  ];
+
+  const shown = drawer ?? lastDrawer.current;
+  const drawerMeta: Record<DrawerKind, { title: string; eyebrow: string; wide?: boolean }> = {
+    play: { title: t("drawer.play.title"), eyebrow: t("drawer.play.eyebrow") },
+    engines: { title: t("drawer.engines.title"), eyebrow: t("drawer.engines.eyebrow") },
+    tournaments: { title: t("drawer.tournaments.title"), eyebrow: t("drawer.tournaments.eyebrow"), wide: true },
+    learn: { title: t("drawer.learn.title"), eyebrow: t("drawer.learn.eyebrow") },
+    mods: { title: t("drawer.mods.title"), eyebrow: t("drawer.mods.eyebrow"), wide: true },
+    themes: { title: t("drawer.themes.title"), eyebrow: t("drawer.themes.eyebrow") },
+    database: { title: t("drawer.database.title"), eyebrow: t("drawer.database.eyebrow"), wide: true },
+    lan: { title: t("drawer.lan.title"), eyebrow: t("drawer.lan.eyebrow") },
+    settings: { title: t("drawer.settings.title"), eyebrow: t("drawer.settings.eyebrow") },
+  };
+
+  return (
+    <div className={`app${prefs.railOpen ? " rail-open" : ""}`} style={{ "--rail-w": prefs.railOpen ? "var(--rail-expanded)" : "var(--rail-collapsed)" } as CSSProperties}>
+      <header className="topbar">
+        <div className="brand">
+          <svg className="brand-mark" viewBox="0 0 32 32" aria-hidden>
+            <rect width="32" height="32" rx="8" fill="var(--text)" />
+            <rect x="7" y="7" width="9" height="9" rx="1.5" fill="var(--text-inverse)" />
+            <rect x="16" y="16" width="9" height="9" rx="1.5" fill="var(--text-inverse)" />
+            <rect x="16" y="7" width="9" height="9" rx="1.5" fill="var(--text-inverse)" opacity=".35" />
+          </svg>
+          <span>ChessForge</span>
+        </div>
+        <div className="top-context">
+          <span className="board-name">{boardName(view.boardId, view.boardName)}</span>
+          <span className="status-pill" aria-live="polite" title={status}>
+            <span className="swatch" style={{ background: view.teams[view.side]?.color }} />
+            {thinking && <span className="pulse" />}
+            {status}
+          </span>
+        </div>
+        <div className="top-actions">
+          <button className="btn icon ghost" data-tip={dark ? t("top.light") : t("top.dark")} aria-label={dark ? t("top.toLight") : t("top.toDark")}
+            onClick={() => setPrefs({ theme: { ...prefs.theme, background: dark ? "mono" : "mono-dark" } })}>
+            {dark ? <Sun size={18} /> : <Moon size={18} />}
+          </button>
+          <button className="btn icon ghost" data-tour="open-settings" data-tip={t("rail.settings")} aria-label={t("rail.settings")} onClick={() => openDrawer("settings")}><Settings size={18} /></button>
+          <button className="btn icon ghost" data-tip={license?.admin ? t("top.adminUnlocked") : t("top.admin")} aria-label={t("top.admin")} onClick={() => openDrawer("settings", "about")}>
+            <ShieldCheck size={18} color={license?.admin ? "var(--success)" : undefined} />
+          </button>
+        </div>
+      </header>
+
+      <div className="rail-slot">
+        <nav className="rail" aria-label={t("rail.main")}>
+          {rail.map(({ k, label, icon: Icon }) => {
+            const current = k === "analysis" ? prefs.sideOpen : drawer === k;
+            return (
+              <button key={k} className="rail-item" data-tour={`rail-${k}`} aria-current={current} aria-label={label}
+                onClick={() => (k === "analysis" ? setPrefs({ sideOpen: !prefs.sideOpen }) : openDrawer(k))}>
+                <Icon size={20} strokeWidth={1.8} /><span className="rail-label">{label}</span>
+              </button>
+            );
+          })}
+          <span className="rail-spacer" />
+          <button className="rail-item" aria-label={prefs.railOpen ? t("rail.collapseAria") : t("rail.pinAria")} onClick={() => setPrefs({ railOpen: !prefs.railOpen })}>
+            {prefs.railOpen ? <PanelLeftClose size={20} strokeWidth={1.8} /> : <PanelLeftOpen size={20} strokeWidth={1.8} />}
+            <span className="rail-label">{prefs.railOpen ? t("rail.collapse") : t("rail.keepOpen")}</span>
+          </button>
+        </nav>
+      </div>
+
+      <main className="main">
+        {editing ? (
+          <PositionEditor catalog={catalog} view={view} pieces={pieces} art={art} rot={prefs.rot} timeControl={prefs.timeControl}
+            onClose={() => setEditing(false)}
+            onStarted={(v) => { setView(v); setAnalysis(null); setDecision(null); setPaused(true); setEditing(false); }} />
+        ) : (<>
+        <section className="stage" aria-label={t("play.board")}>
+          {update?.newer && (
+            <div className="banner">
+              <span className="grow">{t("update.available", { latest: update.latest, current: update.current })}</span>
+              <button className="btn small primary" onClick={() => update.open()}>{t("update.download")}</button>
+              <button className="btn small ghost" onClick={() => setUpdate(null)}>{t("common.dismiss")}</button>
+            </div>
+          )}
+          {premove && <div className="notice" role="status">{t("premove.hint")}</div>}
+          {view.notice && <div className="notice">{view.notice === catalog.variantNotice ? t("notice.variant") : view.notice}</div>}
+          <div className="board-area" ref={areaRef}>
+            {stageView !== view ? (
+              <div className="board-col">
+                <div className="player on" style={{ width: bw }}><b>{live?.black}</b><span className="seat-label grow">{live?.round}</span></div>
+                <div className="board-wrap" style={{ width: bw, height: bh }}>
+                  <Board view={stageView} pieces={pieces} art={art} rot={prefs.rot} interactive={false} coords={prefs.coords} marks={{ arrows: [], blocks: [], dots: [] }} showLegal={false} onMove={async () => false} />
+                </div>
+                <div className="player" style={{ width: bw }}><b>{live?.white}</b></div>
+              </div>
+            ) : (
+            <div className="board-col">
+              {two ? player(topTeam) : <div className="players-strip">{view.teams.map((_, ti) => player(ti))}</div>}
+              <div className="board-row" data-tour="evalboard">
+                {two && (
+                  <div className="evalbar" style={{ height: bh }} title={fresh ? scoreText(fresh.team0Score, fresh.mate) : t("eval.none")} role="meter"
+                    aria-label={t("eval.label")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(fill * 100)} aria-valuetext={fresh ? scoreText(fresh.team0Score, fresh.mate) : t("eval.noneShort")}>
+                    <div className="evalbar-fill" style={{ flexGrow: fill, background: view.teams[0].color }} />
+                    <div className="evalbar-top" style={{ flexGrow: 1 - fill, background: view.teams[1].color }} />
+                  </div>
+                )}
+                <div className="board-wrap" data-tour="board" style={{ width: bw, height: bh }}>
+                  <Board view={view} pieces={pieces} art={art} rot={prefs.rot} interactive={interactive || premoving} coords={prefs.coords} marks={marks} showLegal={prefs.showLegal}
+                    legal={!interactive && premoving ? premoveHints ?? [] : undefined}
+                    dropKind={interactive ? dropKind : null} onDropDone={() => setDropKind(null)}
+                    onMove={async (uci) => {
+                      if (learn?.kind === "puzzle") {
+                        try {
+                          const r = await api.puzzleAttempt(learn.puzzle.id, uci);
+                          setView(r.view);
+                          setLearn({ ...learn, result: r.attempt });
+                          return r.attempt.correct;
+                        } catch (e) { fail(e); return false; }
+                      }
+                      if (learn?.kind === "trainer") {
+                        try {
+                          const r = await api.trainerMove(uci);
+                          setView(r.view);
+                          const counted = r.known.length > 0;
+                          setLearn({ ...learn, last: r, inBook: learn.inBook + (counted && r.inBook ? 1 : 0), deviations: learn.deviations + (counted && !r.inBook ? 1 : 0) });
+                          trainerReply();
+                          return true;
+                        } catch (e) { fail(e); return false; }
+                      }
+                      if (!interactive && premoving) {
+                        // Queue (or replace) the pre-move; the piece stays put until the human's turn.
+                        setPremove(premove === uci ? null : uci);
+                        return false;
+                      }
+                      const ok = await act(api.play(uci, !humanTurn));
+                      // A human move hands the turn to the next seat: let engine seats answer.
+                      if (ok && humanTurn) setPaused(false);
+                      if (ok) tourSignal("move");
+                      return ok;
+                    }} />
+                </div>
+              </div>
+              {two && player(1 - topTeam)}
+            </div>
+            )}
+          </div>
+        </section>
+
+        <aside className={`side${prefs.sideOpen ? "" : " closed"}`} aria-label={t("game.panel")} inert={!prefs.sideOpen}>
+          {watching && <LiveCard live={live} st={tourState} onExit={() => { setWatching(false); setLive(null); }} />}
+          {learn && (
+            <LearnCard mode={learn} hinting={hinting} onClose={() => setLearn(null)} onNextPuzzle={nextPuzzle}
+              onRetry={() => learn.kind === "puzzle" && setLearn({ ...learn, result: null })}
+              onShowSolution={() => learn.kind === "puzzle" && setLearn({ ...learn, reveal: true })}
+              onRestart={() => (learn.kind === "trainer" ? startTrainer(learn.team) : learn.kind === "endgame" ? startEndgame(learn.eg, Math.floor(Math.random() * 3)) : nextPuzzle())}
+              onHint={async () => {
+                if (learn.kind !== "endgame") return;
+                setHinting(true);
+                try { const h = await api.endgameHint(learn.eg); setLearn({ ...learn, hint: h }); } catch (e) { fail(e); } finally { setHinting(false); }
+              }} />
+          )}
+          {prefs.teacher && <TeacherCard notes={notes} pieces={pieces} busy={teaching} />}
+          {view.outcome.type !== "ongoing" && (
+            <EndCard status={status} randomColors={prefs.randomColors} setRandomColors={(v) => setPrefs({ randomColors: v })}
+              onReview={runReview} onRematch={rematch} reviewing={!!reviewProgress} canReview={two && view.history.length > 0} />
+          )}
+          {showReview && (activeReview || reviewProgress) && (
+            <ReviewCard review={activeReview} view={view} progress={reviewProgress} onGoto={(p) => act(api.goto(p))} onClose={() => setShowReview(false)}
+              pieceLabel={(id) => pieceName(id, pieces.get(id)?.name ?? id).toLowerCase()} />
+          )}
+          <GameCard view={view} paused={paused} thinking={thinking} prefs={prefs} setPrefs={setPrefs}
+            onPause={async () => { setPaused(true); await act(api.stop()); }}
+            onResume={() => { setPaused(false); if (view.clock) act(api.setClockRunning(true)); }}
+            onLock={(l) => act(api.setGodLock(l))}
+            onHint={() => runAnalysis(view)}
+            onResign={() => act(api.resign(view.side))}
+            onNew={() => openDrawer("play")}
+            onEdit={() => { setDrawer(null); setEditing(true); }}
+            onCopyPgn={async () => {
+              const pgn = await api.exportPgn();
+              await navigator.clipboard.writeText(pgn).then(() => toast(t("toast.pgnCopied")), () => toast(t("toast.noClipboard"), "error"));
+            }} />
+          {fresh && two && <div className="sr-only" aria-live="polite">{t("eval.announce", { v: scoreText(fresh.team0Score, fresh.mate) })}</div>}
+          <div className="sr-only" aria-live="polite">{moveSaid}</div>
+          {!learn && !lanSt?.spectator && (view.seats.some((s) => s.remote) || view.seats.filter((s) => s.human).length >= 2) && <ChatCard view={view} onError={fail} />}
+          {lanSt?.state === "connected" && view.seats.some((s) => s.remote) && <LanBar st={lanSt} view={view} onView={setView} onError={fail} />}
+          {lanLive && <div className="notice" role="status">{t("lan.noHelp")}</div>}
+          {!lanLive && catalog.personalities.length > 1 && (
+            <RoundtableCard catalog={catalog} view={view} feed={rtFeed} setFeed={setRtFeed} focus={rtFocus} setFocus={setRtFocus} onError={fail} />
+          )}
+          <AnalysisCard catalog={catalog} view={view} analysis={fresh} analyzing={analyzing} prefs={prefs} setPrefs={setPrefs} chat={chatLog} decision={decision} onAnalyze={() => runAnalysis(view)} />
+          {!lanLive && <OpeningCard view={view} canPlay={interactive} onPlay={(uci) => act(api.play(uci, !humanTurn)).then((ok) => { if (ok && humanTurn) setPaused(false); })} />}
+          <MovesCard view={view} classes={classes} exporting={exporting} onExport={async (kind) => {
+            const path = await saveDialog({ title: t("export.title"), defaultPath: `chessforge-game.${kind}`, filters: [{ name: kind.toUpperCase(), extensions: [kind] }] });
+            if (!path) return;
+            try {
+              setExporting(t("export.working"));
+              const frames = await api.gameFrames();
+              const bytes = kind === "png"
+                ? await exportPng(frames, view.cursor, art, pieces)
+                : await exportGif(frames, art, pieces, (d, n) => setExporting(t("export.progress", { done: d, total: n })));
+              await api.saveBytes(path, bytes);
+              toast(t("export.saved", { path }));
+            } catch (e) { fail(e); } finally { setExporting(null); }
+          }} onGoto={(p) => act(api.goto(p))} onType={(uci) => act(api.play(uci, !humanTurn)).then((ok) => {
+            if (ok && humanTurn) setPaused(false);
+            if (ok) tourSignal("move");
+          })} />
+        </aside>
+        </>)}
+      </main>
+
+      <Drawer open={drawer !== null} title={drawerMeta[shown].title} eyebrow={drawerMeta[shown].eyebrow} wide={drawerMeta[shown].wide} onClose={() => setDrawer(null)}>
+        {shown === "play" && <PlayPanel catalog={catalog} view={view} onApply={(seats) => act(api.setSeats(seats))} onNew={(board, seats) => newGame(board, seats).then(() => setDrawer(null))}
+          timeControl={prefs.timeControl} setTimeControl={(tc) => setPrefs({ timeControl: tc })} />}
+        {shown === "engines" && <EnginesPanel catalog={catalog} onChange={(engines) => setCatalog({ ...catalog, engines })} onError={fail} />}
+        {shown === "tournaments" && <TournamentPanel catalog={catalog} onError={fail} onWatch={() => { setWatching(true); setDrawer(null); }} />}
+        {shown === "learn" && <LearnPanel onPuzzle={startPuzzle} onTrainer={startTrainer} onEndgame={startEndgame} teacher={prefs.teacher} setTeacher={(v) => setPrefs({ teacher: v })} onError={fail}
+          onOpenGame={async (id, ply) => {
+            try {
+              await api.storedOpen(id);
+              setView(await api.goto(ply));
+              setAnalysis(null); setReview(null); setLearn(null); setPaused(true); setDrawer(null);
+            } catch (e) { fail(e); }
+          }} />}
+        {shown === "database" && <>
+          <GamesBrowser boards={catalog.boards} onError={fail} onOpened={(v) => { setView(v); setAnalysis(null); setReview(null); setLearn(null); setPaused(true); setDrawer(null); }} />
+          <hr className="divider" />
+          <StatsPanel admin={!!license?.admin} onError={fail} />
+        </>}
+        {shown === "lan" && <LanPanel catalog={catalog} view={view} timeControl={prefs.timeControl} setTimeControl={(tc) => setPrefs({ timeControl: tc })}
+          name={prefs.lanName} setName={(n) => setPrefs({ lanName: n })} onError={fail} />}
+        {shown === "mods" && <ModsHub catalog={catalog} setCatalog={setCatalog} onError={fail} toast={toast} />}
+        {shown === "themes" && <Appearance themes={themes} sets={sets} prefs={prefs} setPrefs={setPrefs} />}
+        {shown === "settings" && (
+          <SettingsPanel themes={themes} sets={sets} prefs={prefs} setPrefs={setPrefs} license={license} setLicense={setLicense} onError={fail}
+            onUpdate={setUpdate} focus={settingsFocus} onReplayTour={() => { localStorage.removeItem(TOUR_KEY); startTour(); }} />
+        )}
+      </Drawer>
+
+      <Toasts items={toasts} onClose={closeToast} />
+
+      {welcome && (
+        <Welcome boards={catalog.boards} show={prefs.welcome} setShow={(v) => setPrefs({ welcome: v })} onClose={() => setWelcome(false)}
+          onQuick={async () => {
+            setWelcome(false);
+            await newGame("standard", [{ human: true, engine: null }, { human: false, engine: newSpec({ elo: 1500 }) }]);
+          }}
+          onContinue={async () => {
+            setWelcome(false);
+            if (await act(api.continueLast())) { setAnalysis(null); setReview(null); setPaused(true); }
+          }} />
+      )}
+
+      {tour && <Tutorial onDone={() => setTour(false)} />}
+
+      {license?.pendingKey && (
+        <Modal labelledBy="lic-title">
+          <p className="eyebrow">{t("license.eyebrow")}</p>
+          <h2 id="lic-title">{t("license.title")}</h2>
+          <p>{t("license.body")}</p>
+          <code className="key">{license.pendingKey}</code>
+          <p className="hint">{t("license.honest")}</p>
+          <button className="btn primary" onClick={async () => {
+            await navigator.clipboard.writeText(license.pendingKey!).catch(() => undefined);
+            await api.licenseAck();
+            setLicense({ ...license, pendingKey: null });
+          }}>{t("license.ack")}</button>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function statusText(view: GameView, thinking: boolean, paused: boolean, godAllowed: boolean): string {
+  const o = view.outcome;
+  const team = view.teams[view.side];
+  const seat = view.seats[view.side];
+  let text: string;
+  const tn = teamName(team?.name ?? "");
+  if (o.type === "win") text = t("status.wins", { team: teamName(view.teams[o.team].name), reason: reasonText(o.reason) });
+  else if (o.type === "draw") text = t("status.draw", { reason: reasonText(o.reason) });
+  else if (seat?.human) text = t("status.youToMove", { team: tn });
+  else if (seat?.remote) text = t("status.waitingFor", { name: seat.remote });
+  else if (thinking) text = t("status.thinking", { name: seat?.engine ? engineName(seat.engine) : tn });
+  else if (paused) text = godAllowed ? t("status.pausedGod", { team: tn }) : t("status.paused");
+  else text = t("status.toMove", { team: tn });
+  const out = view.teams.filter((_, i) => !view.alive[i]).map((x) => teamName(x.name));
+  return out.length ? t("status.out", { text, teams: out.join(", ") }) : text;
+}

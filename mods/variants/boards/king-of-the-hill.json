@@ -1,0 +1,41 @@
+{
+  "id": "king-of-the-hill",
+  "name": "King of the Hill",
+  "description": "Standard chess, plus: a king that reaches d4, e4, d5 or e5 wins at once. Internal engine only.",
+  "width": 8,
+  "height": 8,
+  "teams": [
+    {
+      "name": "White",
+      "color": "#f4f1e8",
+      "forward": "north"
+    },
+    {
+      "name": "Black",
+      "color": "#23232b",
+      "forward": "south"
+    }
+  ],
+  "layout": [
+    "R1 N1 B1 Q1 K1 B1 N1 R1",
+    "P1 P1 P1 P1 P1 P1 P1 P1",
+    ". . . . . . . .",
+    ". . . . . . . .",
+    ". . . . . . . .",
+    ". . . . . . . .",
+    "P0 P0 P0 P0 P0 P0 P0 P0",
+    "R0 N0 B0 Q0 K0 B0 N0 R0"
+  ],
+  "promotionTo": [
+    "queen",
+    "rook",
+    "bishop",
+    "knight"
+  ],
+  "goalSquares": [
+    "d4",
+    "e4",
+    "d5",
+    "e5"
+  ]
+}

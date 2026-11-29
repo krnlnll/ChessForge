@@ -1,0 +1,301 @@
+// Typed wrappers over the Rust commands. The UI never decides legality.
+import { invoke } from "@tauri-apps/api/core";
+
+export type Style =
+  | "default" | "aggressive" | "defensive" | "human" | "unpredictable"
+  | "endgame" | "magnus" | "fischer" | "kasparov" | "capablanca" | "romantic" | "positional";
+
+export type Backend = { type: "internal" } | { type: "uci"; path: string };
+
+export interface EngineSpec {
+  id: string;
+  name: string;
+  backend: Backend;
+  style: Style;
+  chaos: number;
+  elo?: number | null;
+  depth?: number | null;
+  nodes?: number | null;
+  moveTimeMs: number;
+  useBook: boolean;
+  resign: boolean;
+  resignBelowCp: number;
+}
+
+export interface Seat { human: boolean; engine?: EngineSpec | null; /** LAN opponent's name (set by the core only). */ remote?: string | null }
+
+export interface RatingPoint { ts: number; rating: number; opponent: string; opponentElo: number; score: number }
+export interface MyRating { rating: number | null; games: number; provisional: boolean; performance20: number | null; history: RatingPoint[]; unrated: number; wins: number; draws: number; losses: number }
+export interface PhaseStat { phase: string; moves: number; avgLoss: number; errors: number; per10: number }
+export interface WeakExample { gameId: number; ply: number; kind: string; san: string; bestSan: string; class: MoveClass; loss: number }
+export interface Weakness { reviewed: number; pending: number; phases: PhaseStat[]; missedTactics: number; hungPieces: number; examples: WeakExample[]; time: { games: number; lowMoves: number; lowPer10: number; normalMoves: number; normalPer10: number } | null; worst: string | null }
+
+export interface ChatMsg { team: number | null; name: string; text: string; quick: string | null; ts: number }
+
+export interface LanStatus { state: "off" | "hosting" | "joining" | "connected"; addresses: string[]; port: number; peer: string | null; host: boolean; team: number | null; error: string | null; spectator: boolean; watchers: number; offer: { kind: "draw" | "takeback"; mine: boolean } | null }
+
+export type Outcome =
+  | { type: "ongoing" }
+  | { type: "win"; team: number; reason: string }
+  | { type: "draw"; reason: string };
+
+export interface TeamView { name: string; color: string }
+export interface CellView { piece: string; team: number; frozen: boolean }
+export interface LegalView { uci: string; from: number; to: number; promo: string | null; san: string }
+export interface HistView { san: string; uci: string; team: number }
+export interface LastMove { from: number; to: number; relocations: [number, number][] }
+
+export type DelayKind = "none" | "simple" | "bronstein";
+export interface TimeControl { initialMs: number; incrementMs: number; delayMs: number; delayKind: DelayKind }
+export interface ClockView { tc: TimeControl; remaining: number[]; running: number | null; paused: boolean }
+
+export interface GameView {
+  boardId: string;
+  boardName: string;
+  width: number;
+  height: number;
+  active: boolean[];
+  teams: TeamView[];
+  cells: (CellView | null)[];
+  side: number;
+  alive: boolean[];
+  legal: LegalView[];
+  history: HistView[];
+  cursor: number;
+  outcome: Outcome;
+  last: LastMove | null;
+  check: number[];
+  fen: string | null;
+  standard: boolean;
+  notice: string | null;
+  seats: Seat[];
+  godLock: boolean;
+  gen: number;
+  hash: string;
+  fullmove: number;
+  clock: ClockView | null;
+  hands: { piece: string; count: number }[][];
+  checks: [number[], number] | null;
+  goal: number[];
+  variant: string[];
+}
+
+/** `LegalView.from` of a drop from the hand (Crazyhouse). */
+export const DROP = 254;
+
+export interface PieceView {
+  id: string; name: string; symbol: string; svg: string | null; value: number;
+  royal: boolean; castlePartner: boolean; effect: string; description: string | null;
+}
+export interface SetupPiece { piece: string; team: number }
+export interface SetupDesc { cells: (SetupPiece | null)[]; side: number; castling: number[]; ep: number | null; active: boolean[]; pieces: string[] }
+export interface SetupCheck { error: string | null; fen: string | null; legal: number; outcome: Outcome | null; castleCandidates: number[] }
+export interface BoardView {
+  id: string; name: string; description: string | null; width: number; height: number;
+  teams: TeamView[]; standard: boolean; captureRoyal: boolean; source: string;
+}
+export interface ThemeDesc { id: string; name: string; layer: "background" | "buttons" | "board"; vars: Record<string, string>; source: string }
+export interface StyleInfo { id: Style; label: string; description: string; inspiredBy: boolean }
+export interface ModInfo { id: string; name: string; version: string; author: string; description: string; path: string; content: string[]; errors: string[] }
+
+export interface PieceSetDesc { id: string; name: string; description: string; svgs: Record<string, string>; source: string }
+
+export interface CatalogView {
+  pieces: PieceView[];
+  pieceSets: PieceSetDesc[];
+  boards: BoardView[];
+  engines: EngineSpec[];
+  presets: EngineSpec[];
+  themes: ThemeDesc[];
+  styles: StyleInfo[];
+  personalities: Persona[];
+  mods: ModInfo[];
+  variantNotice: string;
+  userModsDir: string;
+}
+
+export interface RankedMove { uci: string; score: number }
+export interface Decision {
+  uci: string; score: number; bestScore: number; mate: boolean; ranked: RankedMove[]; pv: string[];
+  depth: number; nodes: number; millis: number; resign: boolean; engine: string; note: string;
+}
+export interface EngineMoveResult { view: GameView; decision: Decision | null; applied: boolean; banter: RtLine[] }
+
+/** A roundtable personality (from mods): name per language, sanitized SVG avatar. */
+export interface Persona { id: string; name: Record<string, string>; style: Style; elo: number | null; avatar: string; source: string }
+/** One roundtable line, built from engine data (kind "divider" is UI-only). */
+export interface RtLine { persona: string; name: string; kind: string; text: string; uci: string | null; san: string | null; eval: number | null; llm: boolean }
+
+export interface AnaMove { uci: string; san: string; from: number; to: number; score: number }
+export interface AnalysisView {
+  hash: string; side: number; ranked: AnaMove[]; pv: AnaMove[]; score: number; team0Score: number;
+  mate: boolean; depth: number; nodes: number; millis: number; engine: string;
+}
+
+export type MoveClass = "brilliant" | "good" | "inaccuracy" | "mistake" | "blunder" | "miss";
+/** Why a move was imperfect, from the engine's real lines (SAN). */
+export interface Explanation { kind: "allowsMate" | "dropsPiece" | "missedMate" | "missedWin" | "better"; piece: string | null; line: string[]; bestLine: string[] }
+export interface MoveReview { ply: number; uci: string; san: string; team: number; bestUci: string; bestSan: string; class: MoveClass; loss: number; why: Explanation | null }
+export interface Review { key: string; evals: number[]; moves: MoveReview[]; msPerPosition: number }
+
+export interface Puzzle {
+  id: number; gameId: number; boardId: string; fen: string; solution: string; solutionSan: string; played: string; playedSan: string;
+  bestScore: number; class: string; side: number; solved: boolean; attempts: number;
+}
+export interface PuzzleAttempt { correct: boolean; solution: string; solutionSan: string }
+export interface TrainerMove { view: GameView; inBook: boolean; known: [string, number, number][] }
+export interface Note { key: string; params: Record<string, string> }
+export interface EndgameHint { tip: Note; boxCells: number[]; keyCells: number[]; bestSan: string; mateIn: number | null }
+
+export interface PatternJson { kind?: "leaper" | "rider"; offsets: [number, number][]; symmetry?: string; mode?: "both" | "move" | "capture"; jumps?: boolean }
+export interface PieceDescJson { id: string; name: string; symbol: string; value: number; royal?: boolean; onCapture?: string; moves: PatternJson[]; art?: string }
+export interface BoardDescJson {
+  id: string; name: string; description: string; width: number; height: number;
+  teams: { name: string; color: string; forward: string }[]; layout: string[]; legend: Record<string, string>;
+  royalRule: string; promotionRank: number | null; promotionTo: string[];
+}
+export interface Reach { dx: number; dy: number; moves: boolean; captures: boolean }
+
+export interface Opening { eco: string; name: string }
+export interface OpeningInfo { current: Opening | null; moves: { uci: string; san: string; opening: Opening | null; games: number; wins: number; draws: number; losses: number }[] }
+export interface PgnSummary { index: number; white: string; black: string; event: string; date: string; result: string; plies: number; error: string | null }
+export interface GameRow { id: number; ts: number; boardId: string; result: string; seats: string; plies: number; eco: string; opening: string }
+export interface GameFilter { text: string | null; result: string | null; boardId: string | null; fromTs: number | null; toTs: number | null; limit: number }
+export interface Frames { width: number; height: number; active: boolean[]; teams: TeamView[]; frames: (CellView | null)[][]; last: ([number, number] | null)[] }
+
+export interface WelcomeInfo {
+  last: { boardId: string; plies: number; seats: Seat[]; ts: number } | null;
+  games: number; wins: number; draws: number; losses: number; puzzles: number; puzzlesSolved: number;
+  topEngine: [string, number] | null; storedGames: number;
+}
+
+export interface StatRow { key: string; boardId: string; games: number; wins: number; draws: number; losses: number }
+export interface RecentGame { id: number; ts: number; boardId: string; result: string; seats: string; plies: number }
+export interface Stats {
+  storedGames: number; totalGames: number; bookEntries: number; engines: StatRow[]; openings: StatRow[];
+  recent: RecentGame[]; dbBytes: number; pruneCap: number;
+}
+export interface BookMove { uci: string; games: number; wins: number; draws: number; losses: number }
+
+export type Format = "roundRobin" | "knockout" | "swiss" | "gauntlet";
+export interface RatingRow { name: string; rating: number; games: number; history: number[] }
+
+export interface Standing { name: string; played: number; wins: number; draws: number; losses: number; points: number }
+export interface GameSummary { round: string; white: string; black: string; result: string; reason: string; plies: number; pgnFile: string }
+export interface TournamentState {
+  running: boolean; name: string; format: Format | null; boardId: string; byes: string[];
+  standings: Standing[]; games: GameSummary[]; current: string | null; totalGames: number;
+  winner: string | null; error: string | null; outDir: string;
+}
+export interface TournamentConfig {
+  name: string; boardId: string; format: Format; entrants: EngineSpec[];
+  gamesPerPair: number; maxPlies: number; rounds: number | null;
+}
+export interface EngineProbe { name: string; options: string[]; supportsElo: boolean; supportsSkill: boolean }
+export interface LicenseStatus { pendingKey: string | null; admin: boolean }
+
+export const api = {
+  catalog: () => invoke<CatalogView>("get_catalog"),
+  state: () => invoke<GameView>("get_state"),
+  newGame: (boardId: string, seats: Seat[], timeControl: TimeControl | null = null) => invoke<GameView>("new_game", { boardId, seats, timeControl }),
+  setClockRunning: (running: boolean) => invoke<GameView>("set_clock_running", { running }),
+  timePresets: () => invoke<[string, TimeControl][]>("time_presets"),
+  reviewGame: (msPerPosition: number) => invoke<Review>("review_game", { msPerPosition }),
+  cachedReview: (msPerPosition: number) => invoke<Review | null>("cached_review", { msPerPosition }),
+  rematch: (random: boolean) => invoke<GameView>("rematch", { random }),
+  premoveTargets: (team: number) => invoke<LegalView[]>("premove_targets", { team }),
+  leaderboard: () => invoke<RatingRow[]>("leaderboard"),
+  piecePreview: (piece: PieceDescJson) => invoke<Reach[]>("piece_preview", { piece }),
+  boardValidate: (board: BoardDescJson, extra: PieceDescJson[]) => invoke<void>("board_validate", { board, extra }),
+  modSave: (draft: { id: string; name: string; author: string; description: string; pieces: { desc: PieceDescJson; svg: string | null }[]; boards: BoardDescJson[] }) => invoke<CatalogView>("mod_save", { draft }),
+  modExport: (modPath: string, out: string) => invoke<void>("mod_export", { modPath, out }),
+  modImport: (zip: string, overwrite: boolean) => invoke<CatalogView>("mod_import", { zip, overwrite }),
+  readSvg: (path: string) => invoke<string>("read_svg", { path }),
+  pgnRead: (path: string) => invoke<PgnSummary[]>("pgn_read", { path }),
+  pgnOpen: (path: string, index: number) => invoke<GameView>("pgn_open", { path, index }),
+  pgnImportDb: (path: string) => invoke<{ imported: number; failed: number }>("pgn_import_db", { path }),
+  gamesSearch: (filter: GameFilter) => invoke<GameRow[]>("games_search", { filter }),
+  storedOpen: (id: number) => invoke<GameView>("stored_open", { id }),
+  openingInfo: () => invoke<OpeningInfo>("opening_info"),
+  gameFrames: () => invoke<Frames>("game_frames"),
+  saveBytes: (path: string, data: Uint8Array) => invoke<void>("save_bytes", { path, data: Array.from(data) }),
+  backupCreate: (path: string) => invoke<void>("backup_create", { path }),
+  backupRestore: (path: string) => invoke<void>("backup_restore", { path }),
+  welcomeInfo: () => invoke<WelcomeInfo>("welcome_info"),
+  continueLast: () => invoke<GameView>("continue_last"),
+  puzzlesScan: () => invoke<{ scanned: number; added: number }>("puzzles_scan"),
+  puzzlesList: () => invoke<Puzzle[]>("puzzles_list"),
+  puzzleLoad: (id: number) => invoke<GameView>("puzzle_load", { id }),
+  puzzleAttempt: (id: number, uci: string) => invoke<{ attempt: PuzzleAttempt; view: GameView }>("puzzle_attempt", { id, uci }),
+  trainerStart: (team: number) => invoke<GameView>("trainer_start", { team }),
+  trainerMove: (uci: string) => invoke<TrainerMove>("trainer_move", { uci }),
+  trainerReply: () => invoke<{ view: GameView; outOfBook: boolean }>("trainer_reply"),
+  explainPly: (ply: number) => invoke<Note[]>("explain_ply", { ply }),
+  endgameStart: (kind: string, index: number) => invoke<GameView>("endgame_start", { kind, index }),
+  endgameHint: (kind: string) => invoke<EndgameHint>("endgame_hint", { kind }),
+  setupOf: (boardId: string, which: "current" | "start" | "empty") => invoke<SetupDesc>("setup_of", { boardId, which }),
+  setupFromFen: (boardId: string, fen: string) => invoke<SetupDesc>("setup_from_fen", { boardId, fen }),
+  setupCheck: (boardId: string, setup: SetupDesc) => invoke<SetupCheck>("setup_check", { boardId, setup }),
+  setupStart: (boardId: string, setup: SetupDesc, seats: Seat[], timeControl: TimeControl | null) => invoke<GameView>("setup_start", { boardId, setup, seats, timeControl }),
+  setSeats: (seats: Seat[]) => invoke<GameView>("set_seats", { seats }),
+  play: (uci: string, godOverride = false) => invoke<GameView>("play_move", { uci, godOverride }),
+  engineMove: () => invoke<EngineMoveResult>("engine_move"),
+  stop: () => invoke<GameView>("stop_engine"),
+  goto: (ply: number) => invoke<GameView>("goto_ply", { ply }),
+  resign: (team: number) => invoke<GameView>("resign", { team }),
+  setGodLock: (locked: boolean) => invoke<GameView>("set_god_lock", { locked }),
+  analyze: (engineId: string | null, moveTimeMs: number) => invoke<AnalysisView>("analyze", { engineId, moveTimeMs }),
+  exportPgn: () => invoke<string>("export_pgn"),
+  saveEngine: (spec: EngineSpec) => invoke<EngineSpec[]>("save_engine", { spec }),
+  deleteEngine: (id: string) => invoke<EngineSpec[]>("delete_engine", { id }),
+  testEngine: (path: string) => invoke<EngineProbe>("test_engine", { path }),
+  stats: () => invoke<Stats>("get_stats"),
+  bookHere: () => invoke<BookMove[]>("book_here"),
+  storedPgn: (id: number) => invoke<string | null>("stored_game_pgn", { id }),
+  tournamentStart: (config: TournamentConfig) => invoke<TournamentState>("tournament_start", { config }),
+  tournamentStatus: () => invoke<TournamentState>("tournament_status"),
+  tournamentStop: () => invoke<void>("tournament_stop"),
+  licenseStatus: () => invoke<LicenseStatus>("license_status"),
+  licenseAck: () => invoke<void>("license_ack"),
+  adminLogin: (key: string) => invoke<boolean>("admin_login", { key }),
+  adminResetLearning: () => invoke<Stats>("admin_reset_learning"),
+  reloadMods: () => invoke<CatalogView>("reload_mods"),
+  settingsGet: () => invoke<Record<string, string>>("settings_get"),
+  settingsSet: (key: string, value: string) => invoke<void>("settings_set", { key, value }),
+  roundtableCouncil: (voices: string[], msEach: number) => invoke<RtLine[]>("roundtable_council", { voices, msEach }),
+  roundtableStop: () => invoke<void>("roundtable_stop"),
+  profileRating: () => invoke<MyRating>("profile_rating"),
+  profileWeakness: () => invoke<Weakness>("profile_weakness"),
+  profileAnalyze: (maxGames: number) => invoke<Weakness>("profile_analyze", { maxGames }),
+  chatList: () => invoke<ChatMsg[]>("chat_list"),
+  chatSend: (team: number | null, name: string, text: string, quick: string | null) => invoke<ChatMsg[]>("chat_send", { team, name, text, quick }),
+  lanStatus: () => invoke<LanStatus>("lan_status"),
+  lanHost: (boardId: string, team: number | null, name: string, port: number, timeControl: TimeControl | null) => invoke<LanStatus>("lan_host", { boardId, team, name, port, timeControl }),
+  lanJoin: (address: string, name: string, watch = false) => invoke<LanStatus>("lan_join", { address, name, watch }),
+  lanOffer: (kind: "draw" | "takeback") => invoke<GameView>("lan_offer", { kind }),
+  lanAnswer: (accept: boolean) => invoke<GameView>("lan_answer", { accept }),
+  lanLeave: () => invoke<LanStatus>("lan_leave"),
+  version: () => invoke<string>("app_version"),
+};
+
+export function newSpec(partial: Partial<EngineSpec> = {}): EngineSpec {
+  return {
+    id: "internal", name: "ChessForge Internal", backend: { type: "internal" }, style: "default", chaos: 0,
+    elo: null, depth: null, nodes: null, moveTimeMs: 800, useBook: false, resign: false, resignBelowCp: -800,
+    ...partial,
+  };
+}
+
+/** Human-readable error from a rejected invoke. */
+export function errText(e: unknown): string {
+  return typeof e === "string" ? e : e instanceof Error ? e.message : JSON.stringify(e);
+}
+
+export function scoreText(cp: number, mate: boolean): string {
+  if (mate || Math.abs(cp) >= 29000) {
+    const n = 30000 - Math.abs(cp);
+    return `${cp > 0 ? "" : "-"}M${Math.max(1, Math.ceil(n / 2))}`;
+  }
+  const v = cp / 100;
+  return `${v > 0 ? "+" : ""}${v.toFixed(2)}`;
+}

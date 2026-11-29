@@ -1,0 +1,21 @@
+# Credits
+
+Everything not listed here (UI, logo mark, the six built-in piece sets, the
+Kawaii / Samurai / Steampunk piece-set mods, the example mod art, the synthesised
+move sounds) is original work made for ChessForge.
+
+| asset | source | license | how it is used |
+|---|---|---|---|
+| Inter (variable) | Google Fonts, via npm `@fontsource-variable/inter` | SIL Open Font License 1.1 | UI font, bundled offline |
+| Space Grotesk (variable) | Google Fonts, via npm `@fontsource-variable/space-grotesk` | SIL Open Font License 1.1 | display/heading font, bundled offline |
+| Lucide icons | npm `lucide-react` (https://lucide.dev) | ISC | rail, top bar and button icons |
+| `zip` crate | crates.io `zip` 9.x | MIT | mod export / import as .zip |
+| `flate2`, `miniz_oxide`, `zlib-rs` (deflate for `zip`) | crates.io | MIT OR Apache-2.0 / MIT OR Zlib OR Apache-2.0 / Zlib | compression inside .zip files |
+| ECO opening names | lichess-org/chess-openings (`a.tsv`–`e.tsv`, 3 865 lines, ~395 KB) — https://github.com/lichess-org/chess-openings | CC0-1.0 (public domain; text in `src-tauri/src/core/eco-COPYING.txt`) | bundled as `src-tauri/src/core/eco.tsv`, matched locally by position |
+| `gifenc` | npm `gifenc` 1.0.3 | MIT | animated GIF export |
+
+Fonts are packaged into the app, so it never contacts Google Fonts at runtime.
+The OFL allows bundling and redistribution, including in commercial software, as
+long as the fonts are not sold on their own.
+
+No chess.com, lichess or other third-party piece sets, logos or sprites are used.

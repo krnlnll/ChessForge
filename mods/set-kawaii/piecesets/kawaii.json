@@ -1,0 +1,13 @@
+{
+  "id": "kawaii",
+  "name": "Kawaii",
+  "description": "Round pastel pieces with smiling faces: a unicorn knight, a princess queen and a prince king.",
+  "art": {
+    "pawn": "art/pawn.svg",
+    "rook": "art/rook.svg",
+    "bishop": "art/bishop.svg",
+    "knight": "art/knight.svg",
+    "queen": "art/queen.svg",
+    "king": "art/king.svg"
+  }
+}

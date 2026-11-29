@@ -1,0 +1,78 @@
+{
+  "id": "bastion",
+  "name": {
+    "en": "Bastion",
+    "es": "Bastión"
+  },
+  "style": "defensive",
+  "elo": 1750,
+  "avatar": "avatars/bastion.svg",
+  "phrases": {
+    "en": {
+      "open": [
+        "{san}. Safety first ({eval}).",
+        "I would play {san} and keep the king tucked in. {reply} changes nothing."
+      ],
+      "agree": [
+        "{san}, yes. {other} keeps the doors locked too."
+      ],
+      "disagree": [
+        "{otherSan} leaves holes, {other}. {san} is safer ({eval})."
+      ],
+      "retort": [
+        "{otherSan}? {otherEval} for me, {other}. {san} gives {eval} and no counterplay."
+      ],
+      "mate": [
+        "{san}, and mate. Even a fortress needs a door."
+      ],
+      "winning": [
+        "{eval}. Now we close every door and convert."
+      ],
+      "losing": [
+        "{eval}. Time to build walls."
+      ],
+      "move": [
+        "{san}. Nothing gets through."
+      ],
+      "expected": [
+        "{san}, as expected, {other}. I am ready for it."
+      ],
+      "surprised": [
+        "{san}... unexpected, {other}. Checking the defences."
+      ]
+    },
+    "es": {
+      "open": [
+        "{san}. Primero la seguridad ({eval}).",
+        "Yo jugaría {san} y mantendría al rey bien guardado. {reply} no cambia nada."
+      ],
+      "agree": [
+        "{san}, sí. {other} también cierra las puertas."
+      ],
+      "disagree": [
+        "{otherSan} deja agujeros, {other}. {san} es más seguro ({eval})."
+      ],
+      "retort": [
+        "¿{otherSan}? Para mí {otherEval}, {other}. {san} da {eval} y nada de contrajuego."
+      ],
+      "mate": [
+        "{san}, y mate. Hasta una fortaleza necesita una puerta."
+      ],
+      "winning": [
+        "{eval}. Ahora cerramos todas las puertas y convertimos."
+      ],
+      "losing": [
+        "{eval}. Hora de levantar murallas."
+      ],
+      "move": [
+        "{san}. Aquí no pasa nadie."
+      ],
+      "expected": [
+        "{san}, lo esperado, {other}. Estoy listo."
+      ],
+      "surprised": [
+        "{san}... inesperado, {other}. Reviso las defensas."
+      ]
+    }
+  }
+}

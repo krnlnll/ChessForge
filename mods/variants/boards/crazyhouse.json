@@ -1,0 +1,37 @@
+{
+  "id": "crazyhouse",
+  "name": "Crazyhouse",
+  "description": "Captured pieces change sides and go to your hand; on your turn you may drop one onto any empty square instead of moving (pawns not on the first or last rank). Promoted pieces return to the hand as pawns. Internal engine only.",
+  "width": 8,
+  "height": 8,
+  "teams": [
+    {
+      "name": "White",
+      "color": "#f4f1e8",
+      "forward": "north"
+    },
+    {
+      "name": "Black",
+      "color": "#23232b",
+      "forward": "south"
+    }
+  ],
+  "layout": [
+    "R1 N1 B1 Q1 K1 B1 N1 R1",
+    "P1 P1 P1 P1 P1 P1 P1 P1",
+    ". . . . . . . .",
+    ". . . . . . . .",
+    ". . . . . . . .",
+    ". . . . . . . .",
+    "P0 P0 P0 P0 P0 P0 P0 P0",
+    "R0 N0 B0 Q0 K0 B0 N0 R0"
+  ],
+  "promotionTo": [
+    "queen",
+    "rook",
+    "bishop",
+    "knight"
+  ],
+  "drops": true,
+  "fiftyMoveRule": false
+}

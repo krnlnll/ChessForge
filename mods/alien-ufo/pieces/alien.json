@@ -1,0 +1,11 @@
+{
+  "id": "alien",
+  "name": "Alien",
+  "symbol": "A",
+  "art": "art/alien.svg",
+  "value": 260,
+  "description": "Leaps exactly 3 squares diagonally, jumping over anything in between, and captures on landing.",
+  "moves": [
+    { "kind": "leaper", "offsets": [[3, 3]], "symmetry": "all", "jumps": true }
+  ]
+}

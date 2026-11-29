@@ -1,0 +1,8 @@
+{
+  "id": "four-player",
+  "name": "4-player 1v1v1v1 board",
+  "version": "1.0.0",
+  "author": "ChessForge",
+  "description": "A 14x14 cross-shaped free-for-all board for four teams. Capturing a team's king eliminates it; last team standing wins.",
+  "boards": ["boards/ffa4.json"]
+}

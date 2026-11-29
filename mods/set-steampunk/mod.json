@@ -1,0 +1,10 @@
+{
+  "id": "set-steampunk",
+  "name": "Steampunk piece set",
+  "version": "1.0.0",
+  "author": "ChessForge",
+  "description": "Illustrated piece art (original, made for ChessForge): Copper gears, rivets and pipes on cream and black pieces. Art only — rules do not change.",
+  "pieceSets": [
+    "piecesets/steampunk.json"
+  ]
+}

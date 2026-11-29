@@ -1,0 +1,14 @@
+{
+  "id": "roundtable",
+  "name": "Roundtable voices",
+  "version": "1.0.0",
+  "author": "ChessForge",
+  "description": "Five original engine personalities for the roundtable and live banter: avatars and phrase banks (English and Spanish). Lines are filled from real engine data; no language model.",
+  "personalities": [
+    "personalities/blaze.json",
+    "personalities/sage.json",
+    "personalities/bastion.json",
+    "personalities/troubadour.json",
+    "personalities/professor.json"
+  ]
+}

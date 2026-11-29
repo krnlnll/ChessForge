@@ -1,0 +1,96 @@
+{
+  "id": "blaze",
+  "name": {
+    "en": "Blaze",
+    "es": "Brasa"
+  },
+  "style": "aggressive",
+  "elo": 1900,
+  "avatar": "avatars/blaze.svg",
+  "phrases": {
+    "en": {
+      "open": [
+        "{san}! I want the initiative — {eval} and climbing.",
+        "Attack first, ask later: {san} ({eval}).",
+        "{san}, and if {reply}, the fireworks start."
+      ],
+      "agree": [
+        "{other} is right for once: {san}. Let's go.",
+        "{san}, agreed. Even {other} smells blood."
+      ],
+      "disagree": [
+        "{otherSan}? Too timid, {other}. {san} hits harder ({eval}).",
+        "Forget {otherSan}. {san} and we attack ({eval})."
+      ],
+      "retort": [
+        "{otherSan} is only {otherEval} by my count, {other}. {san} gives {eval}.",
+        "Numbers don't lie, {other}: {otherSan} {otherEval}, {san} {eval}."
+      ],
+      "mate": [
+        "{san} — and mate is coming. Lights out!"
+      ],
+      "winning": [
+        "{eval}. Pack it up, this is over.",
+        "Up {eval}. Someone call the referee."
+      ],
+      "losing": [
+        "{eval}... fine, I overdid it. Still swinging.",
+        "Ouch, {eval}. Even I know when it hurts."
+      ],
+      "move": [
+        "{san}! Keep the pressure on.",
+        "{san}. Feel the heat? ({eval})"
+      ],
+      "expected": [
+        "{san}, exactly as I planned, {other}.",
+        "Saw {san} coming a mile away."
+      ],
+      "surprised": [
+        "{san}? Bold, {other}. I'll still crush it.",
+        "Huh, {san}. Didn't see that one."
+      ]
+    },
+    "es": {
+      "open": [
+        "¡{san}! Quiero la iniciativa: {eval} y subiendo.",
+        "Primero ataco, después pregunto: {san} ({eval}).",
+        "{san}, y si {reply}, empiezan los fuegos artificiales."
+      ],
+      "agree": [
+        "Por una vez {other} tiene razón: {san}. ¡Vamos!",
+        "{san}, de acuerdo. Hasta {other} huele sangre."
+      ],
+      "disagree": [
+        "¿{otherSan}? Muy tímido, {other}. {san} pega más fuerte ({eval}).",
+        "Olvídate de {otherSan}. {san} y al ataque ({eval})."
+      ],
+      "retort": [
+        "Para mí {otherSan} vale solo {otherEval}, {other}. {san} da {eval}.",
+        "Los números no mienten, {other}: {otherSan} {otherEval}, {san} {eval}."
+      ],
+      "mate": [
+        "{san}... y viene el mate. ¡Se apagan las luces!"
+      ],
+      "winning": [
+        "{eval}. Esto ya terminó.",
+        "Arriba por {eval}. Que alguien llame al árbitro."
+      ],
+      "losing": [
+        "{eval}... vale, me pasé. Sigo peleando.",
+        "Uf, {eval}. Hasta yo sé cuándo duele."
+      ],
+      "move": [
+        "¡{san}! Mantengo la presión.",
+        "{san}. ¿Sientes el calor? ({eval})"
+      ],
+      "expected": [
+        "{san}, tal como lo planeé, {other}.",
+        "Vi venir {san} desde lejos."
+      ],
+      "surprised": [
+        "¿{san}? Atrevido, {other}. Igual te aplasto.",
+        "Vaya, {san}. Esa no la vi."
+      ]
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "pieces": [
+    { "id": "pawn", "name": "Pawn", "symbol": "P", "value": 100, "role": "pawn", "promotes": true, "resetsFifty": true,
+      "moves": [
+        { "kind": "leaper", "offsets": [[0, 1]], "mode": "move" },
+        { "kind": "rider", "offsets": [[0, 1]], "mode": "move", "minSteps": 2, "maxSteps": 2, "fromRank": 1, "doubleStep": true },
+        { "kind": "leaper", "offsets": [[1, 1], [-1, 1]], "mode": "capture", "enPassant": true }
+      ] },
+    { "id": "knight", "name": "Knight", "symbol": "N", "value": 320, "role": "knight", "minor": true,
+      "moves": [{ "kind": "leaper", "offsets": [[1, 2]], "symmetry": "all" }] },
+    { "id": "bishop", "name": "Bishop", "symbol": "B", "value": 330, "role": "bishop", "minor": true,
+      "moves": [{ "kind": "rider", "offsets": [[1, 1]], "symmetry": "all" }] },
+    { "id": "rook", "name": "Rook", "symbol": "R", "value": 500, "role": "rook", "castlePartner": true,
+      "moves": [{ "kind": "rider", "offsets": [[0, 1]], "symmetry": "all" }] },
+    { "id": "queen", "name": "Queen", "symbol": "Q", "value": 900, "role": "queen",
+      "moves": [{ "kind": "rider", "offsets": [[0, 1], [1, 1]], "symmetry": "all" }] },
+    { "id": "king", "name": "King", "symbol": "K", "value": 0, "role": "king", "royal": true, "castles": true,
+      "moves": [{ "kind": "leaper", "offsets": [[0, 1], [1, 1]], "symmetry": "all" }] }
+  ],
+  "board": {
+    "id": "standard", "name": "Standard Chess", "width": 8, "height": 8,
+    "description": "Classic 8x8 chess. External UCI engines are available here.",
+    "teams": [
+      { "name": "White", "color": "#f4f1e8", "forward": "north" },
+      { "name": "Black", "color": "#23232b", "forward": "south" }
+    ],
+    "layout": [
+      "R1 N1 B1 Q1 K1 B1 N1 R1",
+      "P1 P1 P1 P1 P1 P1 P1 P1",
+      ". . . . . . . .",
+      ". . . . . . . .",
+      ". . . . . . . .",
+      ". . . . . . . .",
+      "P0 P0 P0 P0 P0 P0 P0 P0",
+      "R0 N0 B0 Q0 K0 B0 N0 R0"
+    ],
+    "promotionTo": ["queen", "rook", "bishop", "knight"]
+  }
+}

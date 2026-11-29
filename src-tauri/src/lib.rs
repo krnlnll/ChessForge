@@ -1,0 +1,125 @@
+pub mod app;
+pub mod backup;
+pub mod chat;
+pub mod clock;
+pub mod core;
+pub mod data;
+pub mod engines;
+pub mod lan;
+pub mod learn;
+pub mod modkit;
+pub mod mods;
+pub mod profile;
+pub mod review;
+pub mod llm;
+pub mod roundtable;
+pub mod tournament;
+
+use tauri::Manager;
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let data = app.path().app_data_dir()?;
+            let user_mods = data.join("mods");
+            // Bundled example mods, then the user's own mods folder.
+            let mut mod_dirs = Vec::new();
+            if let Ok(res) = app.path().resource_dir() {
+                mod_dirs.push(res.join("mods"));
+            }
+            #[cfg(debug_assertions)]
+            mod_dirs.push(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../mods"));
+            mod_dirs.push(user_mods.clone());
+            let inner = app::Inner::new(app::Paths { data, mod_dirs, user_mods }).map_err(|e| Box::<dyn std::error::Error>::from(e))?;
+            app.manage(app::AppState(std::sync::Arc::new(inner)));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            app::get_catalog,
+            app::get_state,
+            app::set_clock_running,
+            app::time_presets,
+            app::setup_of,
+            app::setup_from_fen,
+            app::setup_check,
+            app::setup_start,
+            app::review_game,
+            app::cached_review,
+            app::rematch,
+            app::premove_targets,
+            app::puzzles_scan,
+            app::puzzles_list,
+            app::puzzle_load,
+            app::puzzle_attempt,
+            app::trainer_start,
+            app::trainer_move,
+            app::trainer_reply,
+            app::trainer_known,
+            app::explain_ply,
+            app::endgame_start,
+            app::endgame_hint,
+            app::leaderboard,
+            app::piece_preview,
+            app::board_validate,
+            app::mod_save,
+            app::mod_export,
+            app::mod_import,
+            app::read_svg,
+            app::pgn_read,
+            app::pgn_open,
+            app::pgn_import_db,
+            app::games_search,
+            app::stored_open,
+            app::opening_info,
+            app::game_frames,
+            app::save_bytes,
+            app::backup_create,
+            app::backup_restore,
+            app::welcome_info,
+            app::continue_last,
+            app::roundtable_council,
+            app::roundtable_stop,
+            app::profile_rating,
+            app::profile_weakness,
+            app::profile_analyze,
+            app::chat_list,
+            app::chat_send,
+            app::lan_status,
+            app::lan_host,
+            app::lan_join,
+            app::lan_leave,
+            app::lan_offer,
+            app::lan_answer,
+            app::new_game,
+            app::set_seats,
+            app::play_move,
+            app::engine_move,
+            app::stop_engine,
+            app::goto_ply,
+            app::resign,
+            app::set_god_lock,
+            app::analyze,
+            app::export_pgn,
+            app::save_engine,
+            app::delete_engine,
+            app::test_engine,
+            app::get_stats,
+            app::book_here,
+            app::stored_game_pgn,
+            app::tournament_start,
+            app::tournament_status,
+            app::tournament_stop,
+            app::license_status,
+            app::license_ack,
+            app::admin_login,
+            app::admin_reset_learning,
+            app::reload_mods,
+            app::settings_get,
+            app::settings_set,
+            app::app_version,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running ChessForge");
+}

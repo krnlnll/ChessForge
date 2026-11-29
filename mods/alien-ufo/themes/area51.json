@@ -1,0 +1,11 @@
+{
+  "id": "area51",
+  "name": "Area 51 (board)",
+  "layer": "board",
+  "vars": {
+    "--sq-light": "#b9f3c9",
+    "--sq-dark": "#2f6b4f",
+    "--sq-border": "#0d2a1e",
+    "--coord": "#0d2a1e"
+  }
+}

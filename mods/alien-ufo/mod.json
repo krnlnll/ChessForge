@@ -1,0 +1,23 @@
+{
+  "id": "alien-ufo",
+  "name": "Alien + UFO pieces",
+  "version": "1.0.0",
+  "author": "ChessForge",
+  "description": "Two custom pieces, a board that uses them, an engine preset, a board theme and an example piece-art set. Pure data: no code.",
+  "pieces": [
+    "pieces/alien.json",
+    "pieces/ufo.json"
+  ],
+  "boards": [
+    "boards/alien-invasion.json"
+  ],
+  "engines": [
+    "engines/martian.json"
+  ],
+  "themes": [
+    "themes/area51.json"
+  ],
+  "pieceSets": [
+    "piecesets/saucer.json"
+  ]
+}

@@ -1,0 +1,78 @@
+{
+  "id": "professor",
+  "name": {
+    "en": "Professor",
+    "es": "Profesora"
+  },
+  "style": "default",
+  "elo": 2000,
+  "avatar": "avatars/professor.svg",
+  "phrases": {
+    "en": {
+      "open": [
+        "Engine choice: {san}, evaluation {eval}. Main reply: {reply}.",
+        "{san} ({eval}) is the most accurate move here."
+      ],
+      "agree": [
+        "Same conclusion as {other}: {san} ({eval})."
+      ],
+      "disagree": [
+        "My search prefers {san} ({eval}) over {other}'s {otherSan}."
+      ],
+      "retort": [
+        "For the record, {other}: {otherSan} evaluates at {otherEval}, {san} at {eval}."
+      ],
+      "mate": [
+        "{san} forces mate."
+      ],
+      "winning": [
+        "{eval}: the advantage should be decisive."
+      ],
+      "losing": [
+        "{eval}: objectively lost, so the defence must find tricks."
+      ],
+      "move": [
+        "{san}, evaluation {eval}."
+      ],
+      "expected": [
+        "{san} was the predicted reply, {other}."
+      ],
+      "surprised": [
+        "{san} was not in my main line, {other}."
+      ]
+    },
+    "es": {
+      "open": [
+        "Elección del motor: {san}, evaluación {eval}. Respuesta principal: {reply}.",
+        "{san} ({eval}) es la jugada más precisa aquí."
+      ],
+      "agree": [
+        "La misma conclusión que {other}: {san} ({eval})."
+      ],
+      "disagree": [
+        "Mi búsqueda prefiere {san} ({eval}) a {otherSan}, la de {other}."
+      ],
+      "retort": [
+        "Para que conste, {other}: {otherSan} se evalúa en {otherEval} y {san} en {eval}."
+      ],
+      "mate": [
+        "{san} fuerza el mate."
+      ],
+      "winning": [
+        "{eval}: la ventaja debería ser decisiva."
+      ],
+      "losing": [
+        "{eval}: objetivamente perdida, así que la defensa debe buscar trucos."
+      ],
+      "move": [
+        "{san}, evaluación {eval}."
+      ],
+      "expected": [
+        "{san} era la respuesta prevista, {other}."
+      ],
+      "surprised": [
+        "{san} no estaba en mi línea principal, {other}."
+      ]
+    }
+  }
+}

@@ -1,0 +1,609 @@
+//! Runtime mod loader. A mod is a folder with `mod.json` listing data files:
+//! pieces, boards, engine presets, themes and piece-art sets. Data mods need NO code. A broken
+//! mod is reported (not fatal) and skipped.
+use crate::core::descriptor::{BoardDesc, PieceDesc};
+use crate::core::rules::Rules;
+use crate::engines::EngineSpec;
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Manifest {
+    id: String,
+    name: String,
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    author: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    pieces: Vec<String>,
+    #[serde(default)]
+    boards: Vec<String>,
+    #[serde(default)]
+    engines: Vec<String>,
+    #[serde(default)]
+    themes: Vec<String>,
+    /// Roundtable / banter personalities (see roundtable.rs).
+    #[serde(default)]
+    personalities: Vec<String>,
+    #[serde(default)]
+    piece_sets: Vec<String>,
+}
+
+/// A piece-art set file: piece id -> SVG path inside the mod. Art only; it never
+/// changes rules. Pieces it does not list fall back to the default art.
+#[derive(Debug, Clone, Deserialize)]
+struct PieceSetFile {
+    id: String,
+    name: String,
+    #[serde(default)]
+    description: String,
+    art: HashMap<String, String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PieceSetDesc {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// piece id -> sanitized SVG markup
+    pub svgs: HashMap<String, String>,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemeDesc {
+    pub id: String,
+    pub name: String,
+    /// "background" | "buttons" | "board"
+    pub layer: String,
+    pub vars: HashMap<String, String>,
+    #[serde(default)]
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModInfo {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub author: String,
+    pub description: String,
+    pub path: String,
+    pub content: Vec<String>,
+    pub errors: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Catalog {
+    pub pieces: Vec<PieceDesc>,
+    /// (board, source mod id)
+    pub boards: Vec<(BoardDesc, String)>,
+    pub engines: Vec<EngineSpec>,
+    pub themes: Vec<ThemeDesc>,
+    pub piece_sets: Vec<PieceSetDesc>,
+    pub personalities: Vec<crate::roundtable::Persona>,
+    pub mods: Vec<ModInfo>,
+}
+
+/// Strip anything executable from mod SVG (trust boundary: mods are third-party
+/// files). The page CSP also blocks inline scripts; this is defence in depth.
+pub fn sanitize_svg(svg: &str) -> String {
+    static RE: OnceLock<[Regex; 5]> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        [
+            Regex::new(r"(?is)<\s*(?:script|foreignObject|iframe|object|embed)\b.*?(?:</\s*(?:script|foreignObject|iframe|object|embed)\s*>|/>)").expect("re"),
+            Regex::new(r#"(?i)\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)"#).expect("re"),
+            Regex::new(r#"(?i)(href|src)\s*=\s*("\s*(javascript|data|https?):[^"]*"|'\s*(javascript|data|https?):[^']*')"#).expect("re"),
+            Regex::new(r"(?is)<\?xml.*?\?>|<!DOCTYPE.*?>").expect("re"),
+            // Unclosed leftovers of dangerous tags.
+            Regex::new(r"(?i)</?\s*(?:script|foreignObject|iframe|object|embed)\b[^>]*>").expect("re"),
+        ]
+    });
+    let mut s = svg.to_string();
+    for r in re.iter() {
+        s = r.replace_all(&s, "").to_string();
+    }
+    s
+}
+
+fn read_json<T: serde::de::DeserializeOwned>(dir: &Path, rel: &str) -> Result<T, String> {
+    let p = dir.join(rel);
+    // Mod files must stay inside the mod folder.
+    if rel.contains("..") || Path::new(rel).is_absolute() {
+        return Err(format!("{}: path escapes the mod folder", rel));
+    }
+    let text = std::fs::read_to_string(&p).map_err(|e| format!("{}: {}", rel, e))?;
+    serde_json::from_str(&text).map_err(|e| format!("{}: {}", rel, e))
+}
+
+impl Catalog {
+    pub fn with_standard() -> Catalog {
+        let (pieces, board) = crate::core::standard_pack();
+        Catalog { pieces, boards: vec![(board, "core".into())], ..Default::default() }
+    }
+
+    /// Load every `<dir>/<mod>/mod.json` under each directory (later dirs may add more).
+    pub fn load(dirs: &[PathBuf]) -> Catalog {
+        let mut cat = Catalog::with_standard();
+        let mut seen_mods: Vec<String> = Vec::new();
+        for dir in dirs {
+            let Ok(entries) = std::fs::read_dir(dir) else { continue };
+            let mut folders: Vec<PathBuf> = entries.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.join("mod.json").is_file()).collect();
+            folders.sort();
+            for f in folders {
+                cat.load_mod(&f, &mut seen_mods);
+            }
+        }
+        cat
+    }
+
+    fn load_mod(&mut self, dir: &Path, seen: &mut Vec<String>) {
+        let m: Manifest = match read_json(dir, "mod.json") {
+            Ok(m) => m,
+            Err(e) => {
+                self.mods.push(ModInfo { id: dir.display().to_string(), name: "(unreadable mod)".into(), version: String::new(), author: String::new(), description: String::new(), path: dir.display().to_string(), content: vec![], errors: vec![e] });
+                return;
+            }
+        };
+        let mut info = ModInfo { id: m.id.clone(), name: m.name.clone(), version: m.version.clone(), author: m.author.clone(), description: m.description.clone(), path: dir.display().to_string(), content: vec![], errors: vec![] };
+        if seen.contains(&m.id) {
+            info.errors.push(format!("duplicate mod id '{}' (already loaded); skipped", m.id));
+            self.mods.push(info);
+            return;
+        }
+        seen.push(m.id.clone());
+        for rel in &m.pieces {
+            match read_json::<PieceDesc>(dir, rel) {
+                Ok(mut p) => {
+                    if self.pieces.iter().any(|x| x.id == p.id) {
+                        info.errors.push(format!("piece '{}' already exists; skipped", p.id));
+                        continue;
+                    }
+                    if let Some(art) = &p.art {
+                        if art.contains("..") {
+                            info.errors.push(format!("piece '{}': art path escapes mod folder", p.id));
+                        } else {
+                            match std::fs::read_to_string(dir.join(art)) {
+                                Ok(svg) => p.svg = Some(sanitize_svg(&svg)),
+                                Err(e) => info.errors.push(format!("piece '{}': art {}: {}", p.id, art, e)),
+                            }
+                        }
+                    } else if let Some(svg) = &p.svg {
+                        p.svg = Some(sanitize_svg(svg));
+                    }
+                    info.content.push(format!("piece: {}", p.name));
+                    self.pieces.push(p);
+                }
+                Err(e) => info.errors.push(e),
+            }
+        }
+        for rel in &m.boards {
+            match read_json::<BoardDesc>(dir, rel) {
+                Ok(b) => {
+                    if self.boards.iter().any(|(x, _)| x.id == b.id) {
+                        info.errors.push(format!("board '{}' already exists; skipped", b.id));
+                        continue;
+                    }
+                    // Validate now so a broken board never reaches a game.
+                    match Rules::compile(&b, &self.pieces) {
+                        Ok(_) => {
+                            info.content.push(format!("board: {}", b.name));
+                            self.boards.push((b, m.id.clone()));
+                        }
+                        Err(e) => info.errors.push(e),
+                    }
+                }
+                Err(e) => info.errors.push(e),
+            }
+        }
+        for rel in &m.engines {
+            match read_json::<EngineSpec>(dir, rel) {
+                Ok(mut e) => {
+                    e.id = format!("{}:{}", m.id, e.id);
+                    info.content.push(format!("engine preset: {}", e.name));
+                    self.engines.push(e);
+                }
+                Err(e) => info.errors.push(e),
+            }
+        }
+        for rel in &m.themes {
+            match read_json::<ThemeDesc>(dir, rel) {
+                Ok(mut t) => {
+                    if !["background", "buttons", "board"].contains(&t.layer.as_str()) {
+                        info.errors.push(format!("theme '{}': layer must be background, buttons or board", t.id));
+                        continue;
+                    }
+                    // Only CSS custom properties, and no url() to outside resources.
+                    t.vars.retain(|k, v| k.starts_with("--") && !v.to_ascii_lowercase().contains("url(") && !v.contains(';'));
+                    t.source = m.id.clone();
+                    info.content.push(format!("theme: {}", t.name));
+                    self.themes.push(t);
+                }
+                Err(e) => info.errors.push(e),
+            }
+        }
+        for rel in &m.piece_sets {
+            match read_json::<PieceSetFile>(dir, rel) {
+                Ok(f) => {
+                    let mut svgs = HashMap::new();
+                    for (piece, art) in &f.art {
+                        if art.contains("..") || Path::new(art).is_absolute() {
+                            info.errors.push(format!("piece set '{}': art path escapes mod folder", f.id));
+                            continue;
+                        }
+                        match std::fs::read_to_string(dir.join(art)) {
+                            Ok(svg) => {
+                                svgs.insert(piece.clone(), sanitize_svg(&svg));
+                            }
+                            Err(e) => info.errors.push(format!("piece set '{}': art {}: {}", f.id, art, e)),
+                        }
+                    }
+                    info.content.push(format!("piece set: {}", f.name));
+                    self.piece_sets.push(PieceSetDesc { id: format!("{}:{}", m.id, f.id), name: f.name, description: f.description, svgs, source: m.id.clone() });
+                }
+                Err(e) => info.errors.push(e),
+            }
+        }
+        for rel in &m.personalities {
+            match read_json::<crate::roundtable::PersonaFile>(dir, rel).and_then(|f| crate::roundtable::validate(&f).map(|_| f)) {
+                Ok(f) => {
+                    if f.avatar.contains("..") || Path::new(&f.avatar).is_absolute() {
+                        info.errors.push(format!("personality '{}': avatar path escapes mod folder", f.id));
+                        continue;
+                    }
+                    let avatar = match std::fs::read_to_string(dir.join(&f.avatar)) {
+                        Ok(svg) => sanitize_svg(&svg),
+                        Err(e) => {
+                            info.errors.push(format!("personality '{}': avatar {}: {}", f.id, f.avatar, e));
+                            continue;
+                        }
+                    };
+                    let id = format!("{}:{}", m.id, f.id);
+                    info.content.push(format!("personality: {}", f.name.get("en").cloned().unwrap_or_default()));
+                    self.personalities.push(crate::roundtable::Persona { id, name: f.name, style: f.style, elo: f.elo, avatar, source: m.id.clone(), phrases: f.phrases });
+                }
+                Err(e) => info.errors.push(e),
+            }
+        }
+        self.mods.push(info);
+    }
+
+    pub fn board(&self, id: &str) -> Option<&BoardDesc> {
+        self.boards.iter().map(|(b, _)| b).find(|b| b.id == id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::game::{Game, Outcome};
+    use std::sync::Arc;
+
+    fn repo_mods() -> Catalog {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../mods");
+        Catalog::load(&[dir])
+    }
+
+    #[test]
+    fn example_mods_load_without_errors() {
+        let c = repo_mods();
+        for m in &c.mods {
+            assert!(m.errors.is_empty(), "{}: {:?}", m.id, m.errors);
+        }
+        assert!(c.pieces.iter().any(|p| p.id == "alien" && p.svg.is_some()));
+        assert!(c.board("ffa4").is_some() && c.board("alien-invasion").is_some());
+        assert!(c.engines.iter().any(|e| e.id == "alien-ufo:martian"));
+        assert!(c.themes.iter().any(|t| t.id == "area51"));
+        let set = c.piece_sets.iter().find(|s| s.id == "alien-ufo:saucer").expect("example piece set");
+        assert!(set.svgs.get("pawn").is_some_and(|s| s.contains("<svg")));
+    }
+
+    #[test]
+    fn svg_sanitizer_strips_scripts_and_handlers() {
+        let bad = r#"<svg onload="alert(1)"><script>alert(2)</script><a href="javascript:x()"><path d="M0 0" onclick='y()'/></a></svg>"#;
+        let s = sanitize_svg(bad);
+        assert!(!s.contains("script") && !s.contains("onload") && !s.contains("onclick") && !s.contains("javascript"), "{}", s);
+        assert!(s.contains("<path"));
+    }
+
+    fn rules(c: &Catalog, id: &str) -> Arc<Rules> {
+        Arc::new(Rules::compile(c.board(id).unwrap(), &c.pieces).unwrap())
+    }
+
+    #[test]
+    fn alien_leaps_three_diagonally_over_pieces() {
+        let c = repo_mods();
+        let r = rules(&c, "alien-invasion");
+        assert!(!r.standard);
+        let g = Game::new(r.clone());
+        // White Alien on c1 jumps over the b2/d2 pawns: c1 -> f4 only (a3 side is off-board).
+        let alien: Vec<String> = g.legal().into_iter().filter(|m| r.sq_name(m.from as usize) == "c1").map(|m| r.uci(m)).collect();
+        assert_eq!(alien, ["c1f4"]);
+    }
+
+    #[test]
+    fn ufo_clones_captured_piece_to_its_team() {
+        let c = repo_mods();
+        let r = rules(&c, "alien-invasion");
+        let mut g = Game::new(r.clone());
+        // Bring the white UFO (b1) next to a black pawn and capture it.
+        for m in ["b2b4", "h7h6", "b1b2", "h6h5", "b2b3", "h5h4", "b3c4", "g7g6", "c4c5", "g6g5", "c5c6", "f7f6"] {
+            g.play_uci(m).unwrap();
+        }
+        let before = g.current().cells.iter().filter(|p| !p.is_empty() && p.team == 0).count();
+        g.play_uci("c6d7").unwrap();
+        let pos = g.current();
+        let after = pos.cells.iter().filter(|p| !p.is_empty() && p.team == 0).count();
+        assert_eq!(after, before + 1, "captured pawn reappears as a white pawn");
+        assert_eq!(g.outcome(), Outcome::Ongoing);
+    }
+
+    #[test]
+    fn four_player_elimination_and_turn_order() {
+        let c = repo_mods();
+        let r = rules(&c, "ffa4");
+        assert_eq!(r.n_teams(), 4);
+        let mut g = Game::new(r.clone());
+        assert_eq!(g.current().side, 0);
+        let mv = g.legal()[0];
+        g.play(mv).unwrap();
+        assert_eq!(g.current().side, 1, "red -> blue");
+        // Remove Blue's king by hand and check elimination + win detection.
+        let mut p = *g.current();
+        let k = p.royal[1] as usize;
+        r.set(&mut p, k, crate::core::rules::Piece::EMPTY);
+        r.eliminate(&mut p, 1);
+        assert!(!r.alive(&p, 1));
+        assert_eq!(p.side, 2, "blue's turn skipped once eliminated");
+        for t in [2, 3] {
+            r.eliminate(&mut p, t);
+        }
+        let g2 = Game::from_position(r.clone(), p);
+        assert_eq!(g2.outcome(), Outcome::Win { team: 0, reason: "last team standing".into() });
+    }
+
+    #[test]
+    fn capture_effects_explode_convert_freeze() {
+        use crate::core::descriptor::CaptureEffect;
+        let c = Catalog::with_standard();
+        let (mut pieces, board) = (c.pieces.clone(), c.boards[0].0.clone());
+        for (eff, id) in [(CaptureEffect::Explode, "bomb"), (CaptureEffect::Convert, "priest"), (CaptureEffect::Freeze, "cryo")] {
+            let mut p = pieces.iter().find(|p| p.id == "rook").unwrap().clone();
+            p.id = id.into();
+            p.symbol = "X".into();
+            p.castle_partner = false;
+            p.on_capture = eff;
+            pieces.push(p);
+        }
+        let mk = |id: &str| {
+            let sym = "X";
+            let mut b = board.clone();
+            b.id = format!("t-{}", id);
+            b.legend.insert("X".into(), id.into());
+            b.layout = vec!["K1 . . . . . . .".into(), ". . . . . . . .".into(), ". . . . . . . .".into(), "P1 P1 . . . . . .".into(), ". . . . . . . .".into(), ". . . . . . . .".into(), ". . . . . . . .".into(), format!("{}0 . . . . . . K0", sym)];
+            Arc::new(Rules::compile(&b, &pieces).unwrap())
+        };
+        // Explode: a1xa5 removes a5, the bomb, and b5.
+        let r = mk("bomb");
+        let mut g = Game::new(r.clone());
+        g.play_uci("a1a5").unwrap();
+        let n = g.current().cells.iter().filter(|p| !p.is_empty()).count();
+        assert_eq!(n, 2, "only the two kings survive the explosion");
+        // Convert: the pawn switches sides and the priest stays on a1.
+        let r = mk("priest");
+        let mut g = Game::new(r.clone());
+        g.play_uci("a1a5").unwrap();
+        let a5 = g.current().cells[r.parse_sq("a5").unwrap()];
+        let a1 = g.current().cells[r.parse_sq("a1").unwrap()];
+        assert_eq!((a5.team, a1.is_empty()), (0, false));
+        // Freeze: b5 pawn is frozen for black's next turn.
+        let r = mk("cryo");
+        let mut g = Game::new(r.clone());
+        g.play_uci("a1a5").unwrap();
+        let b5 = r.parse_sq("b5").unwrap();
+        assert!(g.legal().iter().all(|m| m.from as usize != b5), "frozen pawn cannot move");
+        let k = g.legal().into_iter().find(|m| r.sq_name(m.from as usize) == "a8").unwrap();
+        g.play(k).unwrap();
+        g.play_uci("h1h2").unwrap();
+        assert!(g.legal().iter().any(|m| m.from as usize == b5), "unfrozen after sitting out a turn");
+    }
+
+    // ---- built-in variants (mods/variants) ----
+
+    fn fen_game(c: &Catalog, board: &str, fen: &str) -> (Arc<Rules>, Game) {
+        let r = rules(c, board);
+        let pos = crate::core::notation::from_fen(&r, fen).unwrap();
+        (r.clone(), Game::from_position(r, pos))
+    }
+
+    #[test]
+    fn variants_load_as_non_standard_boards() {
+        let c = repo_mods();
+        for id in ["king-of-the-hill", "three-check", "atomic"] {
+            let r = rules(&c, id);
+            assert!(!r.standard, "{id} must not be offered to UCI engines");
+            assert_eq!(r.perft(&r.start, 3), 8902, "{id}: same opening moves as chess");
+        }
+    }
+
+    #[test]
+    fn king_of_the_hill_wins_on_the_centre() {
+        let c = repo_mods();
+        let mut g = Game::new(rules(&c, "king-of-the-hill"));
+        for m in ["e2e3", "e7e6", "e1e2", "e8e7", "e2d3", "e7d6"] {
+            g.play_uci(m).unwrap();
+        }
+        assert_eq!(g.outcome(), Outcome::Ongoing);
+        g.play_uci("d3d4").unwrap();
+        assert_eq!(g.outcome(), Outcome::Win { team: 0, reason: "king of the hill".into() });
+        // The engine sees the hill too.
+        let (r, g) = fen_game(&c, "king-of-the-hill", "4k3/8/8/8/8/3K4/8/8 w - - 0 1");
+        let mut host = crate::engines::EngineHost::default();
+        let spec: crate::engines::EngineSpec = serde_json::from_value(serde_json::json!({ "id": "internal", "name": "i", "backend": { "type": "internal" }, "moveTimeMs": 300 })).unwrap();
+        let input = crate::engines::SearchInput { rules: r, pos: *g.current(), history: g.history_hashes(), start_fen: None, moves: vec![] };
+        let d = host.think(&spec, &input, false, None).unwrap();
+        assert!(["d3d4", "d3e4"].contains(&d.uci.as_str()), "engine played {}", d.uci);
+    }
+
+    #[test]
+    fn three_check_counts_checks_and_wins_on_the_third() {
+        let c = repo_mods();
+        let (_, mut g) = fen_game(&c, "three-check", "4k3/8/8/8/8/8/8/Q3K3 w - - 0 1");
+        for (m, n) in [("a1a8", 1), ("e8e7", 1), ("a8a7", 2), ("e7e6", 2)] {
+            g.play_uci(m).unwrap();
+            assert_eq!(g.current().checks[0], n);
+        }
+        let before = g.current().hash;
+        g.play_uci("a7a6").unwrap();
+        assert_eq!(g.outcome(), Outcome::Win { team: 0, reason: "three checks".into() });
+        assert_ne!(before, g.current().hash);
+    }
+
+    #[test]
+    fn atomic_explosions_and_king_rules() {
+        let c = repo_mods();
+        let mut g = Game::new(rules(&c, "atomic"));
+        for m in ["e2e4", "d7d5", "e4d5"] {
+            g.play_uci(m).unwrap();
+        }
+        let pos = g.current();
+        let pawns = |t: u8| (0..64).filter(|&i| !pos.cells[i].is_empty() && pos.cells[i].team == t && g.rules.kinds[pos.cells[i].k()].desc.id == "pawn").count();
+        assert_eq!((pawns(0), pawns(1)), (7, 7), "capturer and victim both exploded");
+        // Kings never capture.
+        let (r, g) = fen_game(&c, "atomic", "4k3/8/8/8/8/8/3p4/4K3 w - - 0 1");
+        assert!(!r.legal_moves(g.current()).iter().any(|&m| r.uci(m) == "e1d2"));
+        // Capturing next to the enemy king explodes it: immediate win.
+        let (_, mut g) = fen_game(&c, "atomic", "4k3/4q3/8/8/8/8/4R3/4K3 w - - 0 1");
+        g.play_uci("e2e7").unwrap();
+        assert_eq!(g.outcome(), Outcome::Win { team: 0, reason: "king exploded".into() });
+        // A capture that would explode your own king is illegal.
+        let (r, g) = fen_game(&c, "atomic", "4k3/8/8/8/8/8/3pQ3/4K3 w - - 0 1");
+        assert!(!r.legal_moves(g.current()).iter().any(|&m| r.uci(m) == "e2d2"), "Qxd2 would blow up the white king");
+    }
+
+
+    #[test]
+    fn chess960_numbering_and_constraints() {
+        let c = repo_mods();
+        let base = c.board("chess960").unwrap();
+        let classical = crate::core::setup::shuffle_back_rank(base, &c.pieces, 518).unwrap();
+        assert_eq!(classical.layout[7], "R0 N0 B0 Q0 K0 B0 N0 R0", "518 is the classical setup");
+        let mut seen = std::collections::HashSet::new();
+        for n in 0..960 {
+            let b = crate::core::setup::shuffle_back_rank(base, &c.pieces, n).unwrap();
+            let row: Vec<&str> = b.layout[7].split_whitespace().collect();
+            let at = |s: &str| row.iter().enumerate().filter(|(_, t)| t.starts_with(s)).map(|(i, _)| i).collect::<Vec<_>>();
+            let (bs, rs, k) = (at("B"), at("R"), at("K")[0]);
+            assert_ne!(bs[0] % 2, bs[1] % 2, "{n}: bishops on opposite colours");
+            assert!(rs[0] < k && k < rs[1], "{n}: king between the rooks");
+            assert_eq!(b.layout[0].replace('1', "0"), b.layout[7], "{n}: mirrored for Black");
+            Rules::compile(&b, &c.pieces).unwrap();
+            seen.insert(b.layout[7].clone());
+        }
+        assert_eq!(seen.len(), 960);
+    }
+
+    #[test]
+    fn fixed_castling_matches_classical_perft_and_handles_960_squares() {
+        let c = repo_mods();
+        let mut std_fixed = c.board("chess960").unwrap().clone();
+        std_fixed.random_back_rank = false;
+        let r = Arc::new(Rules::compile(&std_fixed, &c.pieces).unwrap());
+        assert_eq!(r.perft(&r.start, 4), 197_281);
+        let kiwi = crate::core::notation::from_fen(&r, "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1").unwrap();
+        assert_eq!(r.perft(&kiwi, 3), 97_862, "same move counts as classical castling");
+        // King on b1 between rooks on a1/h1: O-O-O -> Kc1 Rd1, O-O -> Kg1 Rf1.
+        let pos = crate::core::notation::from_fen(&r, "rk5r/8/8/8/8/8/8/RK5R w KQkq - 0 1").unwrap();
+        let ucis: Vec<String> = r.legal_moves(&pos).into_iter().map(|m| r.uci(m)).collect();
+        assert!(ucis.contains(&"b1a1".into()) && ucis.contains(&"b1h1".into()), "{ucis:?}");
+        let mut g = Game::from_position(r.clone(), pos);
+        assert_eq!(g.play_uci("b1a1").unwrap().san, "O-O-O");
+        let p = *g.current();
+        assert_eq!(r.kinds[p.cells[r.parse_sq("c1").unwrap()].k()].desc.id, "king");
+        assert_eq!(r.kinds[p.cells[r.parse_sq("d1").unwrap()].k()].desc.id, "rook");
+        assert!(p.cells[r.parse_sq("a1").unwrap()].is_empty() && p.cells[r.parse_sq("b1").unwrap()].is_empty());
+    }
+
+
+    #[test]
+    fn crazyhouse_perft_drops_and_promoted_pieces() {
+        let c = repo_mods();
+        let r = rules(&c, "crazyhouse");
+        // Published crazyhouse perft from the start position.
+        assert_eq!(r.perft(&r.start, 4), 197_281);
+        assert_eq!(r.perft(&r.start, 5), 4_888_832);
+        let mut g = Game::new(r.clone());
+        for m in ["e2e4", "d7d5", "e4d5"] {
+            g.play_uci(m).unwrap();
+        }
+        let pawn = r.kind_by_id("pawn").unwrap() as usize;
+        assert_eq!(g.current().hand[0][pawn], 1, "captured pawn goes to White's hand");
+        g.play_uci("d8d5").unwrap();
+        assert_eq!(g.current().hand[1][pawn], 1);
+        let drops: Vec<String> = g.legal().into_iter().filter(|m| m.flags & crate::core::rules::M_DROP != 0).map(|m| r.uci(m)).collect();
+        assert!(drops.contains(&"P@e6".to_string()));
+        assert!(!drops.iter().any(|d| d.ends_with('1') || d.ends_with('8')), "no pawn drops on the first/last rank");
+        let rec = g.play_uci("P@e6").unwrap().clone();
+        assert_eq!(rec.san, "P@e6");
+        assert_eq!(g.current().hand[0][pawn], 0);
+        // Incremental hash equals a from-scratch rebuild of the same position.
+        let p = *g.current();
+        let mut q = crate::core::notation::empty_position(&r);
+        for i in 0..r.n_cells() {
+            if !p.cells[i].is_empty() {
+                r.set(&mut q, i, p.cells[i]);
+            }
+        }
+        for t in 0..2 {
+            for k in 0..r.kinds.len() {
+                r.set_hand(&mut q, t, k, p.hand[t][k]);
+            }
+        }
+        q.side = p.side;
+        let side_fix = r.side_key(0) ^ r.side_key(p.side as usize);
+        assert_eq!(q.hash ^ side_fix, p.hash, "hash includes the hands");
+        // A promoted piece returns to the capturer's hand as a pawn.
+        let pos = crate::core::notation::from_fen(&r, "1n6/P6k/8/8/8/8/8/4K3 w - - 0 1").unwrap();
+        let mut g = Game::from_position(r.clone(), pos);
+        g.play_uci("a7a8q").unwrap();
+        g.play_uci("b8a6").unwrap();
+        g.play_uci("a8a6").unwrap();
+        let knight = r.kind_by_id("knight").unwrap() as usize;
+        assert_eq!(g.current().hand[0][knight], 1);
+        let mut g2 = Game::from_position(r.clone(), crate::core::notation::from_fen(&r, "7k/P7/8/8/8/8/1r6/4K3 w - - 0 1").unwrap());
+        g2.play_uci("a7a8q").unwrap();
+        g2.play_uci("b2b8").unwrap();
+        g2.play_uci("e1d2").unwrap();
+        g2.play_uci("b8a8").unwrap();
+        assert_eq!(g2.current().hand[1][pawn], 1, "the captured promoted queen comes back as a pawn");
+        assert_eq!(g2.current().hand[1][r.kind_by_id("queen").unwrap() as usize], 0);
+    }
+
+
+    #[test]
+    fn the_internal_engine_plays_every_variant() {
+        let c = repo_mods();
+        let spec: crate::engines::EngineSpec = serde_json::from_value(serde_json::json!({ "id": "internal", "name": "i", "backend": { "type": "internal" }, "moveTimeMs": 40 })).unwrap();
+        for id in ["king-of-the-hill", "three-check", "atomic", "chess960", "crazyhouse"] {
+            let r = rules(&c, id);
+            let mut g = Game::new(r.clone());
+            let mut host = crate::engines::EngineHost::default();
+            while g.outcome() == Outcome::Ongoing && g.moves.len() < 40 {
+                let input = crate::engines::SearchInput { rules: r.clone(), pos: *g.current(), history: g.history_hashes(), start_fen: None, moves: g.moves.iter().map(|m| m.uci.clone()).collect() };
+                let d = host.think(&spec, &input, false, None).unwrap();
+                g.play_uci(&d.uci).unwrap_or_else(|e| panic!("{id}: engine move {} rejected: {e}", d.uci));
+            }
+        }
+    }
+
+}
