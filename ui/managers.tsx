@@ -148,7 +148,7 @@ export function TournamentPanel({ catalog, onError, onWatch }: { catalog: Catalo
   async function start() {
     const entrants = picked.map((id, i) => {
       const e = all.find((x) => x.id === id)!;
-      return { ...e, id: `${e.id}#${i}`, moveTimeMs: ms };
+      return { ...e, id: `${e.id}#${i}`, name: engineName(e), moveTimeMs: ms };
     });
     try {
       setSt(await api.tournamentStart({ name: t("trn.defaultName", { date: new Date().toLocaleString() }), boardId, format, entrants, gamesPerPair: gpp, maxPlies, rounds: format === "swiss" ? rounds : null, concurrency: parallel ? conc : 1 }));
