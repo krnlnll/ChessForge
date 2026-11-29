@@ -1193,5 +1193,15 @@
   "god.tourneyHint": "The forced move applies to the game you are watching, on its next turn. Pause first so the position does not change under you.",
   "set.adminLock": "Lock again",
   "set.adminLocked": "Admin tools locked.",
-  "error.that move is not legal in that game now": "That move is not legal in that game now"
+  "error.that move is not legal in that game now": "That move is not legal in that game now",
+  "set.dev": "Developers and mods",
+  "dev.title": "Developer and modding guide",
+  "dev.hint": "Everything you can add without changing code: pieces, boards and variant rules, engine presets, UCI engines, themes, piece art, roundtable personalities and opening-book lines, with examples and recipes. Save it as one .md file to read anywhere or to hand to an AI assistant (Claude Code or any other) so it can build mods and engines for you.",
+  "dev.read": "Read the guide",
+  "dev.hide": "Hide the guide",
+  "dev.download": "Save as .md",
+  "dev.saveTitle": "Save the developer guide",
+  "dev.saved": "Saved to {path}",
+  "dev.english": "The guide is in English (JSON keys and code are in English anyway). A test keeps it in step with the real file formats.",
+  "error.the guide is saved as a .md file": "The guide is saved as a .md file"
 }

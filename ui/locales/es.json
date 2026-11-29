@@ -1193,5 +1193,15 @@
   "god.tourneyHint": "La jugada forzada se aplica a la partida que estás viendo, en su próximo turno. Pausa antes para que la posición no cambie mientras eliges.",
   "set.adminLock": "Volver a bloquear",
   "set.adminLocked": "Herramientas de admin bloqueadas.",
-  "error.that move is not legal in that game now": "Esa jugada no es legal ahora en esa partida"
+  "error.that move is not legal in that game now": "Esa jugada no es legal ahora en esa partida",
+  "set.dev": "Desarrolladores y mods",
+  "dev.title": "Guía para desarrolladores y mods",
+  "dev.hint": "Todo lo que puedes añadir sin tocar código: piezas, tableros y reglas de variantes, motores preajustados, motores UCI, temas, arte de piezas, personalidades de la mesa redonda y líneas del libro de aperturas, con ejemplos y recetas. Guárdala como un único archivo .md para leerla donde quieras o pasársela a un asistente de IA (Claude Code u otro) para que te haga mods y motores.",
+  "dev.read": "Leer la guía",
+  "dev.hide": "Ocultar la guía",
+  "dev.download": "Guardar como .md",
+  "dev.saveTitle": "Guardar la guía para desarrolladores",
+  "dev.saved": "Guardada en {path}",
+  "dev.english": "La guía está en inglés (las claves JSON y el código están en inglés de todos modos). Una prueba automática la mantiene al día con los formatos reales.",
+  "error.the guide is saved as a .md file": "La guía se guarda como archivo .md"
 }

@@ -8,6 +8,7 @@ pub mod clock;
 pub mod core;
 pub mod data;
 pub mod engines;
+pub mod guide;
 pub mod lan;
 pub mod learn;
 pub mod modkit;
@@ -89,6 +90,8 @@ pub fn run() {
             boards::boards_list,
             app::tournament_max_concurrency,
             app::tournament_god,
+            guide::developer_guide,
+            guide::developer_guide_save,
             app::tournament_god_state,
             boards::board_add,
             boards::board_open,

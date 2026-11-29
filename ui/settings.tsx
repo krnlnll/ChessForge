@@ -9,6 +9,7 @@ import type { PieceSet } from "./pieceSets";
 import { CUSTOM_KEYS, type CustomColors, type Layer, type ThemePreset } from "./themes";
 import { Accordion, Pick, Slider, Toggle } from "./ui";
 import { ProfilesSettings, ViewSettings } from "./platform";
+import { DeveloperSettings } from "./guide";
 import { tourSignal } from "./Tutorial";
 import { checkForUpdate, type UpdateInfo } from "./update";
 import { playMoveSound, SOUND_PROFILES, type SoundProfile } from "./sound";
@@ -113,7 +114,7 @@ export function Appearance({ themes, sets, prefs, setPrefs }: { themes: ThemePre
   );
 }
 
-type Section = "language" | "appearance" | "board" | "gameplay" | "view" | "profiles" | "data" | "tutorial" | "about";
+type Section = "language" | "appearance" | "board" | "gameplay" | "view" | "profiles" | "data" | "dev" | "tutorial" | "about";
 
 export function SettingsPanel({ themes, sets, prefs, setPrefs, license, setLicense, onError, onUpdate, onReplayTour, focus }: {
   themes: ThemePreset[]; sets: PieceSet[]; prefs: Prefs; setPrefs: (p: Partial<Prefs>) => void; license: LicenseStatus | null;
@@ -220,6 +221,7 @@ export function SettingsPanel({ themes, sets, prefs, setPrefs, license, setLicen
           }}><ArchiveRestore size={15} /> {t("backup.restore")}</button>
         </div>
       </>)}
+      {sec("dev", t("set.dev"), <DeveloperSettings onError={onError} />)}
       {sec("tutorial", t("set.tutorial"), <>
         <p className="dim">{t("set.tutorialDesc")}</p>
         <button className="btn" onClick={onReplayTour}><GraduationCap size={16} /> {t("set.replay")}</button>
