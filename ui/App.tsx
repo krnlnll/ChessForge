@@ -8,6 +8,7 @@ import { LearnCard, LearnPanel, TeacherCard, type LearnMode } from "./learn";
 import { LiveCard, type LiveGame } from "./compete";
 import { MultiBoard } from "./multiboard";
 import { GodCard } from "./god";
+import { AdSlot, type AdsMode } from "./ads";
 import { ModsHub } from "./modkit";
 import { GamesBrowser, OpeningCard } from "./data";
 import { exportGif, exportPng } from "./exporter";
@@ -75,16 +76,20 @@ export interface Prefs {
   streamGreen: boolean;
   /** Optional 3D board (the 2D board is the default). */
   board3d: boolean;
+  /** Promo slot: house ads (local, default), off, or an online provider (opt-in). */
+  ads: AdsMode;
+  /** Online ad provider page (https), used only when `ads` is "online". */
+  adsUrl: string;
 }
 
 const defaultPrefs: Prefs = {
   v: PREFS_VERSION, lang: "en", theme: defaultChoice, custom: {}, pieceSet: "minimal", arrows: true, blocks: false, chat: true, showBest: true, showWorst: true,
   showPv: true, trail: true, live: false, analysisEngine: null, analysisMs: 700, delay: 500, rot: 0, coords: true, showLegal: true, animMs: 200,
-  sound: true, railOpen: false, sideOpen: true, timeControl: null, reviewMs: 250, randomColors: false, teacher: false, soundProfile: "theme", colorblind: false, welcome: true, lanName: "", viewMode: "normal", streamGreen: false, board3d: false,
+  sound: true, railOpen: false, sideOpen: true, timeControl: null, reviewMs: 250, randomColors: false, teacher: false, soundProfile: "theme", colorblind: false, welcome: true, lanName: "", viewMode: "normal", streamGreen: false, board3d: false, ads: "house", adsUrl: "",
 };
 
 type DrawerKind = "play" | "engines" | "tournaments" | "learn" | "mods" | "themes" | "database" | "lan" | "settings";
-type SettingsSection = "appearance" | "about";
+type SettingsSection = "appearance" | "about" | "ads";
 
 export function parseSq(name: string, w: number): number {
   const x = name.charCodeAt(0) - 97;
@@ -990,6 +995,7 @@ export default function App() {
             if (ok && humanTurn) setPaused(false);
             if (ok) tourSignal("move");
           })} />
+          <AdSlot mode={prefs.ads} url={prefs.adsUrl} onAction={(a) => (a === "ads" ? openDrawer("settings", "ads") : openDrawer(a))} />
         </aside>
         </>)}
       </main>

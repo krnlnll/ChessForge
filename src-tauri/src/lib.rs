@@ -1,4 +1,5 @@
 pub mod app;
+pub mod ads;
 pub mod backup;
 pub mod book;
 pub mod boards;
@@ -91,6 +92,7 @@ pub fn run() {
             app::tournament_max_concurrency,
             app::tournament_god,
             guide::developer_guide,
+            ads::ads_list,
             guide::developer_guide_save,
             app::tournament_god_state,
             boards::board_add,

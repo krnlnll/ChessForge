@@ -224,6 +224,7 @@ export interface TournamentConfig {
 export interface BoardsView { active: number; tiles: { id: number; active: boolean; view: GameView }[] }
 export interface EngineProbe { name: string; options: string[]; supportsElo: boolean; supportsSkill: boolean }
 export interface LicenseStatus { admin: boolean }
+export interface AdsView { dir: string; ads: { src: string; alt: string; link: string | null }[]; errors: [string, string][] }
 export interface GodState { paused: boolean; locked: boolean; forced: Record<string, string> }
 
 export const api = {
@@ -301,6 +302,7 @@ export const api = {
   tournamentGod: (x: { paused?: boolean; locked?: boolean; round?: string; uci?: string }) => invoke<GodState>("tournament_god", x),
   tournamentGodState: () => invoke<GodState>("tournament_god_state"),
   developerGuide: () => invoke<string>("developer_guide"),
+  adsList: () => invoke<AdsView>("ads_list"),
   developerGuideSave: (path: string) => invoke<void>("developer_guide_save", { path }),
   adminResetLearning: () => invoke<Stats>("admin_reset_learning"),
   reloadMods: () => invoke<CatalogView>("reload_mods"),
