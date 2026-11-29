@@ -1,11 +1,12 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Activity, Cpu, Database, GraduationCap, Moon, Network, PanelLeftClose, PanelLeftOpen, Palette, Puzzle, Settings, ShieldCheck, Sun, Swords, Trophy } from "lucide-react";
-import { api, errText, newSpec, scoreText, type AnalysisView, type CatalogView, type Decision, type GameView, type LanStatus, type RtLine, type Veil, type LegalView, type LicenseStatus, type MoveClass, type Note, type PieceView, type Puzzle as PuzzleData, type Review, type Seat, type TimeControl, type TournamentState } from "./api";
+import { Activity, Cpu, Database, GraduationCap, Grid2x2, Minimize2, Moon, Network, PanelLeftClose, PanelLeftOpen, Palette, Puzzle, Settings, ShieldCheck, Sun, Swords, Trophy } from "lucide-react";
+import { api, errText, newSpec, scoreText, type AnalysisView, type CatalogView, type Decision, type GameView, type LanStatus, type RtLine, type Veil, type LegalView, type LicenseStatus, type MoveClass, type Note, type PieceView, type Puzzle as PuzzleData, type Review, type Seat, type TimeControl, type TournamentState, type BoardsView } from "./api";
 import { ClockFace } from "./clock";
 import { PositionEditor } from "./editor";
 import { CLS, EndCard, ReviewCard, reviewMatches } from "./review";
 import { LearnCard, LearnPanel, TeacherCard, type LearnMode } from "./learn";
 import { LiveCard, type LiveGame } from "./compete";
+import { MultiBoard } from "./multiboard";
 import { ModsHub } from "./modkit";
 import { GamesBrowser, OpeningCard } from "./data";
 import { exportGif, exportPng } from "./exporter";
@@ -128,6 +129,11 @@ export default function App() {
   const [teaching, setTeaching] = useState(false);
   const [watching, setWatching] = useState(false);
   const [live, setLive] = useState<LiveGame | null>(null);
+  // Multi-board: tiles of every game, and live tournament games by round.
+  const [multi, setMulti] = useState(false);
+  const [boards, setBoards] = useState<BoardsView | null>(null);
+  const [liveTiles, setLiveTiles] = useState<Record<string, LiveGame>>({});
+  const watchRound = useRef<string | null>(null);
   const [tourState, setTourState] = useState<TournamentState | null>(null);
   const [exporting, setExporting] = useState<string | null>(null);
   const [welcome, setWelcome] = useState(false);
@@ -393,12 +399,37 @@ export default function App() {
     if (!watching) return;
     api.tournamentStatus().then(setTourState).catch(() => undefined);
     const a = listen<LiveGame>("tournament-live", (e) => {
+      // With games running at once, follow the one picked from its tile.
+      if (watchRound.current && e.payload.round !== watchRound.current) return;
       setLive(e.payload);
       if (e.payload.banter.length) setRtFeed((old) => [...old, ...e.payload.banter]);
     });
     const b = listen<TournamentState>("tournament", (e) => setTourState(e.payload));
     return () => { a.then((f) => f()); b.then((f) => f()); };
   }, [watching, setRtFeed]);
+
+  // ---- multi-board: parked games stream from the core; tournament games as tiles ----
+  useEffect(() => {
+    if (!multi) return;
+    api.boardsList().then(setBoards).catch(fail);
+    const a = listen<BoardsView>("boards", (e) => setBoards(e.payload));
+    const b = listen<LiveGame>("tournament-live", (e) => setLiveTiles((old) => ({ ...old, [e.payload.round]: e.payload })));
+    const c = listen<TournamentState>("tournament", (e) => {
+      const on = new Set(e.payload.running ? e.payload.playing : []);
+      setLiveTiles((old) => Object.fromEntries(Object.entries(old).filter(([k]) => on.has(k))));
+    });
+    return () => { a.then((f) => f()); b.then((f) => f()); c.then((f) => f()); };
+  }, [multi, fail]);
+
+  const openBoard = useCallback(async (id: number) => {
+    try {
+      setBoards(await api.boardOpen(id));
+      const v = await api.state();
+      setView(v); setAnalysis(null); setDecision(null);
+      setPaused(v.outcome.type !== "ongoing");
+      setMulti(false);
+    } catch (e) { fail(e); }
+  }, [fail]);
 
   // ---- learning modes (puzzles, opening trainer, endgames) and teacher notes ----
   const startPuzzle = useCallback(async (p: PuzzleData) => {
@@ -708,6 +739,10 @@ export default function App() {
           </span>
         </div>
         <div className="top-actions">
+          <button className="btn icon ghost" data-tour="multi" data-tip={multi ? t("multi.back") : t("multi.title")} aria-label={multi ? t("multi.back") : t("multi.title")} aria-pressed={multi}
+            onClick={() => setMulti(!multi)}>
+            {multi ? <Minimize2 size={18} /> : <Grid2x2 size={18} />}
+          </button>
           <button className="btn icon ghost" data-tip={dark ? t("top.light") : t("top.dark")} aria-label={dark ? t("top.toLight") : t("top.toDark")}
             onClick={() => setPrefs({ theme: { ...prefs.theme, background: dark ? "mono" : "mono-dark" } })}>
             {dark ? <Sun size={18} /> : <Moon size={18} />}
@@ -755,7 +790,20 @@ export default function App() {
           {premove && <div className="notice" role="status">{t("premove.hint")}</div>}
           {view.notice && <div className="notice">{view.notice === catalog.variantNotice ? t("notice.variant") : view.notice}</div>}
           <div className="board-area" ref={areaRef}>
-            {stageView !== view ? (
+            {multi ? (
+              <MultiBoard boards={boards} openView={view} live={Object.values(liveTiles)} pieces={pieces} art={art}
+                size={Math.max(150, Math.min(240, (area.w - 48) / 3))}
+                onOpen={openBoard}
+                onAdd={async () => {
+                  try {
+                    setBoards(await api.boardAdd());
+                    setView(await api.state()); setAnalysis(null); setDecision(null); setPaused(true);
+                    setMulti(false); openDrawer("play");
+                  } catch (e) { fail(e); }
+                }}
+                onClose={async (id) => { try { setBoards(await api.boardClose(id)); } catch (e) { fail(e); } }}
+                onWatch={(round) => { watchRound.current = round; setLive(liveTiles[round] ?? null); setWatching(true); setMulti(false); }} />
+            ) : stageView !== view ? (
               <div className="board-col">
                 <div className="player on" style={{ width: bw }}><b>{live?.black}</b><span className="seat-label grow">{live?.round}</span></div>
                 <div className="board-wrap" style={{ width: bw, height: bh }}>
@@ -858,7 +906,7 @@ export default function App() {
         </section>
 
         <aside className={`side${prefs.sideOpen && prefs.viewMode === "normal" ? "" : " closed"}`} aria-label={t("game.panel")} inert={!prefs.sideOpen || prefs.viewMode !== "normal"}>
-          {watching && <LiveCard live={live} st={tourState} onExit={() => { setWatching(false); setLive(null); }} />}
+          {watching && <LiveCard live={live} st={tourState} onExit={() => { setWatching(false); setLive(null); watchRound.current = null; }} />}
           {learn && isTrain(learn) && (
             <TrainCard mode={learn} onClose={() => setLearn(null)}
               onAgain={async () => {

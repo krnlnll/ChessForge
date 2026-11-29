@@ -1,6 +1,7 @@
 pub mod app;
 pub mod backup;
 pub mod book;
+pub mod boards;
 pub mod campaign;
 pub mod chat;
 pub mod clock;
@@ -85,6 +86,11 @@ pub fn run() {
             app::book_list,
             app::book_save,
             app::book_reset,
+            boards::boards_list,
+            app::tournament_max_concurrency,
+            boards::board_add,
+            boards::board_open,
+            boards::board_close,
             app::game_frames,
             app::save_bytes,
             app::backup_create,

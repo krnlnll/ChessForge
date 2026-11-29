@@ -7,7 +7,7 @@ use crate::data::{Db, GameRecord};
 use crate::engines::{Backend, Decision, EngineHost, EngineSpec, SearchInput, VARIANT_NOTICE};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +44,15 @@ pub struct TournamentConfig {
     /// Swiss: number of rounds (default: enough to separate the field).
     #[serde(default)]
     pub rounds: Option<u32>,
+    /// Games played at the same time (1 = one after another). Capped at the
+    /// machine's CPU threads; each game gets its own engine instances.
+    #[serde(default)]
+    pub concurrency: u32,
+}
+
+/// Most games at once: the CPU threads this machine reports (at least 1, at most 16).
+pub fn max_concurrency() -> u32 {
+    std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(2).clamp(1, 16)
 }
 
 /// One Swiss round: pairs (white, black) and the player with a bye.
@@ -127,6 +136,8 @@ pub struct TournamentState {
     /// Entrants who sat out a Swiss round (1 point each).
     pub byes: Vec<String>,
     pub current: Option<String>,
+    /// Games being played right now (several when games run at the same time).
+    pub playing: Vec<String>,
     pub total_games: u32,
     pub winner: Option<String>,
     pub error: Option<String>,
@@ -181,6 +192,9 @@ pub fn play_game_live(host: &mut EngineHost, white: &EngineSpec, black: &EngineS
     Ok(g)
 }
 
+/// Progress callback, shared by the game threads.
+pub type Upd<'a> = &'a (dyn Fn(&TournamentState) + Sync);
+
 pub struct Runner {
     pub cfg: TournamentConfig,
     pub rules: Arc<Rules>,
@@ -200,9 +214,12 @@ impl Runner {
     }
 
     /// Play `a` (white) vs `b`; returns points for a (1, 0.5, 0).
-    fn game(&self, host: &mut EngineHost, a: usize, b: usize, round: &str, n: &mut u32, on_update: &dyn Fn(&TournamentState)) -> Result<f32, String> {
+    fn game(&self, host: &mut EngineHost, a: usize, b: usize, round: &str, n: &AtomicU32, on_update: Upd) -> Result<f32, String> {
         let (wa, wb) = (&self.cfg.entrants[a], &self.cfg.entrants[b]);
-        self.update(|s| s.current = Some(format!("{}: {} vs {}", round, wa.name, wb.name)));
+        self.update(|s| {
+            s.current = Some(format!("{}: {} vs {}", round, wa.name, wb.name));
+            s.playing.push(round.to_string());
+        });
         if let Ok(s) = self.state.lock() {
             on_update(&s);
         }
@@ -211,8 +228,10 @@ impl Runner {
             Some(f) => f.as_ref(),
             None => &noop,
         };
-        let g = play_game_live(host, wa, wb, self.rules.clone(), self.cfg.max_plies, &self.stop, round, live)?;
-        *n += 1;
+        let g = play_game_live(host, wa, wb, self.rules.clone(), self.cfg.max_plies, &self.stop, round, live);
+        self.update(|s| s.playing.retain(|r| r != round));
+        let g = g?;
+        let n = n.fetch_add(1, Ordering::SeqCst) + 1;
         let tags = [("Event", self.cfg.name.clone()), ("Round", round.to_string()), ("White", wa.name.clone()), ("Black", wb.name.clone())];
         let pgn = g.pgn(&tags);
         let file = self.out_dir.join(format!("game-{:03}.pgn", n));
@@ -250,7 +269,48 @@ impl Runner {
         Ok(pa)
     }
 
-    pub fn run(&self, on_update: &dyn Fn(&TournamentState)) {
+    /// Run `f` over `items` on up to `concurrency` threads (each with its own
+    /// engine host); results come back in item order. Stops early on stop/error.
+    fn par<T: Send, R: Send>(&self, items: Vec<T>, f: impl Fn(&mut EngineHost, T) -> Result<R, String> + Sync) -> Result<Vec<R>, String> {
+        let workers = (self.cfg.concurrency.clamp(1, max_concurrency()) as usize).min(items.len().max(1));
+        let queue = Mutex::new(items.into_iter().enumerate().collect::<std::collections::VecDeque<_>>());
+        let done: Mutex<Vec<(usize, R)>> = Mutex::new(Vec::new());
+        let failed: Mutex<Option<String>> = Mutex::new(None);
+        std::thread::scope(|sc| {
+            for _ in 0..workers {
+                sc.spawn(|| {
+                    let mut host = EngineHost::default();
+                    loop {
+                        if self.stop.load(Ordering::Relaxed) || failed.lock().map(|e| e.is_some()).unwrap_or(true) {
+                            break;
+                        }
+                        let Some((i, item)) = queue.lock().ok().and_then(|mut q| q.pop_front()) else { break };
+                        match f(&mut host, item) {
+                            Ok(r) => {
+                                if let Ok(mut d) = done.lock() {
+                                    d.push((i, r));
+                                }
+                            }
+                            Err(e) => {
+                                if let Ok(mut x) = failed.lock() {
+                                    x.get_or_insert(e);
+                                }
+                                break;
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        if let Some(e) = failed.into_inner().map_err(|e| e.to_string())? {
+            return Err(e);
+        }
+        let mut d = done.into_inner().map_err(|e| e.to_string())?;
+        d.sort_by_key(|x| x.0);
+        Ok(d.into_iter().map(|x| x.1).collect())
+    }
+
+    pub fn run(&self, on_update: Upd) {
         let res = self.run_inner(on_update);
         self.update(|s| {
             s.running = false;
@@ -270,7 +330,7 @@ impl Runner {
         self.cfg.rounds.unwrap_or_else(|| (32 - (n.max(2) - 1).leading_zeros()) + 1).clamp(1, n.saturating_sub(1).max(1))
     }
 
-    fn run_inner(&self, on_update: &dyn Fn(&TournamentState)) -> Result<(), String> {
+    fn run_inner(&self, on_update: Upd) -> Result<(), String> {
         validate(&self.cfg, &self.rules)?;
         std::fs::create_dir_all(&self.out_dir).map_err(|e| e.to_string())?;
         let n = self.cfg.entrants.len();
@@ -291,20 +351,22 @@ impl Runner {
                 ..Default::default()
             }
         });
-        let mut host = EngineHost::default();
-        let mut count = 0u32;
+        let count = AtomicU32::new(0);
+        let play = |host: &mut EngineHost, (w, b, label): (usize, usize, String)| self.game(host, w, b, &label, &count, on_update);
         match self.cfg.format {
             Format::RoundRobin => {
+                let mut jobs = Vec::new();
                 for i in 0..n {
                     for j in i + 1..n {
                         for k in 0..self.cfg.games_per_pair.max(1) {
-                            if self.stop.load(Ordering::Relaxed) {
-                                return Ok(());
-                            }
                             let (w, b) = if k % 2 == 0 { (i, j) } else { (j, i) };
-                            self.game(&mut host, w, b, &format!("RR {}-{} g{}", i + 1, j + 1, k + 1), &mut count, on_update)?;
+                            jobs.push((w, b, format!("RR {}-{} g{}", i + 1, j + 1, k + 1)));
                         }
                     }
+                }
+                self.par(jobs, play)?;
+                if self.stop.load(Ordering::Relaxed) {
+                    return Ok(());
                 }
                 self.update(|s| {
                     let best = s.standings.iter().cloned().max_by(|a, b| a.points.total_cmp(&b.points));
@@ -312,14 +374,16 @@ impl Runner {
                 });
             }
             Format::Gauntlet => {
+                let mut jobs = Vec::new();
                 for j in 1..n {
                     for k in 0..self.cfg.games_per_pair.max(1) {
-                        if self.stop.load(Ordering::Relaxed) {
-                            return Ok(());
-                        }
                         let (w, b) = if k % 2 == 0 { (0, j) } else { (j, 0) };
-                        self.game(&mut host, w, b, &format!("G 1-{} g{}", j + 1, k + 1), &mut count, on_update)?;
+                        jobs.push((w, b, format!("G 1-{} g{}", j + 1, k + 1)));
                     }
+                }
+                self.par(jobs, play)?;
+                if self.stop.load(Ordering::Relaxed) {
+                    return Ok(());
                 }
                 self.update(|s| {
                     let best = s.standings.iter().cloned().max_by(|a, b| a.points.total_cmp(&b.points));
@@ -344,15 +408,18 @@ impl Runner {
                             s.byes.push(format!("R{}: {}", round, name));
                         });
                     }
+                    let mut jobs = Vec::new();
                     for (w, b) in pairs {
-                        if self.stop.load(Ordering::Relaxed) {
-                            return Ok(());
-                        }
                         met[w][b] = true;
                         met[b][w] = true;
                         whites[w] += 1;
                         whites[b] -= 1;
-                        self.game(&mut host, w, b, &format!("SW R{} {}v{}", round, w + 1, b + 1), &mut count, on_update)?;
+                        jobs.push((w, b, format!("SW R{} {}v{}", round, w + 1, b + 1)));
+                    }
+                    // Games of one round are independent; the next round needs their scores.
+                    self.par(jobs, play)?;
+                    if self.stop.load(Ordering::Relaxed) {
+                        return Ok(());
                     }
                 }
                 self.update(|s| {
@@ -374,29 +441,31 @@ impl Runner {
                         next.push(field.remove(0));
                     }
                     let half = field.len() / 2;
-                    for m in 0..half {
-                        let (a, b) = (field[m], field[field.len() - 1 - m]);
-                        if self.stop.load(Ordering::Relaxed) {
-                            return Ok(());
-                        }
+                    let matches: Vec<(usize, usize)> = (0..half).map(|m| (field[m], field[field.len() - 1 - m])).collect();
+                    // Matches of a round run at the same time; games inside a match stay in order.
+                    let winners = self.par(matches, |host, (a, b)| {
                         let label = |k: u32| format!("KO R{} {}v{} g{}", round, a + 1, b + 1, k);
-                        let mut sa = self.game(&mut host, a, b, &label(1), &mut count, on_update)?;
-                        sa += 1.0 - self.game(&mut host, b, a, &label(2), &mut count, on_update)?;
+                        let mut sa = self.game(host, a, b, &label(1), &count, on_update)?;
+                        sa += 1.0 - self.game(host, b, a, &label(2), &count, on_update)?;
                         let mut games = 2u32;
                         // Sudden death while tied (max 2 extra games).
                         while (sa - games as f32 / 2.0).abs() < 0.01 && games < 4 && !self.stop.load(Ordering::Relaxed) {
                             games += 1;
-                            sa += if games % 2 == 1 { self.game(&mut host, a, b, &label(games), &mut count, on_update)? } else { 1.0 - self.game(&mut host, b, a, &label(games), &mut count, on_update)? };
+                            sa += if games % 2 == 1 { self.game(host, a, b, &label(games), &count, on_update)? } else { 1.0 - self.game(host, b, a, &label(games), &count, on_update)? };
                         }
                         let half = games as f32 / 2.0;
-                        next.push(if sa > half + 0.01 {
+                        Ok(if sa > half + 0.01 {
                             a
                         } else if sa < half - 0.01 {
                             b
                         } else {
                             a.min(b) // still tied: higher seed advances
-                        });
+                        })
+                    })?;
+                    if self.stop.load(Ordering::Relaxed) {
+                        return Ok(());
                     }
+                    next.extend(winners);
                     next.sort();
                     alive = next;
                     round += 1;
@@ -422,7 +491,7 @@ mod tests {
     fn three_engine_round_robin_and_knockout() {
         let dir = std::env::temp_dir().join(format!("cf-tourney-{}", std::process::id()));
         for format in [Format::RoundRobin, Format::Knockout] {
-            let cfg = TournamentConfig { name: "mini".into(), board_id: "standard".into(), format, entrants: vec![eng("A", 2), eng("B", 1), eng("C", 1)], games_per_pair: 2, max_plies: 60, rounds: None };
+            let cfg = TournamentConfig { name: "mini".into(), board_id: "standard".into(), format, entrants: vec![eng("A", 2), eng("B", 1), eng("C", 1)], games_per_pair: 2, max_plies: 60, rounds: None, concurrency: 1 };
             let r = Runner { cfg, rules: Arc::new(standard_rules()), db: Arc::new(Mutex::new(Db::memory().unwrap())), out_dir: dir.join(format!("{:?}", format)), state: Default::default(), stop: Default::default(), on_move: None };
             r.run(&|_| {});
             let s = r.state.lock().unwrap().clone();
@@ -437,6 +506,31 @@ mod tests {
             assert_eq!(r.db.lock().unwrap().stats().total_games as usize, s.games.len());
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// With concurrency on, several games really overlap; off, never more than one.
+    #[test]
+    fn concurrent_games_overlap_only_when_asked() {
+        for (conc, want_overlap) in [(1u32, false), (3, true)] {
+            let dir = std::env::temp_dir().join(format!("cf-par-{}-{}", conc, std::process::id()));
+            let entrants = vec![eng("A", 2), eng("B", 2), eng("C", 2), eng("D", 2)];
+            let cfg = TournamentConfig { name: "p".into(), board_id: "standard".into(), format: Format::RoundRobin, entrants, games_per_pair: 1, max_plies: 30, rounds: None, concurrency: conc };
+            let r = Runner { cfg, rules: Arc::new(standard_rules()), db: Arc::new(Mutex::new(Db::memory().unwrap())), out_dir: dir.clone(), state: Default::default(), stop: Default::default(), on_move: None };
+            let most = Mutex::new(0usize);
+            r.run(&|st| {
+                let mut m = most.lock().unwrap();
+                *m = (*m).max(st.playing.len());
+            });
+            let st = r.state.lock().unwrap().clone();
+            assert!(st.error.is_none(), "{:?}", st.error);
+            assert_eq!(st.games.len(), 6);
+            assert_eq!(st.standings.iter().map(|x| x.played).sum::<u32>(), 12);
+            let m = *most.lock().unwrap();
+            assert_eq!(m > 1, want_overlap, "concurrency {conc}: at most {m} at once");
+            let files: std::collections::HashSet<_> = st.games.iter().map(|g| g.pgn_file.clone()).collect();
+            assert_eq!(files.len(), 6, "every game gets its own PGN file");
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     #[test]
@@ -470,7 +564,7 @@ mod tests {
         let db = Arc::new(Mutex::new(Db::memory().unwrap()));
         for (format, expect) in [(Format::Swiss, 6usize), (Format::Gauntlet, 4)] {
             let entrants = vec![eng("A", 2), eng("B", 1), eng("C", 1), eng("D", 1), eng("E", 1)];
-            let cfg = TournamentConfig { name: "t".into(), board_id: "standard".into(), format, entrants, games_per_pair: 1, max_plies: 40, rounds: Some(3) };
+            let cfg = TournamentConfig { name: "t".into(), board_id: "standard".into(), format, entrants, games_per_pair: 1, max_plies: 40, rounds: Some(3), concurrency: 3 };
             let seen = Arc::new(Mutex::new(0usize));
             let s2 = seen.clone();
             let r = Runner { cfg, rules: Arc::new(standard_rules()), db: db.clone(), out_dir: dir.join(format!("{:?}", format)), state: Default::default(), stop: Default::default(), on_move: Some(Box::new(move |_, _, _, _, _| *s2.lock().unwrap() += 1)) };

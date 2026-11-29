@@ -60,6 +60,13 @@ pub struct Session {
     pub notes: crate::core::annot::Notes,
 }
 
+impl Session {
+    /// A new game at the start position with these seats.
+    pub fn fresh(rules: Arc<Rules>, seats: Vec<Seat>) -> Session {
+        Session { game: Game::new(rules), seats, gen: 0, god_lock: false, recorded: false, clock: None, trainer: None, lan: None, chat: vec![], banter: Default::default(), move_clocks: vec![], training: Default::default(), veil: Default::default(), notes: Default::default() }
+    }
+}
+
 /// Per-game training state (reset whenever the session game is replaced).
 #[derive(Default)]
 pub struct Training {
@@ -201,6 +208,8 @@ pub struct Inner {
     pub catalog: Mutex<Catalog>,
     pub rules: Mutex<HashMap<String, Arc<Rules>>>,
     pub session: Mutex<Session>,
+    /// Minimised games (multi-board view).
+    pub boards: Mutex<crate::boards::Boards>,
     pub play_host: Mutex<EngineHost>,
     pub ana_host: Mutex<EngineHost>,
     pub play_stop: Mutex<Arc<AtomicBool>>,
@@ -241,7 +250,7 @@ impl Inner {
         let rules = Arc::new(crate::core::standard_rules());
         let mut ai = default_engine();
         ai.elo = Some(1500);
-        let session = Session { game: Game::new(rules.clone()), seats: vec![Seat { human: true, engine: None, remote: None }, Seat { human: false, engine: Some(ai), remote: None }], gen: 0, god_lock: false, recorded: false, clock: None, trainer: None, lan: None, chat: vec![], banter: Default::default(), move_clocks: vec![], training: Default::default(), veil: Default::default(), notes: Default::default() };
+        let session = Session::fresh(rules.clone(), vec![Seat { human: true, engine: None, remote: None }, Seat { human: false, engine: Some(ai), remote: None }]);
         let mut rc = HashMap::new();
         rc.insert("standard".to_string(), rules);
         Ok(Inner {
@@ -249,6 +258,7 @@ impl Inner {
             catalog: Mutex::new(catalog),
             rules: Mutex::new(rc),
             session: Mutex::new(session),
+            boards: Default::default(),
             play_host: Default::default(),
             ana_host: Default::default(),
             play_stop: Default::default(),
@@ -602,7 +612,7 @@ pub(crate) fn validate_seats_for_test(r: &Rules, seats: &[Seat]) -> Result<(), S
     validate_seats(r, seats)
 }
 
-fn search_input(g: &Game) -> SearchInput {
+pub(crate) fn search_input(g: &Game) -> SearchInput {
     SearchInput {
         rules: g.rules.clone(),
         pos: *g.current(),
@@ -1383,7 +1393,7 @@ fn default_book_pick(inner: &Inner, input: &SearchInput) -> Option<Decision> {
 }
 
 /// Named default-book lines first; once the game leaves them, your personal book.
-fn book_pick(inner: &Inner, input: &SearchInput) -> Option<Decision> {
+pub(crate) fn book_pick(inner: &Inner, input: &SearchInput) -> Option<Decision> {
     default_book_pick(inner, input).or_else(|| personal_book_pick(inner, input))
 }
 
@@ -1793,6 +1803,12 @@ struct LiveGame {
 #[tauri::command]
 pub fn leaderboard(state: State<'_, AppState>) -> Vec<crate::data::RatingRow> {
     lock(&state.0.db).leaderboard()
+}
+
+/// Most games a tournament may run at once on this machine.
+#[tauri::command]
+pub fn tournament_max_concurrency() -> u32 {
+    tournament::max_concurrency()
 }
 
 #[tauri::command]
@@ -3294,6 +3310,15 @@ pub fn lan_leave(state: State<'_, AppState>) -> crate::lan::LanStatus {
 #[tauri::command]
 pub fn app_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
+}
+
+/// A throwaway instance on `dir` with the repo's mods (tests in other modules).
+#[cfg(test)]
+pub(crate) fn test_inner(dir: &std::path::Path) -> Inner {
+    let _ = std::fs::remove_dir_all(dir);
+    let user_mods = dir.join("mods");
+    let mods = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../mods");
+    Inner::new(Paths { data: dir.to_path_buf(), mod_dirs: vec![mods, user_mods.clone()], user_mods }).unwrap()
 }
 
 #[cfg(test)]

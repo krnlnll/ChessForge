@@ -126,6 +126,13 @@ export function TournamentPanel({ catalog, onError, onWatch }: { catalog: Catalo
   const [gpp, setGpp] = useState(2);
   const [ms, setMs] = useState(300);
   const [maxPlies, setMaxPlies] = useState(300);
+  // Games at once: off by default; when on, half the CPU threads (2..4) to start with.
+  const [cpus, setCpus] = useState(2);
+  const [parallel, setParallel] = useState(false);
+  const [conc, setConc] = useState(2);
+  useEffect(() => {
+    api.tournamentMaxConcurrency().then((n) => { setCpus(n); setConc(Math.max(2, Math.min(4, Math.floor(n / 2)))); }).catch(() => undefined);
+  }, []);
   useEffect(() => {
     api.tournamentStatus().then(setSt).catch(onError);
     const un = listen<TournamentState>("tournament", (e) => setSt(e.payload));
@@ -144,7 +151,7 @@ export function TournamentPanel({ catalog, onError, onWatch }: { catalog: Catalo
       return { ...e, id: `${e.id}#${i}`, moveTimeMs: ms };
     });
     try {
-      setSt(await api.tournamentStart({ name: t("trn.defaultName", { date: new Date().toLocaleString() }), boardId, format, entrants, gamesPerPair: gpp, maxPlies, rounds: format === "swiss" ? rounds : null }));
+      setSt(await api.tournamentStart({ name: t("trn.defaultName", { date: new Date().toLocaleString() }), boardId, format, entrants, gamesPerPair: gpp, maxPlies, rounds: format === "swiss" ? rounds : null, concurrency: parallel ? conc : 1 }));
     } catch (e) {
       onError(e);
     }
@@ -184,6 +191,8 @@ export function TournamentPanel({ catalog, onError, onWatch }: { catalog: Catalo
       {(format === "roundRobin" || format === "gauntlet") && <Slider label={t("trn.gamesPerPair")} min={1} max={6} value={gpp} onChange={setGpp} />}
       <Slider label={t("seat.timePerMove")} min={50} max={3000} step={50} value={ms} onChange={setMs} format={(v) => t("unit.ms", { v })} />
       <Slider label={t("trn.drawAfter")} min={60} max={600} step={20} value={maxPlies} onChange={setMaxPlies} />
+      <Toggle label={t("trn.parallel")} checked={parallel} onChange={setParallel} hint={t("trn.parallelHint", { n: cpus })} />
+      {parallel && <Slider label={t("trn.atOnce")} min={2} max={Math.max(2, cpus)} value={conc} onChange={setConc} />}
       <div className="row">
         <button className="btn primary" onClick={start} disabled={picked.length < 2 || !!st?.running}>{t("trn.start")}</button>
         <button className="btn danger" onClick={() => api.tournamentStop()} disabled={!st?.running}>{t("trn.stop")}</button>
@@ -192,7 +201,8 @@ export function TournamentPanel({ catalog, onError, onWatch }: { catalog: Catalo
       {st && st.name && (
         <div className="stack">
           <div className="section-title"><h3>{st.name}</h3><span className="tag neutral">{status}</span></div>
-          {st.current && <p className="dim">{st.current}</p>}
+          {(st.playing?.length ?? 0) > 1 && <p className="dim">{t("trn.playingNow", { n: st.playing.length, list: st.playing.join(" · ") })}</p>}
+          {(st.playing?.length ?? 0) <= 1 && st.current && <p className="dim">{st.current}</p>}
           {st.error && <p className="error">{st.error}</p>}
           <table className="tbl">
             <thead><tr><th>{t("trn.engine")}</th><th>{t("trn.colP")}</th><th>{t("trn.colW")}</th><th>{t("trn.colD")}</th><th>{t("trn.colL")}</th><th>{t("trn.colPts")}</th></tr></thead>

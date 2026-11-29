@@ -212,13 +212,16 @@ export interface Standing { name: string; played: number; wins: number; draws: n
 export interface GameSummary { round: string; white: string; black: string; result: string; reason: string; plies: number; pgnFile: string }
 export interface TournamentState {
   running: boolean; name: string; format: Format | null; boardId: string; byes: string[];
-  standings: Standing[]; games: GameSummary[]; current: string | null; totalGames: number;
+  standings: Standing[]; games: GameSummary[]; current: string | null; playing: string[]; totalGames: number;
   winner: string | null; error: string | null; outDir: string;
 }
 export interface TournamentConfig {
   name: string; boardId: string; format: Format; entrants: EngineSpec[];
   gamesPerPair: number; maxPlies: number; rounds: number | null;
+  /** Games at the same time (1 = one after another). */
+  concurrency?: number;
 }
+export interface BoardsView { active: number; tiles: { id: number; active: boolean; view: GameView }[] }
 export interface EngineProbe { name: string; options: string[]; supportsElo: boolean; supportsSkill: boolean }
 export interface LicenseStatus { pendingKey: string | null; admin: boolean }
 
@@ -285,6 +288,11 @@ export const api = {
   storedPgn: (id: number) => invoke<string | null>("stored_game_pgn", { id }),
   tournamentStart: (config: TournamentConfig) => invoke<TournamentState>("tournament_start", { config }),
   tournamentStatus: () => invoke<TournamentState>("tournament_status"),
+  tournamentMaxConcurrency: () => invoke<number>("tournament_max_concurrency"),
+  boardsList: () => invoke<BoardsView>("boards_list"),
+  boardAdd: () => invoke<BoardsView>("board_add"),
+  boardOpen: (id: number) => invoke<BoardsView>("board_open", { id }),
+  boardClose: (id: number) => invoke<BoardsView>("board_close", { id }),
   tournamentStop: () => invoke<void>("tournament_stop"),
   licenseStatus: () => invoke<LicenseStatus>("license_status"),
   licenseAck: () => invoke<void>("license_ack"),

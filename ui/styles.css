@@ -629,3 +629,20 @@ textarea { width: 100%; font: inherit; resize: vertical; border: 1px solid var(-
 /* ---- optional 3D board ---- */
 .board3d { width: 100%; height: 100%; border-radius: var(--r-sm); overflow: hidden; background: radial-gradient(circle at 50% 30%, var(--surface-2), var(--bg)); touch-action: none; }
 .board3d canvas { width: 100% !important; height: 100% !important; display: block; cursor: grab; }
+
+/* ---- multi-board: games as tiles ---- */
+.multi { width: 100%; height: 100%; overflow: auto; display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-2); }
+.multi-head { display: flex; align-items: center; gap: var(--sp-3); }
+.multi-head h2 { margin: 0; font-size: 1.1rem; }
+.multi-grid { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-content: flex-start; }
+.tile { position: relative; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--panel-bg); }
+.tile.active { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tile.waiting { border-color: var(--warning, var(--text)); }
+.tile-open { display: flex; flex-direction: column; gap: 4px; padding: var(--sp-2); background: none; border: 0; color: inherit; cursor: pointer; text-align: left; font: inherit; }
+.tile-open:hover { background: var(--surface-2); }
+.tile-open:focus-visible { outline: 2px solid var(--accent); }
+.tile-board { pointer-events: none; }
+.tile-names { font-size: .85rem; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile-status { font-size: .75rem; color: var(--text-dim); max-width: 240px; }
+.tile-close { position: absolute; bottom: 6px; right: 6px; }
+.tile.tourney { border-style: dashed; }
