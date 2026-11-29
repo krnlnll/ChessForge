@@ -72,6 +72,10 @@ pub fn preview_piece(piece: &PieceDesc, catalog: &[PieceDesc]) -> Result<Vec<Rea
         castling: Default::default(),
         random_back_rank: false,
         drops: false,
+        antichess: false,
+        no_checks: false,
+        goal_race: false,
+        fog: false,
     };
     let r = Rules::compile(&board, &pieces)?;
     let from = (c * N + c) as usize;

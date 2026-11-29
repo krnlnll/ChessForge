@@ -1,0 +1,24 @@
+{
+  "id": "commoner",
+  "name": "Commoner king",
+  "symbol": "C",
+  "value": 300,
+  "looksLike": "king",
+  "description": "Moves like a king but is an ordinary piece: it can be captured and is never in check (Antichess).",
+  "moves": [
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "symmetry": "all"
+    }
+  ]
+}

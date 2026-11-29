@@ -1013,5 +1013,21 @@
   "camp.inferno.desc": "Brasa ataca desde la primera jugada. Resiste y contraataca.",
   "camp.final.name": "El examen final",
   "camp.final.desc": "La Profesora a toda máquina, y tú llevas las negras.",
-  "error.God mode is off during a campaign level": "El Modo Dios está apagado durante un nivel de campaña"
+  "error.God mode is off during a campaign level": "El Modo Dios está apagado durante un nivel de campaña",
+  "fog.noHelp": "Niebla de guerra: el análisis del motor, las pistas y el profesor se apagan (mostrarían lo que la niebla oculta).",
+  "reason.lost all pieces": "perdieron todas sus piezas",
+  "reason.no moves left": "sin jugadas",
+  "reason.both kings reached the goal": "los dos reyes llegaron a la meta",
+  "error.analysis is off in fog of war": "El análisis está apagado en la niebla de guerra",
+  "piece.commoner": "Rey (pieza común)",
+  "piece.racing-king": "Rey",
+  "piece.horde-pawn": "Peón",
+  "board.antichess.name": "Antiajedrez",
+  "board.antichess.desc": "Ajedrez perdedor: capturar es obligatorio, el rey es una pieza más y ganas si pierdes todas tus piezas o te quedas sin jugadas. Solo motor interno.",
+  "board.racing-kings.name": "Carrera de reyes",
+  "board.racing-kings.desc": "Sin peones ni jaques: gana el primer rey que llega a la octava fila. Si llegan las blancas y las negras pueden llegar en la jugada siguiente, son tablas. Solo motor interno.",
+  "board.horde.name": "Horda",
+  "board.horde.desc": "Las blancas tienen 36 peones y ningún rey; las negras, un ejército normal. Las negras ganan capturando todas las piezas blancas; las blancas, dando mate. Solo motor interno.",
+  "board.fog-of-war.name": "Niebla de guerra",
+  "board.fog-of-war.desc": "Solo ves tus piezas y las casillas a las que pueden ir. No hay jaque: captura al rey enemigo para ganar. La ayuda del motor se apaga mientras dura. Solo motor interno (que sí ve todo el tablero)."
 }

@@ -1,0 +1,26 @@
+{
+  "id": "racing-king",
+  "name": "Racing king",
+  "symbol": "J",
+  "value": 0,
+  "role": "king",
+  "royal": true,
+  "looksLike": "king",
+  "description": "A king that cannot castle (Racing Kings).",
+  "moves": [
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "symmetry": "all"
+    }
+  ]
+}

@@ -225,7 +225,8 @@ export default function App() {
       setThinking(true);
       try {
         const r = await api.engineMove();
-        if (r.decision) setDecision(r.decision);
+        // In fog of war the engine's move must stay hidden.
+        setDecision(r.decision && !r.view.fog ? r.decision : null);
         if (r.banter.length) setRtFeed((old) => [...old, ...r.banter]);
         setView(r.applied ? r.view : await api.state());
       } catch (e) {
@@ -241,7 +242,7 @@ export default function App() {
 
   const runAnalysis = useCallback(async (v: GameView) => {
     // No engine help in a running game against a person (the core refuses too).
-    if (v.outcome.type !== "ongoing" || v.seats.some((s) => s.remote)) return;
+    if (v.outcome.type !== "ongoing" || v.seats.some((s) => s.remote) || v.fog) return;
     setAnalyzing(true);
     try {
       const a = await api.analyze(prefs.analysisEngine, prefs.analysisMs);
@@ -505,7 +506,9 @@ export default function App() {
   const puzzleDone = learn?.kind === "puzzle" && !!learn.result?.correct;
   const interactive = view.outcome.type === "ongoing" && (humanTurn || godAllowed) && !trainerWaiting && !puzzleDone
     && learn?.kind !== "calc" && !(learn?.kind === "guess" && learn.g.done) && !(learn?.kind === "drill" && !!learn.result);
-  const lanLive = view.outcome.type === "ongoing" && view.seats.some((s) => s.remote);
+  // No engine help while playing a person over the LAN, or in fog of war.
+  const fogLive = view.outcome.type === "ongoing" && !!view.fog;
+  const lanLive = view.outcome.type === "ongoing" && view.seats.some((s) => s.remote) || fogLive;
 
   const fresh = analysis && analysis.hash === view.hash ? analysis : null;
   const marks: Marks = { arrows: [], blocks: [], dots: [] };
@@ -513,12 +516,13 @@ export default function App() {
   if (prefs.trail) {
     const n = view.teams.length;
     for (let i = Math.max(0, view.cursor - n); i < view.cursor - 1; i++) {
+      if (!view.history[i].uci) continue; // hidden by the fog
       const [a, b] = uciCells(view.history[i].uci, view.width);
       marks.arrows.push({ from: a, to: b, color: "var(--mark-trail)", width: 8, opacity: 0.45 });
     }
   }
   // Veiled boards (ghost / blindfold) hide engine marks too: arrows would give the pieces away.
-  if (fresh && fresh.ranked.length && veil === "off") {
+  if (fresh && fresh.ranked.length && veil === "off" && !view.fog) {
     const best = fresh.ranked[0];
     const worst = fresh.ranked[fresh.ranked.length - 1];
     // Colour-blind mode: Okabe-Ito colours plus shape (head) and pattern (dash) and a halo.
@@ -849,7 +853,7 @@ export default function App() {
           <div className="sr-only" aria-live="polite">{moveSaid}</div>
           {!learn && !lanSt?.spectator && (view.seats.some((s) => s.remote) || view.seats.filter((s) => s.human).length >= 2) && <ChatCard view={view} onError={fail} />}
           {lanSt?.state === "connected" && view.seats.some((s) => s.remote) && <LanBar st={lanSt} view={view} onView={setView} onError={fail} />}
-          {lanLive && <div className="notice" role="status">{t("lan.noHelp")}</div>}
+          {lanLive && <div className="notice" role="status">{fogLive ? t("fog.noHelp") : t("lan.noHelp")}</div>}
           {!lanLive && catalog.personalities.length > 1 && (
             <RoundtableCard catalog={catalog} view={view} feed={rtFeed} setFeed={setRtFeed} focus={rtFocus} setFocus={setRtFocus} onError={fail} />
           )}

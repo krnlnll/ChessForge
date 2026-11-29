@@ -90,6 +90,8 @@ export interface GameView {
   checks: [number[], number] | null;
   goal: number[];
   variant: string[];
+  /** Fog of war: cells the viewing side can see (null = everything). */
+  fog?: boolean[] | null;
 }
 
 /** `LegalView.from` of a drop from the hand (Crazyhouse). */
@@ -98,6 +100,8 @@ export const DROP = 254;
 export interface PieceView {
   id: string; name: string; symbol: string; svg: string | null; value: number;
   royal: boolean; castlePartner: boolean; effect: string; description: string | null;
+  /** Draw with this piece's art (variant pieces). */
+  looksLike?: string | null;
 }
 export interface SetupPiece { piece: string; team: number }
 export interface SetupDesc { cells: (SetupPiece | null)[]; side: number; castling: number[]; ep: number | null; active: boolean[]; pieces: string[] }

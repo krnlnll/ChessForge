@@ -297,6 +297,116 @@ mod tests {
         Catalog::load(&[dir])
     }
 
+    fn variant(id: &str) -> Arc<Rules> {
+        let c = repo_mods();
+        Arc::new(Rules::compile(c.board(id).unwrap_or_else(|| panic!("{}", id)), &c.pieces).unwrap())
+    }
+
+    fn sq(r: &Rules, s: &str) -> usize {
+        r.parse_sq(s).unwrap()
+    }
+
+    #[test]
+    fn antichess_forces_captures_and_losing_everything_wins() {
+        let r = variant("antichess");
+        let mut g = Game::new(r.clone());
+        for m in ["e2e3", "b7b5"] {
+            g.play_uci(m).unwrap();
+        }
+        // Bxb5 is available, so every legal move must be a capture.
+        let legal = g.legal();
+        assert!(!legal.is_empty() && legal.iter().all(|m| m.is_capture()), "{:?}", legal.iter().map(|&m| r.uci(m)).collect::<Vec<_>>());
+        // The king is an ordinary piece: no check, it can be captured.
+        assert!(!r.in_check(g.current(), 0) && r.royal_team.iter().all(|x| !x));
+        // A side with no pieces wins; a side with no move wins.
+        let mut pos = r.start;
+        for c in 0..r.n_cells() {
+            r.set(&mut pos, c, crate::core::rules::Piece::EMPTY);
+        }
+        let k = r.kind_by_id("commoner").unwrap();
+        r.set(&mut pos, sq(&r, "h8"), crate::core::rules::Piece { kind: k + 1, team: 1, flags: 0 });
+        assert_eq!(Game::from_position(r.clone(), pos).outcome(), Outcome::Win { team: 0, reason: "lost all pieces".into() });
+        let pawn = r.kind_by_id("pawn").unwrap();
+        r.set(&mut pos, sq(&r, "a2"), crate::core::rules::Piece { kind: pawn + 1, team: 0, flags: 1 });
+        r.set(&mut pos, sq(&r, "a3"), crate::core::rules::Piece { kind: pawn + 1, team: 1, flags: 1 });
+        // White to move, its pawn is blocked: no move left, so White wins.
+        assert_eq!(Game::from_position(r.clone(), pos).outcome(), Outcome::Win { team: 0, reason: "no moves left".into() });
+        // The engine plays it (and must capture when it can).
+        let mut host = crate::engines::EngineHost::default();
+        let spec: crate::engines::EngineSpec = serde_json::from_value(serde_json::json!({ "id": "internal", "name": "i", "backend": { "type": "internal" }, "moveTimeMs": 100 })).unwrap();
+        let input = crate::engines::SearchInput { rules: r.clone(), pos: *g.current(), history: g.history_hashes(), start_fen: None, moves: vec![] };
+        let d = host.think(&spec, &input, false, None).unwrap();
+        assert!(legal.iter().any(|&m| r.uci(m) == d.uci), "engine must capture: {}", d.uci);
+    }
+
+    #[test]
+    fn racing_kings_forbid_checks_and_race_to_the_eighth_rank() {
+        let r = variant("racing-kings");
+        let g = Game::new(r.clone());
+        assert!(!g.legal().is_empty());
+        for &m in &g.legal() {
+            let mut child = *g.current();
+            r.apply(&mut child, m, None);
+            assert!(!r.in_check(&child, 1), "{} gives check", r.uci(m));
+        }
+        // Kings only: White on the 8th first, Black one step away = not over yet; Black arrives = draw.
+        let kk = r.kind_by_id("racing-king").unwrap();
+        let mut pos = r.start;
+        for c in 0..r.n_cells() {
+            r.set(&mut pos, c, crate::core::rules::Piece::EMPTY);
+        }
+        r.set(&mut pos, sq(&r, "h8"), crate::core::rules::Piece { kind: kk + 1, team: 0, flags: 1 });
+        r.set(&mut pos, sq(&r, "a7"), crate::core::rules::Piece { kind: kk + 1, team: 1, flags: 1 });
+        pos.side = 1;
+        let mut g = Game::from_position(r.clone(), pos);
+        assert_eq!(g.outcome(), Outcome::Ongoing, "Black may still reach the goal");
+        g.play_uci("a7a8").unwrap();
+        assert_eq!(g.outcome(), Outcome::Draw { reason: "both kings reached the goal".into() });
+        // Too far away: White wins at once.
+        let mut pos2 = pos;
+        r.set(&mut pos2, sq(&r, "a7"), crate::core::rules::Piece::EMPTY);
+        r.set(&mut pos2, sq(&r, "a5"), crate::core::rules::Piece { kind: kk + 1, team: 1, flags: 1 });
+        assert_eq!(Game::from_position(r.clone(), pos2).outcome(), Outcome::Win { team: 0, reason: "king of the hill".into() });
+    }
+
+    #[test]
+    fn horde_pawns_double_step_from_the_first_rank_and_die_out() {
+        let r = variant("horde");
+        assert_eq!(r.royal_team, vec![false, true]);
+        let g = Game::new(r.clone());
+        let ucis: Vec<String> = g.legal().iter().map(|&m| r.uci(m)).collect();
+        assert!(ucis.contains(&"a4a5".to_string()) && ucis.len() == 8, "only the front pawns can move at first: {:?}", ucis);
+        // Black wins by capturing the last white piece.
+        let hp = r.kind_by_id("horde-pawn").unwrap();
+        let rook = r.kind_by_id("rook").unwrap();
+        let king = r.kind_by_id("king").unwrap();
+        let mut pos = r.start;
+        for c in 0..r.n_cells() {
+            r.set(&mut pos, c, crate::core::rules::Piece::EMPTY);
+        }
+        r.set(&mut pos, sq(&r, "a1"), crate::core::rules::Piece { kind: hp + 1, team: 0, flags: 0 });
+        r.set(&mut pos, sq(&r, "a8"), crate::core::rules::Piece { kind: rook + 1, team: 1, flags: 1 });
+        r.set(&mut pos, sq(&r, "e8"), crate::core::rules::Piece { kind: king + 1, team: 1, flags: 1 });
+        pos.side = 0;
+        let mut g = Game::from_position(r.clone(), pos);
+        let first: Vec<String> = g.legal().iter().map(|&m| r.uci(m)).collect();
+        assert!(first.contains(&"a1a3".to_string()), "first-rank double step: {:?}", first);
+        g.play_uci("a1a2").unwrap();
+        g.play_uci("a8a2").unwrap();
+        assert!(matches!(g.outcome(), Outcome::Win { team: 1, .. }), "{:?}", g.outcome());
+    }
+
+    #[test]
+    fn fog_shows_only_your_pieces_and_their_moves() {
+        let r = variant("fog-of-war");
+        let g = Game::new(r.clone());
+        let seen = r.visible(g.current(), 0);
+        assert!(seen[sq(&r, "e2")] && seen[sq(&r, "e4")] && seen[sq(&r, "f3")], "own pieces and their moves");
+        assert!(!seen[sq(&r, "e7")] && !seen[sq(&r, "e5")], "the enemy camp is hidden");
+        // Kings are captured, not mated.
+        assert_eq!(r.board.royal_rule, crate::core::descriptor::RoyalRule::Capture);
+    }
+
     #[test]
     fn example_mods_load_without_errors() {
         let c = repo_mods();

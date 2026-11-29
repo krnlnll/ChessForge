@@ -328,7 +328,7 @@ Each section below was built, tested and exercised live (CDP-driven app windows)
     - In "4k3/8/5n2/3p4/8/8/8/3QK3", only Qxd5?? loses (Nxd5).
     - An 800 "human" grabs it at least 6 times in 200 (about 16 in practice). A 2400 never does, and an 800 default engine also falls for it.
     - 8/8 stable runs.
-  - All 90 Rust tests pass.
+  - All 89 Rust tests pass.
 - Live:
   - Play drawer: the rivals list and the campaign (level 1 open; levels 2–6 locked, with rewards "Premio: Bronze / Silver / Gold").
   - Brasa as White: after "…dxc4" her bubble said "¡dxc4! Mantengo la presión.".
@@ -341,3 +341,55 @@ Each section below was built, tested and exercised live (CDP-driven app windows)
 - I did not win a level by playing it in the UI. The full unlock path (win → next level → theme appears) is proven in the Rust test with real mates in the session.
 - Rivals comment on their own moves only, not on yours.
 - The human-like model is a heuristic; for real human imitation a Maia network can still be added as a UCI engine.
+
+---
+
+## Variants — Antichess, Racing Kings, Horde, Fog of war
+
+(Duck Chess, Bughouse and the visual rule editor are **not built**: see "Open decisions" at the end.)
+
+**Files:**
+- `core/descriptor.rs`: new board rules `antichess`, `noChecks`, `goalRace`, `fog`; `PieceDesc.looksLike`.
+- `core/rules.rs`:
+  - forced captures in `pseudo_moves`;
+  - no-check legality in `illegal_after`;
+  - winners for "lost all pieces" and the Racing Kings race;
+  - `royal_team`: a side without a king is eliminated when it has no pieces left;
+  - `visible()` for fog;
+  - relaxed board validation.
+- `core/game.rs` (antichess "no moves left" wins; Racing Kings draw).
+- `engines/internal` (Antichess material counts against you; terminal scores).
+- `app.rs`: fog view (`fog_viewer`, `apply_fog`), and engine help off in fog.
+- New mod pieces (`commoner`, `racing-king`, `horde-pawn`) and 4 boards in `mods/variants/`.
+- UI: fog shading, borrowed art (`looksLike`), hidden-move handling, strings.
+
+**Rules (all in Rust, shared by the game and the engine):**
+- **Antichess:** if a capture exists you must capture. The king is an ordinary piece. Losing all your pieces, or having no move, **wins**. The engine plays it (it offers material).
+- **Racing Kings:** no pawns. No move may give check or leave your king in check. The first king on the 8th rank wins; if White arrives first and Black can arrive on its very next move, it is a draw.
+- **Horde:** White has 36 pawns and no king, and its first-rank pawns may double-step. Black wins by capturing every white piece, White by checkmate. Stalemate is a draw.
+- **Fog of war:** kings are captured, not mated.
+  - You see only your pieces and the squares they can move to; the rest is shaded.
+  - The opponent's moves show as "?" and its last-move highlight is hidden when you can't see it.
+  - No FEN or check marks. Engine analysis, hints and the teacher are refused by the core, and the engine's move line is hidden.
+  - The viewer is: your side against an engine or over LAN; the side to move when two people share a computer; nobody (the whole board) when engines play each other.
+
+**Verified**
+- Rust:
+  - `antichess_forces_captures_and_losing_everything_wins`;
+  - `racing_kings_forbid_checks_and_race_to_the_eighth_rank` (no legal move gives check; the draw when Black catches up; the win when Black is too far);
+  - `horde_pawns_double_step_from_the_first_rank_and_die_out`;
+  - `fog_shows_only_your_pieces_and_their_moves`;
+  - the existing `the_internal_engine_plays_every_variant` now also plays the 4 new boards.
+  - 93 Rust tests pass.
+- Live:
+  - Antichess: after 1.e3 the engine answered …b5, and your only legal move was the forced Bxb5.
+  - Racing Kings: 21 legal moves at the start.
+  - Horde: 52 pieces, only the 8 front pawns can move, and the engine answered d5 with …e6.
+  - Fog: 32 squares hidden at the start. After e4, the engine's move shows as "?" and only the enemy piece you can see appears; analysis was refused with "analysis is off in fog of war".
+  - A leak was found and fixed during the test: the engine's last move was shown in the analysis card.
+  - No console errors.
+- Screenshots: `s2h-antichess.png`, `s2h-racing.png`, `s2h-horde.png`, `s2h-fog.png`.
+
+**Honest notes:**
+- In fog the internal engine sees the whole board (it is not playing with hidden information).
+- Variants use the internal engine only.

@@ -1,0 +1,38 @@
+{
+  "id": "antichess",
+  "name": "Antichess",
+  "width": 8,
+  "height": 8,
+  "teams": [
+    {
+      "name": "White",
+      "color": "#f4f1e8",
+      "forward": "north"
+    },
+    {
+      "name": "Black",
+      "color": "#23232b",
+      "forward": "south"
+    }
+  ],
+  "description": "Losing chess: captures are compulsory, the king is an ordinary piece, and you win by losing all your pieces or having no move. Internal engine only.",
+  "layout": [
+    "R1 N1 B1 Q1 C1 B1 N1 R1",
+    "P1 P1 P1 P1 P1 P1 P1 P1",
+    ". . . . . . . .",
+    ". . . . . . . .",
+    ". . . . . . . .",
+    ". . . . . . . .",
+    "P0 P0 P0 P0 P0 P0 P0 P0",
+    "R0 N0 B0 Q0 C0 B0 N0 R0"
+  ],
+  "royalRule": "capture",
+  "antichess": true,
+  "promotionTo": [
+    "queen",
+    "rook",
+    "bishop",
+    "knight",
+    "commoner"
+  ]
+}

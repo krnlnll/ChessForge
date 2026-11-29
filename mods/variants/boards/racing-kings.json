@@ -1,0 +1,42 @@
+{
+  "id": "racing-kings",
+  "name": "Racing Kings",
+  "width": 8,
+  "height": 8,
+  "teams": [
+    {
+      "name": "White",
+      "color": "#f4f1e8",
+      "forward": "north"
+    },
+    {
+      "name": "Black",
+      "color": "#23232b",
+      "forward": "south"
+    }
+  ],
+  "description": "No pawns and no checks: the first king to reach the 8th rank wins. If White arrives first and Black can arrive on the very next move, it is a draw. Internal engine only.",
+  "layout": [
+    ". . . . . . . .",
+    ". . . . . . . .",
+    ". . . . . . . .",
+    ". . . . . . . .",
+    ". . . . . . . .",
+    ". . . . . . . .",
+    "J1 R1 B1 N1 N0 B0 R0 J0",
+    "Q1 R1 B1 N1 N0 B0 R0 Q0"
+  ],
+  "noChecks": true,
+  "goalRace": true,
+  "goalSquares": [
+    "a8",
+    "b8",
+    "c8",
+    "d8",
+    "e8",
+    "f8",
+    "g8",
+    "h8"
+  ],
+  "promotionTo": []
+}

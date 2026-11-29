@@ -585,3 +585,6 @@ h4.sub { font-size: var(--fs-1); text-transform: uppercase; letter-spacing: .06e
 .campaign li.done .camp-n { background: var(--success); color: var(--text-inverse); }
 .camp-n { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: var(--fs-1); font-weight: 700; background: var(--surface-2); border: 1px solid var(--panel-border); }
 .player .say { max-width: 46%; font-size: var(--fs-1); padding: 2px 8px; border-radius: var(--r-sm); background: var(--surface-2); border: 1px solid var(--panel-border); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- fog of war ---- */
+.fog-cell { fill: var(--g-800); opacity: .72; pointer-events: none; }

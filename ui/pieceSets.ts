@@ -230,5 +230,7 @@ export function allSets(modSets: PieceSet[]): PieceSet[] {
 export function artFor(sets: PieceSet[], setId: string, piece: PieceView | undefined): string | null {
   if (!piece) return null;
   const set = sets.find((s) => s.id === setId);
-  return set?.svgs[piece.id] ?? minimal.svgs[piece.id] ?? piece.svg;
+  // Variant pieces may borrow another piece's art (a horde pawn looks like a pawn).
+  const id = piece.svg ? piece.id : piece.looksLike ?? piece.id;
+  return set?.svgs[id] ?? minimal.svgs[id] ?? piece.svg;
 }

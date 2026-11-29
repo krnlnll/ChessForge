@@ -55,8 +55,14 @@ pub fn outcome_of(rules: &Rules, pos: &Position, history: &[Position]) -> Outcom
     if let Some((t, reason)) = rules.variant_winner(pos) {
         return Outcome::Win { team: t as u8, reason: reason.into() };
     }
+    if rules.goal_race_draw(pos) {
+        return Outcome::Draw { reason: "both kings reached the goal".into() };
+    }
     if rules.legal_moves(pos).is_empty() {
         let side = pos.side as usize;
+        if rules.board.antichess {
+            return Outcome::Win { team: side as u8, reason: "no moves left".into() };
+        }
         return if rules.in_check(pos, side) {
             let winner = rules.next_team(pos, side) as u8;
             Outcome::Win { team: winner, reason: "checkmate".into() }

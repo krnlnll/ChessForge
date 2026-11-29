@@ -1,0 +1,65 @@
+{
+  "id": "horde-pawn",
+  "name": "Horde pawn",
+  "symbol": "H",
+  "value": 100,
+  "role": "pawn",
+  "promotes": true,
+  "resetsFifty": true,
+  "looksLike": "pawn",
+  "description": "A pawn that may also advance two squares from its first rank (Horde).",
+  "moves": [
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          0,
+          1
+        ]
+      ],
+      "mode": "move"
+    },
+    {
+      "kind": "rider",
+      "offsets": [
+        [
+          0,
+          1
+        ]
+      ],
+      "mode": "move",
+      "minSteps": 2,
+      "maxSteps": 2,
+      "fromRank": 1,
+      "doubleStep": true
+    },
+    {
+      "kind": "rider",
+      "offsets": [
+        [
+          0,
+          1
+        ]
+      ],
+      "mode": "move",
+      "minSteps": 2,
+      "maxSteps": 2,
+      "fromRank": 0
+    },
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          1,
+          1
+        ],
+        [
+          -1,
+          1
+        ]
+      ],
+      "mode": "capture",
+      "enPassant": true
+    }
+  ]
+}

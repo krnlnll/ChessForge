@@ -1,0 +1,35 @@
+{
+  "id": "horde",
+  "name": "Horde",
+  "width": 8,
+  "height": 8,
+  "teams": [
+    {
+      "name": "White",
+      "color": "#f4f1e8",
+      "forward": "north"
+    },
+    {
+      "name": "Black",
+      "color": "#23232b",
+      "forward": "south"
+    }
+  ],
+  "description": "White has 36 pawns and no king; Black has a normal army. Black wins by capturing every white piece, White by checkmate. Internal engine only.",
+  "layout": [
+    "R1 N1 B1 Q1 K1 B1 N1 R1",
+    "P1 P1 P1 P1 P1 P1 P1 P1",
+    ". . . . . . . .",
+    ". H0 H0 . . H0 H0 .",
+    "H0 H0 H0 H0 H0 H0 H0 H0",
+    "H0 H0 H0 H0 H0 H0 H0 H0",
+    "H0 H0 H0 H0 H0 H0 H0 H0",
+    "H0 H0 H0 H0 H0 H0 H0 H0"
+  ],
+  "promotionTo": [
+    "queen",
+    "rook",
+    "bishop",
+    "knight"
+  ]
+}

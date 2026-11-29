@@ -142,6 +142,9 @@ pub struct Rules {
     pub goal_dist: Vec<i32>,
     /// Per team: (kind, pattern) pairs able to capture, for reverse attack lookup.
     attackers: Vec<Vec<(u8, u16)>>,
+    /// Per team: starts with a royal piece. Teams without one (Horde's pawns)
+    /// are eliminated when they have no pieces left instead.
+    pub royal_team: Vec<bool>,
 }
 
 const KING_DIRS: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
@@ -295,17 +298,25 @@ impl Rules {
         }
         drop(add_kind);
 
-        // Exactly one royal per team.
-        for t in 0..nt {
-            let n = placed.iter().filter(|p| p.2 as usize == t && kinds[p.1 as usize].desc.royal).count();
-            if n != 1 {
+        // At most one royal per team. A team without one (Horde's pawns, every
+        // Antichess team) loses by having no pieces left instead (wins, in Antichess);
+        // that needs exactly two teams, and Antichess needs no royal at all.
+        let royals: Vec<usize> = (0..nt).map(|t| placed.iter().filter(|p| p.2 as usize == t && kinds[p.1 as usize].desc.royal).count()).collect();
+        for (t, &n) in royals.iter().enumerate() {
+            if n > 1 || (n == 0 && nt != 2) {
                 return Err(format!("board {}: team {} must have exactly one royal piece (has {})", board.id, t, n));
             }
         }
+        if board.antichess && royals.iter().any(|&n| n > 0) {
+            return Err(format!("board {}: antichess boards have no royal pieces (use the commoner king)", board.id));
+        }
 
-        // Variant rules need 2 teams and checkmate royals (they are defined in those terms).
-        if board.is_variant_ruleset() && (nt != 2 || board.royal_rule != RoyalRule::Checkmate) {
-            return Err(format!("board {}: variant rules need 2 teams and royalRule \"checkmate\"", board.id));
+        // Variant rules need 2 teams; most are defined in terms of checkmate royals,
+        // except Antichess and Fog of war, which need capturable kings.
+        let capture_variant = board.antichess || board.fog;
+        let rule_ok = if capture_variant { board.royal_rule == RoyalRule::Capture } else { board.royal_rule == RoyalRule::Checkmate };
+        if board.is_variant_ruleset() && (nt != 2 || !rule_ok) {
+            return Err(format!("board {}: variant rules need 2 teams and royalRule \"{}\"", board.id, if capture_variant { "capture" } else { "checkmate" }));
         }
         if board.drops && kinds.len() > HAND_KINDS {
             return Err(format!("board {}: drop boards support at most {} piece kinds", board.id, HAND_KINDS));
@@ -404,6 +415,7 @@ impl Rules {
             goal,
             goal_dist,
             attackers,
+            royal_team: vec![],
         };
         let mut pos = rules.start;
         for (idx, k, t) in placed {
@@ -414,6 +426,7 @@ impl Rules {
             pos.hash ^= rules.z_alive[t];
         }
         rules.start = pos;
+        rules.royal_team = (0..nt).map(|t| pos.royal[t] != NO_SQ).collect();
         if standard {
             // Standard chess must also be valid by FEN round-trip (sanity check).
             debug_assert!(rules.kinds.iter().any(|k| k.desc.castles));
@@ -521,6 +534,24 @@ impl Rules {
 
     /// A variant-specific win in `pos`: (winning team, reason).
     pub fn variant_winner(&self, pos: &Position) -> Option<(usize, &'static str)> {
+        if self.board.antichess {
+            if let Some(t) = (0..self.n_teams()).find(|&t| self.alive(pos, t) && self.piece_count(pos, t) == 0) {
+                return Some((t, "lost all pieces"));
+            }
+        }
+        if self.board.goal_race && self.n_teams() == 2 {
+            let on = |t: usize| pos.royal[t] != NO_SQ && self.goal[pos.royal[t] as usize];
+            return match (on(0), on(1)) {
+                (true, true) => None, // a draw (see `goal_race_draw`)
+                (false, true) => Some((1, "king of the hill")),
+                (true, false) => {
+                    // Team 1 still has one move to reach the goal too.
+                    let reply_reaches = pos.side == 1 && self.legal_moves(pos).iter().any(|m| m.from == pos.royal[1] && self.goal[m.to as usize]);
+                    if reply_reaches { None } else { Some((0, "king of the hill")) }
+                }
+                (false, false) => None,
+            };
+        }
         if let Some(n) = self.board.checks_to_win {
             if let Some(t) = (0..self.n_teams()).find(|&t| pos.checks[t] >= n) {
                 return Some((t, "three checks"));
@@ -537,10 +568,43 @@ impl Rules {
         None
     }
 
+    /// Racing Kings: both kings stand on the goal (team 1 caught up): a draw.
+    pub fn goal_race_draw(&self, pos: &Position) -> bool {
+        self.board.goal_race && (0..2).all(|t| pos.royal[t] != NO_SQ && self.goal[pos.royal[t] as usize])
+    }
+
+    /// Fog of war: the cells `team` can see — its own pieces and every square
+    /// they could move to (pawns see diagonals only where they could capture).
+    pub fn visible(&self, pos: &Position, team: usize) -> Vec<bool> {
+        let mut seen = vec![false; self.n_cells()];
+        let mut as_team = *pos;
+        as_team.side = team as u8;
+        let mut moves = Vec::new();
+        self.pseudo_moves(&as_team, &mut moves);
+        for c in 0..self.n_cells() {
+            let p = pos.cells[c];
+            if !p.is_empty() && p.team as usize == team {
+                seen[c] = true;
+            }
+        }
+        for m in moves {
+            seen[m.to as usize] = true;
+        }
+        seen
+    }
+
+    pub fn piece_count(&self, pos: &Position, team: usize) -> usize {
+        (0..self.n_cells()).filter(|&c| !pos.cells[c].is_empty() && pos.cells[c].team as usize == team).count()
+    }
+
     /// After team `me` moved into `child`: is that move illegal (own royal exposed)?
     pub fn illegal_after(&self, child: &Position, me: usize) -> bool {
         if self.board.royal_rule != RoyalRule::Checkmate {
             return false;
+        }
+        if self.board.no_checks {
+            // Racing Kings: nobody may be in check after a move.
+            return (0..self.n_teams()).any(|t| self.alive(child, t) && self.in_check(child, t));
         }
         if self.board.atomic {
             if child.royal[me] == NO_SQ {
@@ -701,6 +765,10 @@ impl Rules {
                 }
                 out.truncate(keep);
             }
+        }
+        // Antichess: if any capture is possible, a capture must be made.
+        if self.board.antichess && out.iter().any(|m| m.is_capture()) {
+            out.retain(|m| m.is_capture());
         }
     }
 
@@ -1087,9 +1155,14 @@ impl Rules {
 
     /// Shared end of every move: eliminations, turn order, check counting.
     fn end_turn(&self, pos: &mut Position, team: usize) {
-        // Royal captured => eliminate that team (only possible with royalRule capture).
+        // Royal captured => eliminate that team (only possible with royalRule capture);
+        // a team that never had a royal piece is eliminated when it has no pieces left.
         for t in 0..self.n_teams() {
-            if self.alive(pos, t) && pos.royal[t] == NO_SQ {
+            if !self.alive(pos, t) {
+                continue;
+            }
+            let gone = if self.royal_team.get(t).copied().unwrap_or(true) { pos.royal[t] == NO_SQ } else { !self.board.antichess && self.piece_count(pos, t) == 0 };
+            if gone {
                 self.eliminate(pos, t);
             }
         }
@@ -1169,7 +1242,7 @@ impl Rules {
     /// Only royals (plus at most one minor piece) left => nobody can mate.
     pub fn insufficient_material(&self, pos: &Position) -> bool {
         // A bare king can still win on the hill, by checks, or with dropped pieces.
-        if self.alive_count(pos) != 2 || self.has_goal() || self.board.checks_to_win.is_some() || self.board.drops {
+        if self.alive_count(pos) != 2 || self.has_goal() || self.board.checks_to_win.is_some() || self.board.drops || self.board.antichess || self.royal_team.iter().any(|r| !r) {
             return false;
         }
         let mut extra = 0;

@@ -115,6 +115,9 @@ pub enum Role {
 pub struct PieceDesc {
     pub id: String,
     pub name: String,
+    /// Draw this piece with another piece's art (e.g. a horde pawn looks like a pawn).
+    #[serde(default)]
+    pub looks_like: Option<String>,
     /// One uppercase letter used in notation and board layouts.
     pub symbol: String,
     /// Path to an SVG, relative to the mod folder (resolved by the mod loader).
@@ -224,6 +227,21 @@ pub struct BoardDesc {
     /// Chess960: shuffle the back rank at the start of every game.
     #[serde(default)]
     pub random_back_rank: bool,
+    /// Antichess (losing chess): captures are compulsory, there is no check, and a
+    /// team wins by losing all its pieces or by having no move.
+    #[serde(default)]
+    pub antichess: bool,
+    /// Racing Kings: no move may give check or leave your king in check.
+    #[serde(default)]
+    pub no_checks: bool,
+    /// Racing Kings tie rule: if team 0's king reaches the goal first, team 1
+    /// gets one more move; if its king also arrives, the game is drawn.
+    #[serde(default)]
+    pub goal_race: bool,
+    /// Fog of war: each side only sees its own pieces and the squares they can
+    /// move to (kings are captured, not mated; use with royalRule "capture").
+    #[serde(default)]
+    pub fog: bool,
     /// Crazyhouse: captured pieces join the capturer's hand and can be dropped.
     #[serde(default)]
     pub drops: bool,
@@ -240,6 +258,6 @@ pub enum CastlingMode {
 impl BoardDesc {
     /// Any rule beyond plain chess (used to keep external engines away).
     pub fn is_variant_ruleset(&self) -> bool {
-        !self.goal_squares.is_empty() || self.checks_to_win.is_some() || self.atomic || self.castling != CastlingMode::Classic || self.random_back_rank || self.drops
+        !self.goal_squares.is_empty() || self.checks_to_win.is_some() || self.atomic || self.castling != CastlingMode::Classic || self.random_back_rank || self.drops || self.antichess || self.no_checks || self.fog
     }
 }

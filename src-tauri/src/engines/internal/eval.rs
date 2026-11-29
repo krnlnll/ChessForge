@@ -182,6 +182,12 @@ pub fn evaluate(r: &Rules, t: &EvalTables, p: &EvalParams, pos: &Position, me: u
 /// Variant goals: checks already given, the royal's distance to the hill, pieces in hand.
 fn variant_terms(r: &Rules, pos: &Position, team: usize) -> i32 {
     let mut v = 0;
+    if r.board.antichess {
+        // Losing chess: every piece you still have counts against you (this
+        // cancels the normal material term and turns it around).
+        let mine: i32 = (0..r.n_cells()).map(|c| pos.cells[c]).filter(|p| !p.is_empty() && p.team as usize == team).map(|p| r.kinds[p.k()].value).sum();
+        v -= 2 * mine;
+    }
     if let Some(n) = r.board.checks_to_win {
         v += pos.checks[team] as i32 * 500 / n.max(1) as i32;
     }

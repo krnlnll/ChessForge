@@ -300,6 +300,7 @@ pub struct PieceView {
     castle_partner: bool,
     effect: CaptureEffect,
     description: Option<String>,
+    looks_like: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -408,6 +409,8 @@ pub struct GameView {
     goal: Vec<u8>,
     /// Rules summary for the UI ("atomic", "drops", ...).
     variant: Vec<&'static str>,
+    /// Fog of war: the cells the viewing side can see (None = everything).
+    fog: Option<Vec<bool>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -419,6 +422,7 @@ pub struct HandView {
 
 pub(crate) fn game_view(s: &Session) -> GameView {
     let mut v = view_of(&s.game, &s.seats, s.god_lock, s.gen, s.clock.as_ref());
+    apply_fog(s, &mut v);
     // Visibility is decided here, not in the UI: blindfold hides every piece,
     // ghost mode keeps only the team colour. Moves are still checked normally.
     match s.veil {
@@ -507,6 +511,7 @@ fn view_of(g: &Game, seats: &[Seat], god_lock: bool, gen: u64, clock: Option<&Cl
         .into_iter()
         .filter_map(|(on, v)| on.then_some(v))
         .collect(),
+        fog: None,
     }
 }
 
@@ -626,7 +631,7 @@ fn catalog_view(inner: &Inner) -> CatalogView {
         })
         .collect();
     CatalogView {
-        pieces: cat.pieces.iter().map(|p| PieceView { id: p.id.clone(), name: p.name.clone(), symbol: p.symbol.clone(), svg: p.svg.clone(), value: p.value, royal: p.royal, castle_partner: p.castle_partner, effect: p.on_capture, description: p.description.clone() }).collect(),
+        pieces: cat.pieces.iter().map(|p| PieceView { id: p.id.clone(), name: p.name.clone(), symbol: p.symbol.clone(), svg: p.svg.clone(), value: p.value, royal: p.royal, castle_partner: p.castle_partner, effect: p.on_capture, description: p.description.clone(), looks_like: p.looks_like.clone() }).collect(),
         boards,
         engines,
         presets: cat.engines.clone(),
@@ -1151,9 +1156,53 @@ pub(crate) fn validate_tc(tc: &TimeControl) -> Result<(), String> {
     if ok { Ok(()) } else { Err("invalid time control".into()) }
 }
 
-/// A game against a person on the LAN is in progress: no engine help for either side.
+/// A game against a person on the LAN, or a fog-of-war game, is in progress:
+/// no engine help (it would show what the fog hides).
 fn lan_live(s: &Session) -> bool {
-    s.lan.is_some() && s.game.outcome() == Outcome::Ongoing
+    (s.lan.is_some() || s.game.rules.board.fog) && s.game.outcome() == Outcome::Ongoing
+}
+
+/// Who is looking at a fog-of-war board: your side in a LAN game or against an
+/// engine, the side to move when two people share the computer, nobody (show
+/// everything) when engines play each other or the game is over.
+fn fog_viewer(s: &Session) -> Option<usize> {
+    if !s.game.rules.board.fog || s.game.outcome() != Outcome::Ongoing {
+        return None;
+    }
+    if let Some(l) = s.lan.as_ref() {
+        return (!l.spectator).then_some(l.me as usize);
+    }
+    let humans: Vec<usize> = (0..s.seats.len()).filter(|&t| s.seats[t].human).collect();
+    match humans.len() {
+        0 => None,
+        1 => Some(humans[0]),
+        _ => Some(s.game.current().side as usize),
+    }
+}
+
+/// Hide what the viewer cannot see: cells, the opponent's moves in the list,
+/// the opponent's last-move highlight, check marks and the FEN.
+fn apply_fog(s: &Session, v: &mut GameView) {
+    let Some(me) = fog_viewer(s) else { return };
+    let r = &s.game.rules;
+    let seen = r.visible(s.game.current(), me);
+    for (c, cell) in v.cells.iter_mut().enumerate() {
+        if !seen[c] {
+            *cell = None;
+        }
+    }
+    for h in v.history.iter_mut().filter(|h| h.team as usize != me) {
+        h.san = "?".into();
+        h.uci.clear();
+    }
+    if let Some(l) = &v.last {
+        if s.game.cursor > 0 && s.game.moves[s.game.cursor - 1].team as usize != me && !(seen[l.from as usize] && seen[l.to as usize]) {
+            v.last = None;
+        }
+    }
+    v.check.clear();
+    v.fen = None;
+    v.fog = Some(seen);
 }
 
 /// The UI language from the saved preferences ("en" when unknown).
@@ -1490,7 +1539,7 @@ pub async fn analyze(state: State<'_, AppState>, engine_id: Option<String>, move
                 return Err("game is over".to_string());
             }
             if lan_live(&s) {
-                return Err("analysis is off during a LAN game".to_string());
+                return Err(if s.game.rules.board.fog { "analysis is off in fog of war" } else { "analysis is off during a LAN game" }.to_string());
             }
             search_input(&s.game)
         };

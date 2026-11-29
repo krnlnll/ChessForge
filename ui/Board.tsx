@@ -329,6 +329,12 @@ export function Board({ view, pieces, art, rot, interactive, onMove, marks, coor
           : <circle key={`t${i}`} cx={x} cy={y} r={S * 0.15} className="target" />;
       })}
 
+      {view.fog && view.fog.map((seen, c) => {
+        if (seen || !view.active[c]) return null;
+        const [fx, fy] = pos(c);
+        return <rect key={`fog${c}`} x={fx * S} y={fy * S} width={S} height={S} className="fog-cell" aria-hidden />;
+      })}
+
       {order.map(({ cell, c }) => {
         const pv = pieces.get(cell!.piece);
         const team = view.teams[cell!.team];

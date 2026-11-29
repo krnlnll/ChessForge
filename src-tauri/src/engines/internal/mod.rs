@@ -190,6 +190,9 @@ impl InternalEngine {
         if let Some((t, _)) = r.variant_winner(pos) {
             return Some(if t == pos.side as usize { MATE - ply as i32 } else { -(MATE - ply as i32) });
         }
+        if r.goal_race_draw(pos) {
+            return Some(self.draw_score());
+        }
         None
     }
 
@@ -286,6 +289,9 @@ impl InternalEngine {
         }
         self.move_bufs[ply] = moves;
         if legal == 0 {
+            if r.board.antichess {
+                return MATE - ply as i32; // no move left: the side to move wins
+            }
             return match r.board.royal_rule {
                 RoyalRule::Checkmate if in_check => -(MATE - ply as i32),
                 RoyalRule::Checkmate => self.draw_score(),

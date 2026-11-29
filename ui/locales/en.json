@@ -1013,5 +1013,21 @@
   "camp.inferno.desc": "Blaze attacks from move one. Survive and strike back.",
   "camp.final.name": "The final exam",
   "camp.final.desc": "The Professor at full stretch, and you have Black.",
-  "error.God mode is off during a campaign level": "God mode is off during a campaign level"
+  "error.God mode is off during a campaign level": "God mode is off during a campaign level",
+  "fog.noHelp": "Fog of war: engine analysis, hints and the teacher are off (they would show what the fog hides).",
+  "reason.lost all pieces": "lost all their pieces",
+  "reason.no moves left": "no moves left",
+  "reason.both kings reached the goal": "both kings reached the goal",
+  "error.analysis is off in fog of war": "Analysis is off in fog of war",
+  "piece.commoner": "King (ordinary)",
+  "piece.racing-king": "King",
+  "piece.horde-pawn": "Pawn",
+  "board.antichess.name": "Antichess",
+  "board.antichess.desc": "Losing chess: captures are compulsory, the king is an ordinary piece, and you win by losing all your pieces or having no move. Internal engine only.",
+  "board.racing-kings.name": "Racing Kings",
+  "board.racing-kings.desc": "No pawns and no checks: the first king to reach the 8th rank wins. If White arrives first and Black can arrive on the very next move, it is a draw. Internal engine only.",
+  "board.horde.name": "Horde",
+  "board.horde.desc": "White has 36 pawns and no king; Black has a normal army. Black wins by capturing every white piece, White by checkmate. Internal engine only.",
+  "board.fog-of-war.name": "Fog of war",
+  "board.fog-of-war.desc": "You only see your pieces and the squares they can move to. There is no check: capture the enemy king to win. Engine help is off while it lasts. Internal engine only (it sees the whole board)."
 }
