@@ -8,5 +8,6 @@
   },
   "style": "aggressive",
   "elo": 1750,
-  "moveTimeMs": 700
+  "moveTimeMs": 700,
+  "useBook": true
 }

@@ -8,5 +8,6 @@
   },
   "style": "capablanca",
   "elo": 2200,
-  "moveTimeMs": 1200
+  "moveTimeMs": 1200,
+  "useBook": true
 }

@@ -8,5 +8,6 @@
   },
   "style": "default",
   "elo": 2000,
-  "moveTimeMs": 1000
+  "moveTimeMs": 1000,
+  "useBook": true
 }

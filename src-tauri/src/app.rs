@@ -1065,7 +1065,8 @@ pub fn trainer_reply(state: State<'_, AppState>) -> Res<TrainerReply> {
         }
     }
     let input = search_input(&s.game);
-    match book_pick(inner, &input) {
+    // The trainer drills your own book, so it answers from it only.
+    match personal_book_pick(inner, &input) {
         Some(d) => {
             s.game.play_uci(&d.uci)?;
             Ok(TrainerReply { view: game_view(&s), out_of_book: false })
@@ -1357,7 +1358,37 @@ pub struct EngineMoveResult {
     banter: Vec<crate::roundtable::Line>,
 }
 
+/// A move from the default opening book (named main lines), one line at random.
+fn default_book_pick(inner: &Inner, input: &SearchInput) -> Option<Decision> {
+    let lines = crate::book::load(&lock(&inner.db));
+    let cont = crate::book::continuations(&lines, &input.rules, &input.pos);
+    if cont.is_empty() {
+        return None;
+    }
+    let (uci, i) = cont[Rng::from_time().below(cont.len())].clone();
+    Some(Decision {
+        uci: uci.clone(),
+        score: 0,
+        best_score: 0,
+        mate: false,
+        ranked: vec![RankedMove { uci: uci.clone(), score: 0 }],
+        pv: vec![uci],
+        depth: 0,
+        nodes: 0,
+        millis: 0,
+        resign: false,
+        engine: "Opening book".into(),
+        note: format!("Book: {} {}", lines[i].eco, lines[i].name),
+    })
+}
+
+/// Named default-book lines first; once the game leaves them, your personal book.
 fn book_pick(inner: &Inner, input: &SearchInput) -> Option<Decision> {
+    default_book_pick(inner, input).or_else(|| personal_book_pick(inner, input))
+}
+
+/// A move from the book learned from your own games (weighted by results).
+fn personal_book_pick(inner: &Inner, input: &SearchInput) -> Option<Decision> {
     if input.moves.len() >= BOOK_PLIES {
         return None;
     }
@@ -2089,6 +2120,8 @@ pub struct ExplorerMove {
     uci: String,
     san: String,
     opening: Option<crate::core::eco::Opening>,
+    /// A default-book line that continues with this move ("ECO name").
+    book: Option<crate::core::eco::Opening>,
     games: i64,
     wins: i64,
     draws: i64,
@@ -2115,6 +2148,8 @@ pub fn opening_info(state: State<'_, AppState>) -> OpeningInfo {
     }
     let pos = *g.current();
     let book = lock(&inner.db).book_moves(&r.board.id, pos.hash);
+    let lines = crate::book::load(&lock(&inner.db));
+    let cont = crate::book::continuations(&lines, r, &pos);
     let legal = r.legal_moves(&pos);
     let mut moves: Vec<ExplorerMove> = legal
         .iter()
@@ -2126,6 +2161,7 @@ pub fn opening_info(state: State<'_, AppState>) -> OpeningInfo {
             ExplorerMove {
                 san: san(r, &pos, m, &legal),
                 opening: crate::core::eco::lookup(r, &child),
+                book: cont.iter().find(|(u, _)| *u == uci).map(|(_, i)| crate::core::eco::Opening { eco: lines[*i].eco.clone(), name: lines[*i].name.clone() }),
                 games: b.map_or(0, |b| b.games),
                 wins: b.map_or(0, |b| b.wins),
                 draws: b.map_or(0, |b| b.draws),
@@ -2133,10 +2169,25 @@ pub fn opening_info(state: State<'_, AppState>) -> OpeningInfo {
                 uci,
             }
         })
-        .filter(|m| m.games > 0 || m.opening.is_some())
+        .filter(|m| m.games > 0 || m.opening.is_some() || m.book.is_some())
         .collect();
-    moves.sort_by(|a, b| b.games.cmp(&a.games).then(b.opening.is_some().cmp(&a.opening.is_some())));
+    moves.sort_by(|a, b| b.book.is_some().cmp(&a.book.is_some()).then(b.games.cmp(&a.games)).then(b.opening.is_some().cmp(&a.opening.is_some())));
     OpeningInfo { current: crate::core::eco::opening_of(g), moves }
+}
+
+#[tauri::command]
+pub fn book_list(state: State<'_, AppState>) -> Vec<crate::book::BookLine> {
+    crate::book::load(&lock(&state.0.db))
+}
+
+#[tauri::command]
+pub fn book_save(state: State<'_, AppState>, lines: Vec<crate::book::BookLine>) -> Res<Vec<crate::book::BookLine>> {
+    crate::book::save(&lock(&state.0.db), lines)
+}
+
+#[tauri::command]
+pub fn book_reset(state: State<'_, AppState>) -> Res<Vec<crate::book::BookLine>> {
+    crate::book::reset(&lock(&state.0.db))
 }
 
 #[derive(Serialize)]

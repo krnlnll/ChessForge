@@ -55,6 +55,10 @@ export function reasonText(reason: string): string {
 export function errorText(msg: string): string {
   const seats = /^this board needs (\d+) seats$/.exec(msg);
   if (seats) return t("error.seats", { n: seats[1] });
+  const bookLine = /^book line (.+?): (.+)$/.exec(msg);
+  if (bookLine) return t("error.bookLine", { name: bookLine[1], error: errorText(bookLine[2]) });
+  const pgnMove = /^move (\d+) \((.+)\) is not legal here$/.exec(msg);
+  if (pgnMove) return t("error.pgnMove", { n: pgnMove[1], move: pgnMove[2] });
   const illegal = /^illegal move (.+)$/.exec(msg);
   if (illegal) return t("error.illegalMoveX", { move: illegal[1] });
   const file = /^no file at '(.*)'$/.exec(msg);

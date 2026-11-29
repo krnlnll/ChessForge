@@ -184,7 +184,8 @@ export interface BoardDescJson {
 export interface Reach { dx: number; dy: number; moves: boolean; captures: boolean }
 
 export interface Opening { eco: string; name: string }
-export interface OpeningInfo { current: Opening | null; moves: { uci: string; san: string; opening: Opening | null; games: number; wins: number; draws: number; losses: number }[] }
+export interface BookLine { eco: string; name: string; moves: string }
+export interface OpeningInfo { current: Opening | null; moves: { uci: string; san: string; opening: Opening | null; book: Opening | null; games: number; wins: number; draws: number; losses: number }[] }
 export interface PgnSummary { index: number; white: string; black: string; event: string; date: string; result: string; plies: number; error: string | null }
 export interface GameRow { id: number; ts: number; boardId: string; result: string; seats: string; plies: number; eco: string; opening: string }
 export interface GameFilter { text: string | null; result: string | null; boardId: string | null; fromTs: number | null; toTs: number | null; limit: number }
@@ -244,6 +245,9 @@ export const api = {
   gamesSearch: (filter: GameFilter) => invoke<GameRow[]>("games_search", { filter }),
   storedOpen: (id: number) => invoke<GameView>("stored_open", { id }),
   openingInfo: () => invoke<OpeningInfo>("opening_info"),
+  bookList: () => invoke<BookLine[]>("book_list"),
+  bookSave: (lines: BookLine[]) => invoke<BookLine[]>("book_save", { lines }),
+  bookReset: () => invoke<BookLine[]>("book_reset"),
   gameFrames: () => invoke<Frames>("game_frames"),
   saveBytes: (path: string, data: Uint8Array) => invoke<void>("save_bytes", { path, data: Array.from(data) }),
   backupCreate: (path: string) => invoke<void>("backup_create", { path }),

@@ -2,8 +2,8 @@
 // replaying and naming openings happen in the core.
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { BookMarked, FileUp, Search } from "lucide-react";
-import { api, type GameRow, type GameView, type OpeningInfo, type PgnSummary } from "./api";
+import { BookMarked, FileUp, Plus, RotateCcw, Search, Trash } from "lucide-react";
+import { api, type BookLine, type GameRow, type GameView, type OpeningInfo, type PgnSummary } from "./api";
 import { boardName, t } from "./i18n";
 
 export function GamesBrowser({ onOpened, onError, boards }: { onOpened: (v: GameView) => void; onError: (e: unknown) => void; boards: { id: string; name: string }[] }) {
@@ -110,7 +110,7 @@ export function OpeningCard({ view, onPlay, canPlay }: { view: GameView; onPlay:
           <tbody>{info.moves.slice(0, 8).map((m) => (
             <tr key={m.uci}>
               <td><button className="mv" disabled={!canPlay} onClick={() => onPlay(m.uci)}>{m.san}</button></td>
-              <td className="small">{m.opening ? <><b>{m.opening.eco}</b> {m.opening.name}</> : ""}</td>
+              <td className="small">{m.book ? <><span className="tag info">{t("book.tag")}</span> <b>{m.book.eco}</b> {m.book.name}</> : m.opening ? <><b>{m.opening.eco}</b> {m.opening.name}</> : ""}</td>
               <td className="small">{m.games ? `${m.games} · ${pct(m.wins, m.draws, m.games)}` : ""}</td>
             </tr>
           ))}</tbody>
@@ -118,5 +118,47 @@ export function OpeningCard({ view, onPlay, canPlay }: { view: GameView; onPlay:
       )}
       <p className="hint">{t("open.credit")}</p>
     </section>
+  );
+}
+
+/** The default opening book: named main lines engines with "use book" follow. Editable. */
+export function BookEditor({ onError }: { onError: (e: unknown) => void }) {
+  const [lines, setLines] = useState<BookLine[] | null>(null);
+  const [draft, setDraft] = useState<BookLine>({ eco: "", name: "", moves: "" });
+  useEffect(() => { api.bookList().then(setLines).catch(onError); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!lines) return null;
+  const save = async (next: BookLine[]) => {
+    try { setLines(await api.bookSave(next)); return true; } catch (e) { onError(e); return false; }
+  };
+  return (
+    <div className="stack">
+      <div className="section-title"><h3><BookMarked size={16} /> {t("book.title")}</h3><span className="hint">{t("book.count", { n: lines.length })}</span></div>
+      <p className="hint">{t("book.hint")}</p>
+      <ul className="list small book-lines">
+        {lines.map((l, i) => (
+          <li key={`${l.eco}-${l.name}-${i}`}>
+            <span className="col grow"><span><b>{l.eco}</b> {l.name}</span><span className="hint mono">{l.moves}</span></span>
+            <button className="btn icon small ghost danger" aria-label={t("book.remove", { name: l.name })} onClick={() => save(lines.filter((_, j) => j !== i))}><Trash size={14} /></button>
+          </li>
+        ))}
+      </ul>
+      <form className="stack tight" onSubmit={async (e) => {
+        e.preventDefault();
+        if (await save([...lines, { eco: draft.eco.trim(), name: draft.name.trim(), moves: draft.moves.trim() }])) setDraft({ eco: "", name: "", moves: "" });
+      }}>
+        <div className="row">
+          <input style={{ width: "6em" }} value={draft.eco} maxLength={8} onChange={(e) => setDraft({ ...draft, eco: e.target.value })} placeholder={t("book.ecoPh")} aria-label={t("book.eco")} />
+          <input className="grow" value={draft.name} maxLength={120} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder={t("book.name")} aria-label={t("book.name")} />
+        </div>
+        <input className="mono" value={draft.moves} onChange={(e) => setDraft({ ...draft, moves: e.target.value })} placeholder={t("book.movesPh")} aria-label={t("book.moves")} />
+        <div className="row">
+          <button className="btn" type="submit" disabled={!draft.name.trim() || !draft.moves.trim()}><Plus size={14} /> {t("book.add")}</button>
+          <button className="btn ghost" type="button" onClick={async () => {
+            if (window.confirm(t("book.resetConfirm"))) { try { setLines(await api.bookReset()); } catch (e) { onError(e); } }
+          }}><RotateCcw size={14} /> {t("book.reset")}</button>
+        </div>
+      </form>
+      <p className="hint">{t("book.credit")}</p>
+    </div>
   );
 }

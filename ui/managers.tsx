@@ -6,6 +6,7 @@ import { Comparison, Leaderboard, StyleDuel, SwissRounds } from "./compete";
 import { api, newSpec, type Format, type BookMove, type CatalogView, type EngineProbe, type EngineSpec, type Stats, type Style, type TournamentState } from "./api";
 import { boardName, engineName, pieceName, reasonText, styleLabel, t } from "./i18n";
 import { Slider, Toggle } from "./ui";
+import { BookEditor } from "./data";
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 
@@ -242,6 +243,7 @@ export function StatsPanel({ admin, onError }: { admin: boolean; onError: (e: un
       ))}</ul>
       {pgn && <textarea className="mono small" readOnly rows={8} value={pgn} aria-label={t("db.storedPgn")} />}
       <PruneCap cap={s.pruneCap} onSaved={refresh} onError={onError} />
+      <BookEditor onError={onError} />
       {admin && (
         <button className="btn danger" onClick={async () => {
           if (window.confirm(t("db.resetConfirm"))) setS(await api.adminResetLearning());
