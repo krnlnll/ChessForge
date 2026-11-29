@@ -11,6 +11,7 @@ pub mod learn;
 pub mod modkit;
 pub mod mods;
 pub mod profile;
+pub mod profiles;
 pub mod review;
 pub mod llm;
 pub mod roundtable;
@@ -24,7 +25,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            let data = app.path().app_data_dir()?;
+            // Portable mode: data beside the program when portable.txt is there.
+            let portable = std::env::current_exe().ok().and_then(|e| e.parent().and_then(profiles::portable_data));
+            let data = match portable {
+                Some(d) => d,
+                None => app.path().app_data_dir()?,
+            };
             let user_mods = data.join("mods");
             // Bundled example mods, then the user's own mods folder.
             let mut mod_dirs = Vec::new();
@@ -89,6 +95,10 @@ pub fn run() {
             app::campaign_list,
             app::campaign_start,
             app::annotate,
+            app::profiles_list,
+            app::profile_create,
+            app::profile_switch,
+            app::profile_delete,
             app::stats_visual,
             app::corr_export,
             app::corr_import,

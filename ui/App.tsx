@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Activity, Cpu, Database, GraduationCap, Moon, Network, PanelLeftClose, PanelLeftOpen, Palette, Puzzle, Settings, ShieldCheck, Sun, Swords, Trophy } from "lucide-react";
 import { api, errText, newSpec, scoreText, type AnalysisView, type CatalogView, type Decision, type GameView, type LanStatus, type RtLine, type Veil, type LegalView, type LicenseStatus, type MoveClass, type Note, type PieceView, type Puzzle as PuzzleData, type Review, type Seat, type TimeControl, type TournamentState } from "./api";
 import { ClockFace } from "./clock";
@@ -13,6 +13,8 @@ import { ChatCard } from "./chat";
 import { Avatar, personaName, RoundtableCard, useRoundtableEvents } from "./roundtable";
 import { isTrain, TrainCard, type TrainActions, type TrainMode } from "./training";
 import { RivalsPanel } from "./rivals";
+import { isFullscreen, setFullscreen, type ViewMode } from "./platform";
+const Board3D = lazy(() => import("./Board3D"));
 import { AnnotCard, ANN_COLORS, CorrCard, emptyNote, VisualStatsCard } from "./annot";
 import { LanBar, LanPanel } from "./lan";
 import { Welcome } from "./welcome";
@@ -65,12 +67,18 @@ export interface Prefs {
   colorblind: boolean;
   welcome: boolean;
   lanName: string;
+  /** Presentation (big board for teaching) or streamer (board and clocks only). */
+  viewMode: ViewMode;
+  /** Streamer mode: chroma-green background for OBS keying. */
+  streamGreen: boolean;
+  /** Optional 3D board (the 2D board is the default). */
+  board3d: boolean;
 }
 
 const defaultPrefs: Prefs = {
   v: PREFS_VERSION, lang: "en", theme: defaultChoice, custom: {}, pieceSet: "minimal", arrows: true, blocks: false, chat: true, showBest: true, showWorst: true,
   showPv: true, trail: true, live: false, analysisEngine: null, analysisMs: 700, delay: 500, rot: 0, coords: true, showLegal: true, animMs: 200,
-  sound: true, railOpen: false, sideOpen: true, timeControl: null, reviewMs: 250, randomColors: false, teacher: false, soundProfile: "theme", colorblind: false, welcome: true, lanName: "",
+  sound: true, railOpen: false, sideOpen: true, timeControl: null, reviewMs: 250, randomColors: false, teacher: false, soundProfile: "theme", colorblind: false, welcome: true, lanName: "", viewMode: "normal", streamGreen: false, board3d: false,
 };
 
 type DrawerKind = "play" | "engines" | "tournaments" | "learn" | "mods" | "themes" | "database" | "lan" | "settings";
@@ -335,6 +343,19 @@ export default function App() {
       toast(t("premove.discarded", { move: uci }));
     }
   }, [view, premove]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---- view modes: Esc leaves presentation / streamer mode, F11 toggles fullscreen ----
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && prefs.viewMode !== "normal" && !document.querySelector(".modal-back, .drawer.open")) setPrefs({ viewMode: "normal" });
+      if (e.key === "F11") {
+        e.preventDefault();
+        isFullscreen().then((f) => setFullscreen(!f)).catch(fail);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [prefs.viewMode, setPrefs, fail]);
 
   // ---- campaign: when a level's game ends, tell the result and refresh unlocks ----
   useEffect(() => {
@@ -663,7 +684,11 @@ export default function App() {
   };
 
   return (
-    <div className={`app${prefs.railOpen ? " rail-open" : ""}`} style={{ "--rail-w": prefs.railOpen ? "var(--rail-expanded)" : "var(--rail-collapsed)" } as CSSProperties}>
+    <div className={`app${prefs.railOpen ? " rail-open" : ""}${prefs.viewMode !== "normal" ? ` mode-${prefs.viewMode}` : ""}${prefs.viewMode === "stream" && prefs.streamGreen ? " chroma" : ""}`}
+      style={{ "--rail-w": prefs.viewMode !== "normal" ? "0px" : prefs.railOpen ? "var(--rail-expanded)" : "var(--rail-collapsed)" } as CSSProperties}>
+      {prefs.viewMode !== "normal" && (
+        <button className="btn small mode-exit" onClick={() => setPrefs({ viewMode: "normal" })}>{t("view.exit")}</button>
+      )}
       <header className="topbar">
         <div className="brand">
           <svg className="brand-mark" viewBox="0 0 32 32" aria-hidden>
@@ -750,6 +775,16 @@ export default function App() {
                   </div>
                 )}
                 <div className="board-wrap" data-tour="board" style={{ width: bw, height: bh }}>
+                  {prefs.board3d && !learn ? (
+                    <Suspense fallback={<div className="board3d" />}>
+                      <Board3D view={view} pieces={pieces} interactive={interactive} rot={prefs.rot}
+                        onMove={async (uci) => {
+                          const ok = await act(api.play(uci, !humanTurn));
+                          if (ok && humanTurn) setPaused(false);
+                          return ok;
+                        }} />
+                    </Suspense>
+                  ) : (
                   <Board view={view} pieces={pieces} art={art} rot={prefs.rot} interactive={interactive || premoving} coords={prefs.coords} marks={marks} showLegal={prefs.showLegal}
                     legal={!interactive && premoving ? premoveHints ?? [] : undefined}
                     dropKind={interactive ? dropKind : null} onDropDone={() => setDropKind(null)}
@@ -813,6 +848,7 @@ export default function App() {
                       if (ok) tourSignal("move");
                       return ok;
                     }} />
+                  )}
                 </div>
               </div>
               {two && player(1 - topTeam)}
@@ -821,7 +857,7 @@ export default function App() {
           </div>
         </section>
 
-        <aside className={`side${prefs.sideOpen ? "" : " closed"}`} aria-label={t("game.panel")} inert={!prefs.sideOpen}>
+        <aside className={`side${prefs.sideOpen && prefs.viewMode === "normal" ? "" : " closed"}`} aria-label={t("game.panel")} inert={!prefs.sideOpen || prefs.viewMode !== "normal"}>
           {watching && <LiveCard live={live} st={tourState} onExit={() => { setWatching(false); setLive(null); }} />}
           {learn && isTrain(learn) && (
             <TrainCard mode={learn} onClose={() => setLearn(null)}

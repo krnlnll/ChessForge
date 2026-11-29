@@ -27,6 +27,7 @@ export interface EngineSpec {
 export interface Seat { human: boolean; engine?: EngineSpec | null; /** LAN opponent's name (set by the core only). */ remote?: string | null }
 
 export type Veil = "off" | "ghost" | "blind";
+export interface ProfilesView { active: string; list: { id: string; name: string }[]; portable: boolean; dataDir: string }
 export interface Annotation { comment: string; nag: string | null; arrows: [string, string, string][]; circles: [string, string][] }
 export interface VisualStats { games: number; heat: number[]; openings: { eco: string; name: string; games: number; wins: number; draws: number; losses: number }[]; months: { month: string; games: number; score: number }[] }
 export interface CorrView { view: GameView; white: string; black: string; plies: number }
@@ -286,6 +287,10 @@ export const api = {
   roundtableCouncil: (voices: string[], msEach: number) => invoke<RtLine[]>("roundtable_council", { voices, msEach }),
   roundtableStop: () => invoke<void>("roundtable_stop"),
   annotate: (ply: number, note: Annotation) => invoke<GameView>("annotate", { ply, note }),
+  profilesList: () => invoke<ProfilesView>("profiles_list"),
+  profileCreate: (name: string) => invoke<ProfilesView>("profile_create", { name }),
+  profileSwitch: (id: string) => invoke<ProfilesView>("profile_switch", { id }),
+  profileDelete: (id: string) => invoke<ProfilesView>("profile_delete", { id }),
   statsVisual: () => invoke<VisualStats>("stats_visual"),
   corrExport: (path: string, white: string, black: string) => invoke<void>("corr_export", { path, white, black }),
   corrImport: (path: string) => invoke<CorrView>("corr_import", { path }),

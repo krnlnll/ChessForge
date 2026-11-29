@@ -229,7 +229,13 @@ impl Inner {
     pub fn new(paths: Paths) -> Result<Inner, String> {
         std::fs::create_dir_all(&paths.data).map_err(|e| e.to_string())?;
         std::fs::create_dir_all(&paths.user_mods).map_err(|e| e.to_string())?;
-        let db = Db::open(&paths.data.join("chessforge.db"))?;
+        // The active local profile's database (the main one by default).
+        let registry = crate::profiles::Registry::load(&paths.data);
+        let db_file = crate::profiles::db_path(&paths.data, &registry.active);
+        if let Some(dir) = db_file.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        let db = Db::open(&db_file)?;
         db.license_init()?;
         let catalog = Catalog::load(&paths.mod_dirs);
         let rules = Arc::new(crate::core::standard_rules());
@@ -2412,6 +2418,97 @@ fn corr_read(inner: &Inner, path: &str) -> Res<CorrView> {
     Ok(CorrView { view: game_view(&s), white: f.white, black: f.black, plies })
 }
 
+// ---- local profiles ----
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfilesView {
+    active: String,
+    list: Vec<crate::profiles::Profile>,
+    /// Data lives beside the program (portable mode).
+    portable: bool,
+    data_dir: String,
+}
+
+fn profiles_view(inner: &Inner) -> ProfilesView {
+    let r = crate::profiles::Registry::load(&inner.paths.data);
+    let portable = std::env::current_exe().ok().and_then(|e| e.parent().and_then(crate::profiles::portable_data)).is_some();
+    ProfilesView { active: r.active, list: r.list, portable, data_dir: inner.paths.data.display().to_string() }
+}
+
+#[tauri::command]
+pub fn profiles_list(state: State<'_, AppState>) -> ProfilesView {
+    profiles_view(&state.0)
+}
+
+/// Create a profile: a fresh database that inherits the admin key, your
+/// preferences and engine list (not your games or stats).
+#[tauri::command]
+pub fn profile_create(state: State<'_, AppState>, name: String) -> Res<ProfilesView> {
+    let inner = &state.0;
+    let data = &inner.paths.data;
+    let mut r = crate::profiles::Registry::load(data);
+    let id = r.add(&name)?;
+    let path = crate::profiles::db_path(data, &id);
+    std::fs::create_dir_all(path.parent().expect("profiles dir")).map_err(|e| e.to_string())?;
+    {
+        let fresh = Db::open(&path)?;
+        let cur = lock(&inner.db);
+        for k in crate::profiles::INHERITED {
+            if let Some(v) = cur.get(k) {
+                fresh.set(k, &v)?;
+            }
+        }
+        fresh.license_init()?;
+    }
+    r.save(data)?;
+    Ok(profiles_view(inner))
+}
+
+/// Switch to another profile; the UI reloads afterwards.
+#[tauri::command]
+pub fn profile_switch(state: State<'_, AppState>, id: String) -> Res<ProfilesView> {
+    let inner = &state.0;
+    let data = &inner.paths.data;
+    let mut r = crate::profiles::Registry::load(data);
+    if !r.list.iter().any(|p| p.id == id) {
+        return Err("unknown profile".into());
+    }
+    crate::lan::leave(inner, "the other player left the game");
+    let db = Db::open(&crate::profiles::db_path(data, &id))?;
+    db.license_init()?;
+    *lock(&inner.db) = db;
+    {
+        let mut s = lock(&inner.session);
+        interrupt(inner, &mut s);
+        s.chat.clear();
+        s.training = Training::default();
+        s.notes.clear();
+        s.clock = None;
+        s.trainer = None;
+        s.game = Game::new(inner.rules_for("standard")?);
+        s.recorded = false;
+    }
+    r.active = id;
+    r.save(data)?;
+    Ok(profiles_view(inner))
+}
+
+/// Delete a profile and its data (not the main or the active one).
+#[tauri::command]
+pub fn profile_delete(state: State<'_, AppState>, id: String) -> Res<ProfilesView> {
+    let inner = &state.0;
+    let data = &inner.paths.data;
+    let mut r = crate::profiles::Registry::load(data);
+    r.remove(&id)?;
+    let path = crate::profiles::db_path(data, &id);
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{}", path.display(), suffix));
+    }
+    r.save(data)?;
+    Ok(profiles_view(inner))
+}
+
 // ---- annotations ----
 
 /// Set (or clear, when empty) the annotation of `ply` (0 = before the first move).
@@ -3158,6 +3255,43 @@ mod campaign_tests {
         let user_mods = base.join("mods");
         let mods = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../mods");
         Inner::new(Paths { data: base, mod_dirs: vec![mods, user_mods.clone()], user_mods }).unwrap()
+    }
+
+    /// Profiles keep their data apart and share the admin key (no new notice).
+    #[test]
+    fn profiles_keep_data_apart_and_share_the_key() {
+        let inner = instance("profiles");
+        lock(&inner.db).license_ack().unwrap();
+        lock(&inner.db).set("ui", r#"{"lang":"es"}"#).unwrap();
+        lock(&inner.db).daily_add(10, "puzzles").unwrap();
+        let data = inner.paths.data.clone();
+        // Create (the commands' bodies without the Tauri state wrapper).
+        let mut r = crate::profiles::Registry::load(&data);
+        let id = r.add("Luis").unwrap();
+        let path = crate::profiles::db_path(&data, &id);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        {
+            let fresh = Db::open(&path).unwrap();
+            let cur = lock(&inner.db);
+            for k in crate::profiles::INHERITED {
+                if let Some(v) = cur.get(k) {
+                    fresh.set(k, &v).unwrap();
+                }
+            }
+            fresh.license_init().unwrap();
+            assert!(fresh.license_pending_reveal().is_none(), "the admin key is inherited, no new notice");
+            assert_eq!(fresh.get("ui").as_deref(), Some(r#"{"lang":"es"}"#), "preferences come along");
+            assert_eq!(fresh.daily_get(10).puzzles, 0, "but not your progress");
+        }
+        r.active = id.clone();
+        r.save(&data).unwrap();
+        // Starting the app again opens the active profile's database.
+        let again = Inner::new(Paths { data: data.clone(), mod_dirs: inner.paths.mod_dirs.clone(), user_mods: inner.paths.user_mods.clone() }).unwrap();
+        assert_eq!(lock(&again.db).daily_get(10).puzzles, 0);
+        r.active = crate::profiles::MAIN.into();
+        r.save(&data).unwrap();
+        let main = Inner::new(Paths { data, mod_dirs: inner.paths.mod_dirs.clone(), user_mods: inner.paths.user_mods.clone() }).unwrap();
+        assert_eq!(lock(&main.db).daily_get(10).puzzles, 1);
     }
 
     /// A correspondence file carries the game and its notes; a tampered file is refused.

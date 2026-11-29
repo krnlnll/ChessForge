@@ -439,3 +439,38 @@ Each section below was built, tested and exercised live (CDP-driven app windows)
 **Honest notes:**
 - The save/open dialogs were not clicked through; the same commands were called with a path.
 - Variations (side lines) in imported PGNs are still skipped.
+
+---
+
+## Platform — profiles, portable, view modes, fullscreen, touch, 3D (partly verified)
+
+**Files:**
+- New: `src-tauri/src/profiles.rs`, `ui/platform.tsx`, `ui/Board3D.tsx`.
+- Changed: `lib.rs` (portable data folder), `app.rs` (`profiles_*` commands; opens the active profile's database), the capabilities (fullscreen), `settings.tsx` (Vista and Perfiles sections, 3D toggle), `App.tsx`, styles, locales, `CREDITS.md` (three.js, MIT).
+
+**What it does**
+- **Local profiles:** one database per person. A new profile inherits the admin key (no new notice), preferences and engines. Switching profiles reloads the app. The main and active profiles cannot be deleted, and deleting asks for confirmation.
+- **Portable mode:** with `portable.txt` next to the program, data lives in `ChessForgeData` beside it.
+- **View modes:**
+  - **Presentation:** no rail and no side panel; for teaching.
+  - **Streamer:** board and clocks only, optionally on a chroma-green background for OBS.
+  - Esc leaves either mode; F11 toggles fullscreen.
+- **Touch:** larger tap targets on touch screens.
+- **3D board** (experimental, off by default): three.js, loaded on demand. Drag to orbit; click a piece, then a square. Promotions choose the queen.
+
+**Verified**
+- Rust:
+  - `profiles::registry_adds_names_saves_and_protects_main` (includes portable detection);
+  - `profiles_keep_data_apart_and_share_the_key`.
+- UI tests pass and the build is clean.
+- Live:
+  - Presentation hid the rail and side panel; Esc returned to normal.
+  - Streamer + chroma: no top bar, background rgb(0,177,64).
+  - Fullscreen on → true, off → false.
+  - Profile "Luis" was created and switched to, with its own empty daily plan and no key notice, then switched back to main.
+  - The 3D board rendered (573×573 canvas).
+
+**Not verified (usage limit reached):**
+- Making a move by clicking in the 3D board.
+- Presentation / streamer screenshots were not reviewed.
+- The profiles part of the live test only ran once; one assertion of the script crashed after reloading.

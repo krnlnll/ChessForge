@@ -605,3 +605,27 @@ textarea { width: 100%; font: inherit; resize: vertical; border: 1px solid var(-
 .wdl .w { background: var(--text); }
 .wdl .d { background: var(--g-400); }
 .wdl .l { background: var(--g-200); }
+
+/* ---- view modes: presentation (teaching) and streamer (OBS) ---- */
+.mode-exit { position: fixed; top: var(--sp-2); right: var(--sp-2); z-index: 60; opacity: .35; }
+.mode-exit:hover, .mode-exit:focus-visible { opacity: 1; }
+.app.mode-present .rail-slot, .app.mode-stream .rail-slot { display: none; }
+.app.mode-present .top-actions, .app.mode-present .notice, .app.mode-present .banner { display: none; }
+.app.mode-stream { grid-template-rows: 0 minmax(0, 1fr); }
+.app.mode-stream .topbar, .app.mode-stream .notice, .app.mode-stream .banner, .app.mode-stream .evalbar { display: none; }
+.app.mode-stream .main { background: var(--bg); }
+.app.mode-stream.chroma, .app.mode-stream.chroma .main, .app.mode-stream.chroma .stage { background: #00b140; }
+.app.mode-stream.chroma .player { background: var(--panel-bg); }
+.app.mode-present .player b, .app.mode-present .clock { font-size: 1.25em; }
+/* ---- touch: larger targets on coarse pointers ---- */
+@media (pointer: coarse) {
+  .btn { min-height: 44px; }
+  .btn.icon { min-width: 44px; }
+  .chip { min-height: 40px; padding-inline: 14px; }
+  .rail-item { min-height: 52px; }
+  .moves .mv { min-height: 36px; }
+}
+
+/* ---- optional 3D board ---- */
+.board3d { width: 100%; height: 100%; border-radius: var(--r-sm); overflow: hidden; background: radial-gradient(circle at 50% 30%, var(--surface-2), var(--bg)); touch-action: none; }
+.board3d canvas { width: 100% !important; height: 100% !important; display: block; cursor: grab; }

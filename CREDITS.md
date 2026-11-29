@@ -19,3 +19,7 @@ The OFL allows bundling and redistribution, including in commercial software, as
 long as the fonts are not sold on their own.
 
 No chess.com, lichess or other third-party piece sets, logos or sprites are used.
+
+## three.js (optional 3D board)
+
+- Package `three` 0.181.2 (npm), **MIT** license, © three.js authors. Used only by the optional 3D board (`ui/Board3D.tsx`), loaded on demand. The piece shapes are simple original geometry made in code.

@@ -8,6 +8,7 @@ import { LANGS, t, tx, type Lang } from "./i18n";
 import type { PieceSet } from "./pieceSets";
 import { CUSTOM_KEYS, type CustomColors, type Layer, type ThemePreset } from "./themes";
 import { Accordion, Pick, Slider, Toggle } from "./ui";
+import { ProfilesSettings, ViewSettings } from "./platform";
 import { tourSignal } from "./Tutorial";
 import { checkForUpdate, type UpdateInfo } from "./update";
 import { playMoveSound, SOUND_PROFILES, type SoundProfile } from "./sound";
@@ -112,7 +113,7 @@ export function Appearance({ themes, sets, prefs, setPrefs }: { themes: ThemePre
   );
 }
 
-type Section = "language" | "appearance" | "board" | "gameplay" | "data" | "tutorial" | "about";
+type Section = "language" | "appearance" | "board" | "gameplay" | "view" | "profiles" | "data" | "tutorial" | "about";
 
 export function SettingsPanel({ themes, sets, prefs, setPrefs, license, setLicense, onError, onUpdate, onReplayTour, focus }: {
   themes: ThemePreset[]; sets: PieceSet[]; prefs: Prefs; setPrefs: (p: Partial<Prefs>) => void; license: LicenseStatus | null;
@@ -153,6 +154,7 @@ export function SettingsPanel({ themes, sets, prefs, setPrefs, license, setLicen
       </>)}
       {sec("appearance", t("set.appearance"), <Appearance themes={themes} sets={sets} prefs={prefs} setPrefs={setPrefs} />)}
       {sec("board", t("set.board"), <>
+        <Toggle label={t("set.board3d")} checked={prefs.board3d} onChange={(v) => setPrefs({ board3d: v })} hint={t("set.board3dHint")} />
         <Slider label={t("set.animation")} min={0} max={600} step={20} value={prefs.animMs} onChange={(v) => setPrefs({ animMs: v })} format={(v) => (v ? t("unit.ms", { v }) : t("common.off"))} />
         <Toggle label={t("set.showLegal")} checked={prefs.showLegal} onChange={(v) => setPrefs({ showLegal: v })} />
         <Toggle label={t("set.coords")} checked={prefs.coords} onChange={(v) => setPrefs({ coords: v })} />
@@ -184,6 +186,8 @@ export function SettingsPanel({ themes, sets, prefs, setPrefs, license, setLicen
         <Slider label={t("set.reviewTime")} min={100} max={2000} step={50} value={prefs.reviewMs} onChange={(v) => setPrefs({ reviewMs: v })} format={(v) => t("unit.ms", { v })} />
         <p className="hint">{t("set.gameplayHint")}</p>
       </>)}
+      {sec("view", t("set.view"), <ViewSettings mode={prefs.viewMode} setMode={(m) => setPrefs({ viewMode: m })} green={prefs.streamGreen} setGreen={(v) => setPrefs({ streamGreen: v })} onError={onError} />)}
+      {sec("profiles", t("set.profiles"), <ProfilesSettings onError={onError} />)}
       {sec("data", t("set.data"), <>
         <p className="hint">{t("set.updatesHint")}</p>
         <Toggle label={t("set.checkUpdates")} checked={s.updateEnabled === "true"} onChange={(v) => save("updateEnabled", String(v))} />
