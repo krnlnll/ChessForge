@@ -90,7 +90,7 @@ export default function Board3D({ view, pieces, interactive, onMove, rot }: Prop
     };
     const aim = () => {
       const v = state.current!.view;
-      dist = Math.max(v.width, v.height) * 1.45;
+      dist = Math.max(v.width, v.height) * 1.95;
       const base = rot === 2 ? Math.PI : 0;
       camera.position.set(Math.sin(az + base) * Math.cos(el2) * dist, Math.sin(el2) * dist, Math.cos(az + base) * Math.cos(el2) * dist);
       camera.lookAt(0, 0, 0);
