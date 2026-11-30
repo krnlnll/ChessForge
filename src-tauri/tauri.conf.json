@@ -36,7 +36,12 @@
     "resources": {
       "../mods/": "mods/"
     },
-    "createUpdaterArtifacts": true
+    "createUpdaterArtifacts": true,
+    "windows": {
+      "certificateThumbprint": "E6FE328E858570BAB70D013353FCF0539D1F0F2A",
+      "digestAlgorithm": "sha256",
+      "timestampUrl": "http://timestamp.digicert.com"
+    }
   },
   "plugins": {
     "updater": {
