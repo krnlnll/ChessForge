@@ -193,13 +193,10 @@ export function SettingsPanel({ themes, sets, prefs, setPrefs, license, setLicen
       {sec("data", t("set.data"), <>
         <p className="hint">{t("set.updatesHint")}</p>
         <Toggle label={t("set.checkUpdates")} checked={s.updateEnabled === "true"} onChange={(v) => save("updateEnabled", String(v))} />
-        <label>{t("set.repo")}
-          <input value={s.updateRepo ?? ""} onChange={(e) => setS({ ...s, updateRepo: e.target.value })} onBlur={(e) => save("updateRepo", e.target.value.trim())} placeholder={t("set.repoPlaceholder")} />
-        </label>
         <div className="row">
-          <button className="btn" disabled={!s.updateRepo || s.updateEnabled !== "true"} onClick={async () => {
+          <button className="btn" disabled={s.updateEnabled !== "true"} onClick={async () => {
             try {
-              const u = await checkForUpdate(s.updateRepo);
+              const u = await checkForUpdate();
               setMsg(u.newer ? t("set.updateAvailable", { v: u.latest }) : t("set.upToDate", { v: u.current }));
               if (u.newer) onUpdate(u);
             } catch (e) { setMsg(errText(e)); }

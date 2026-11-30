@@ -12,6 +12,7 @@
     "core:window:allow-set-fullscreen",
     "dialog:allow-open",
     "dialog:allow-save",
+    "updater:default",
     {
       "identifier": "opener:allow-open-url",
       "allow": [

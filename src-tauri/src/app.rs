@@ -2374,7 +2374,7 @@ pub fn read_svg(path: String) -> Res<String> {
     Ok(crate::mods::sanitize_svg(&text))
 }
 
-const SETTING_KEYS: [&str; 10] = ["updateEnabled", "updateRepo", "pruneCap", "ui", "lanEnabled", "chatSave", "banter", "llmEndpoint", "llmModel", "tzOffset"];
+const SETTING_KEYS: [&str; 9] = ["updateEnabled", "pruneCap", "ui", "lanEnabled", "chatSave", "banter", "llmEndpoint", "llmModel", "tzOffset"];
 
 #[tauri::command]
 pub fn settings_get(state: State<'_, AppState>) -> HashMap<String, String> {
@@ -2395,9 +2395,6 @@ pub fn settings_set(state: State<'_, AppState>, key: String, value: String) -> R
     }
     if key == "llmEndpoint" && !value.is_empty() {
         crate::llm::check_endpoint(&value)?;
-    }
-    if key == "updateRepo" && !value.is_empty() && !value.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c)) {
-        return Err("updateRepo must look like owner/name".into());
     }
     let db = lock(&state.0.db);
     db.set(&key, &value)?;

@@ -20,7 +20,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost https://api.github.com; frame-src https:"
+      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost; frame-src https:"
     }
   },
   "bundle": {
@@ -35,6 +35,18 @@
     ],
     "resources": {
       "../mods/": "mods/"
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEMzOUFGODJENzlGQjdCN0EKUldSNmUvdDVMZmlhdzRIODU1OHZVWEZGOEFtZEpzaTlmT1AxQUhoNjFJTFNmMW9ZZVRhaEs5ZnIK",
+      "endpoints": [
+        "https://github.com/krnlnll/scripts/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

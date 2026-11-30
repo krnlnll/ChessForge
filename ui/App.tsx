@@ -195,8 +195,8 @@ export default function App() {
             /* corrupt prefs: keep defaults */
           }
         }
-        if (s.updateEnabled === "true" && s.updateRepo) {
-          checkForUpdate(s.updateRepo).then(setUpdate).catch(() => undefined);
+        if (s.updateEnabled === "true") {
+          checkForUpdate().then(setUpdate).catch(() => undefined);
         }
       } catch (e) {
         fail(e);
@@ -789,7 +789,7 @@ export default function App() {
           {update?.newer && (
             <div className="banner">
               <span className="grow">{t("update.available", { latest: update.latest, current: update.current })}</span>
-              <button className="btn small primary" onClick={() => update.open()}>{t("update.download")}</button>
+              <button className="btn small primary" onClick={() => update.open().catch(fail)}>{t("update.install")}</button>
               <button className="btn small ghost" onClick={() => setUpdate(null)}>{t("common.dismiss")}</button>
             </div>
           )}

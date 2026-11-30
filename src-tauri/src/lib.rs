@@ -1,4 +1,6 @@
 pub mod app;
+// Shared with ChessForge Lite (Android): rules, engines, review, default book.
+pub use chessforge_core::{core, engines, review};
 pub mod ads;
 pub mod backup;
 pub mod book;
@@ -6,9 +8,7 @@ pub mod boards;
 pub mod campaign;
 pub mod chat;
 pub mod clock;
-pub mod core;
 pub mod data;
-pub mod engines;
 pub mod guide;
 pub mod lan;
 pub mod learn;
@@ -16,7 +16,6 @@ pub mod modkit;
 pub mod mods;
 pub mod profile;
 pub mod profiles;
-pub mod review;
 pub mod llm;
 pub mod roundtable;
 pub mod tournament;
@@ -25,9 +24,13 @@ pub mod training;
 use tauri::Manager;
 
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_opener::init());
+    // Signed updates (opt-in in Settings; endpoint and public key in tauri.conf.json).
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    builder
         .setup(|app| {
             // Portable mode: data beside the program when portable.txt is there.
             let portable = std::env::current_exe().ok().and_then(|e| e.parent().and_then(profiles::portable_data));

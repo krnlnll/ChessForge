@@ -1,0 +1,85 @@
+# Release: builds the signed desktop installer (this repo) and the signed
+# Android APK (krnlnll/ChessForgeAPP) and publishes both to the public
+# Releases of krnlnll/scripts, which the opt-in desktop updater reads.
+#
+# Repository secrets (never commit these):
+#   RELEASES_TOKEN               fine-grained PAT, Contents: read/write on krnlnll/scripts
+#   TAURI_SIGNING_PRIVATE_KEY    contents of the updater private key (tauri signer generate)
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD   its password (empty if none)
+#   ANDROID_KEYSTORE_BASE64      base64 of the release keystore (.jks)
+#   ANDROID_KEYSTORE_PASSWORD    keystore/key password
+#   ANDROID_KEY_ALIAS            key alias inside the keystore
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish, e.g. v0.2.0 (must match the app version)"
+        required: true
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+  RELEASE_REPO: krnlnll/scripts
+
+jobs:
+  desktop:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          owner: krnlnll
+          repo: scripts
+          tagName: ${{ env.TAG }}
+          releaseName: ChessForge ${{ env.TAG }}
+          releaseBody: "Desktop installer (Windows) and ChessForge Lite APK (Android). Desktop updates are signed; the app verifies the signature before installing."
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true
+
+  android:
+    needs: desktop
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: krnlnll/ChessForgeAPP
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - run: npm ci
+      - name: Keystore from secrets (written outside the checkout)
+        run: |
+          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/release.jks"
+          {
+            echo "storeFile=$RUNNER_TEMP/release.jks"
+            echo "password=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}"
+            echo "keyAlias=${{ secrets.ANDROID_KEY_ALIAS }}"
+          } > src-tauri/gen/android/keystore.properties
+      - name: Build signed APK
+        env:
+          NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+        run: npx tauri android build --apk --target aarch64 armv7 x86_64
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          apk=$(ls src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk | head -1)
+          cp "$apk" "ChessForge-Lite-$TAG.apk"
+          gh release upload "$TAG" "ChessForge-Lite-$TAG.apk" --repo "$RELEASE_REPO" --clobber

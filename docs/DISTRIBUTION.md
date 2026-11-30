@@ -44,10 +44,38 @@ The reliable fix is **code signing**, not tricks:
   determined user who controls their machine can bypass any local check. Real
   licensing would need a server (not free to run; out of scope).
 
-## Updates
+## Updates (signed) and releases
 
-The updater is opt-in: Settings → Updates, enable it and enter your GitHub
-repository (`owner/name`). The app reads `releases/latest` from the GitHub API
-and offers to open the release page. Publish a release whose tag is a higher
-semantic version (`v0.2.0`) with your signed installers attached. No other
-network traffic and no telemetry.
+Installers for **both** apps are published to the public Releases of
+**krnlnll/scripts**. This repo (ChessForge) is the desktop source; the Android
+app's source is **krnlnll/ChessForgeAPP**, which is no longer a release host.
+
+- The desktop updater is **off by default** (Settings → Data & updates). When
+  on, the Rust updater plugin reads
+  `https://github.com/krnlnll/scripts/releases/latest/download/latest.json`
+  (GitHub serves release files from its download CDN). That is the only network
+  request the app makes; no telemetry.
+- Every update is signed. The public key is in `src-tauri/tauri.conf.json`
+  (`plugins.updater.pubkey`); the plugin refuses an installer whose signature
+  does not match it.
+- The private key is **not** in git. It was generated with
+  `npx tauri signer generate -w %USERPROFILE%\.tauri\chessforge-updater.key`
+  and lives only on your machine and in the `TAURI_SIGNING_PRIVATE_KEY` repo
+  secret. Losing it means existing installs can no longer verify new updates.
+
+### Publishing a release
+
+1. Bump `version` in `src-tauri/tauri.conf.json` (and the Android app's).
+2. Push a tag `v<version>` (or run the `release` workflow by hand with that tag).
+3. `.github/workflows/release.yml` builds the signed Windows installer plus
+   `latest.json` (tauri-action) and the signed APK from krnlnll/ChessForgeAPP,
+   and uploads all of them to that tag's release in krnlnll/scripts.
+
+Secrets the workflow needs (Settings → Secrets → Actions of this repo):
+`RELEASES_TOKEN` (fine-grained token with Contents read/write on
+krnlnll/scripts), `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
+(empty for the current key), `ANDROID_KEYSTORE_BASE64`,
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`.
+
+Android has no in-app updater: users download the new APK from the same
+release page.

@@ -134,7 +134,7 @@ pub struct Decision {
 }
 
 /// Material balance for `team` (own minus others), kings excluded.
-pub(crate) fn material_for(r: &Rules, pos: &crate::core::rules::Position, team: u8) -> i32 {
+pub fn material_for(r: &Rules, pos: &crate::core::rules::Position, team: u8) -> i32 {
     (0..r.n_cells())
         .map(|c| pos.cells[c])
         .filter(|p| !p.is_empty() && !r.kinds[p.k()].desc.royal)

@@ -32,7 +32,11 @@ no budget: every dependency, engine and service MUST be free/open-source.
 ## Commands
 - `npm install` then `npm run tauri dev` to run.
 - `npm run tauri build` to produce binaries.
-- Rust tests: `cargo test` (run from `src-tauri`). TS tests: `npm test`.
+- Rust tests: `cargo test` and `cargo test -p chessforge-core` (both from
+  `src-tauri`). TS tests: `npm test`.
+- `core/` is the shared crate (rules, engines, review, default book). ChessForge
+  Lite (krnlnll/ChessForgeAPP) links it as a git submodule: keep it free of
+  Tauri, SQLite and desktop-only code.
 - After ANY change: build must pass and the relevant test suite must pass.
 
 ## Definition of done (global)
