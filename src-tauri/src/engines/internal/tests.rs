@@ -106,3 +106,40 @@ fn nps() {
     let n = r.perft(&r.start, 5);
     println!("perft(5) = {} in {} ms", n, t.elapsed().as_millis());
 }
+
+/// The brain map only watches: the same search (same nodes, same move) with it on,
+/// a capped tree, a best line that starts with the chosen move, and a final snapshot.
+#[test]
+fn brain_map_records_without_changing_or_slowing_the_search() {
+    use std::sync::Mutex;
+    let fen = "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3";
+    let limits = Limits { max_depth: 6, max_nodes: u64::MAX, move_time_ms: 60_000 };
+    let run = |traced: bool| {
+        let mut e = eng();
+        let r = e.rules().clone();
+        let p = from_fen(&r, fen).unwrap();
+        let snaps: Arc<Mutex<Vec<brain::BrainSnapshot>>> = Arc::default();
+        if traced {
+            let s2 = snaps.clone();
+            e.brain = Some(brain::Tracer::new(r.clone(), p, Arc::new(move |s| s2.lock().unwrap().push(s)), "test".into(), 120));
+        }
+        let t0 = Instant::now();
+        let res = e.search(&p, &[p.hash], limits, false, None);
+        let ms = t0.elapsed().as_millis();
+        let best = crate::core::notation::san(&r, &p, res.moves[0].mv, &r.legal_moves(&p));
+        let got = snaps.lock().unwrap().clone();
+        (res.nodes, best, ms, got)
+    };
+    let (n0, b0, ms0, _) = run(false);
+    let (n1, b1, ms1, snaps) = run(true);
+    assert_eq!((n0, &b0), (n1, &b1), "tracing must not change the search");
+    eprintln!("brain map: {n0} nodes, {ms0} ms plain vs {ms1} ms traced");
+    assert!(ms1 <= ms0 * 3 / 2 + 80, "tracing slowed the search: {ms0} -> {ms1} ms");
+    let last = snaps.last().expect("a final snapshot");
+    assert!(last.done && last.source == "tree" && last.depth == 6);
+    assert!(last.nodes.len() <= 120 && last.capped, "{} nodes", last.nodes.len());
+    assert!(last.nodes.iter().all(|n| n.ply as usize <= brain::TRACE_PLY));
+    let pv: Vec<&str> = last.nodes.iter().filter(|n| n.pv && n.ply > 0).map(|n| n.san.as_str()).collect();
+    assert_eq!(pv.first().copied(), Some(b1.as_str()), "the highlighted line starts with the chosen move: {pv:?}");
+    assert!(pv.len() >= 2);
+}

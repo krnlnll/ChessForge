@@ -1363,5 +1363,20 @@
   "error.rule rank out of range": "la fila está fuera del tablero",
   "error.rule team out of range": "ese bando no está en este tablero",
   "error.at most 16 custom rules": "como mucho 16 reglas especiales",
-  "reason.special rule": "regla especial"
+  "reason.special rule": "regla especial",
+  "brain.title": "Mapa cerebral",
+  "brain.watch": "De quién mostrar el pensamiento",
+  "brain.off": "Apagado",
+  "brain.seat": "Motor de {team}",
+  "brain.analysis": "Análisis",
+  "brain.cap": "Nodos dibujados (como máximo)",
+  "brain.waiting": "Esperando a que el motor piense…",
+  "brain.honest": "Es el árbol de búsqueda del motor interno: las posiciones que exploró desde el tablero (hasta 4 jugadas de profundidad), las jugadas que las unen, cuántas veces volvió a ellas (tamaño) y su última evaluación para el bando que hizo cada jugada (color; las jugadas podadas muestran cotas). Es una búsqueda alfa-beta clásica, no una red neuronal. El dibujo es una muestra con tope y nunca frena la búsqueda.",
+  "brain.honestUci": "Los motores externos no muestran su búsqueda: este mapa se arma solo con las líneas que informan (sus variantes principales). En un motor neuronal sigue mostrando jugadas, no las activaciones internas de la red.",
+  "brain.aria": "Árbol de búsqueda con {n} nodos; mejor línea {line}",
+  "brain.root": "La posición del tablero",
+  "brain.node": "{san} · evaluación {score} para el bando que la jugó · visitada {visits} veces · a {ply} jugadas de profundidad",
+  "brain.stats": "{engine} · profundidad {depth} · {searched} posiciones buscadas · {drawn} de como máximo {cap} dibujadas.",
+  "brain.capped": "Exploró más de las que se dibujan.",
+  "brain.legend": "Tamaño: cuántas veces la búsqueda visitó una jugada. Color: azul bueno, naranja malo, para el bando que la jugó; gris es parecido. La línea discontinua brillante es la mejor línea actual."
 }

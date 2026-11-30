@@ -100,6 +100,7 @@ pub fn run() {
             app::bug_resign,
             app::bug_leave,
             app::bug_state,
+            app::brain_set,
             guide::developer_guide_save,
             app::tournament_god_state,
             boards::board_add,

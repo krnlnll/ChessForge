@@ -21,6 +21,7 @@ const Board3D = lazy(() => import("./Board3D"));
 import { AnnotCard, ANN_COLORS, CorrCard, emptyNote, VisualStatsCard } from "./annot";
 import { LanBar, LanPanel } from "./lan";
 import { BughousePanel, BughouseScreen } from "./bughouse";
+import { BrainCard } from "./brain";
 import { Welcome } from "./welcome";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
@@ -991,6 +992,7 @@ export default function App() {
           )}
           {!view.fog && <AnnotCard view={view} onView={setView} onError={fail} />}
           <AnalysisCard catalog={catalog} view={view} analysis={fresh} analyzing={analyzing} prefs={prefs} setPrefs={setPrefs} chat={chatLog} decision={decision} onAnalyze={() => runAnalysis(view)} />
+          {!view.variant.includes("duck") && <BrainCard view={view} />}
           {!lanLive && <OpeningCard view={view} canPlay={interactive} onPlay={(uci) => act(api.play(uci, !humanTurn)).then((ok) => { if (ok && humanTurn) setPaused(false); })} />}
           <MovesCard view={view} classes={classes} exporting={exporting} onExport={async (kind) => {
             const path = await saveDialog({ title: t("export.title"), defaultPath: `chessforge-game.${kind}`, filters: [{ name: kind.toUpperCase(), extensions: [kind] }] });

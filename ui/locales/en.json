@@ -1363,5 +1363,20 @@
   "error.rule rank out of range": "the rank is outside the board",
   "error.rule team out of range": "that team is not on this board",
   "error.at most 16 custom rules": "at most 16 special rules",
-  "reason.special rule": "special rule"
+  "reason.special rule": "special rule",
+  "brain.title": "Brain map",
+  "brain.watch": "Whose thinking to show",
+  "brain.off": "Off",
+  "brain.seat": "{team} engine",
+  "brain.analysis": "Analysis",
+  "brain.cap": "Nodes drawn (at most)",
+  "brain.waiting": "Waiting for the engine to think…",
+  "brain.honest": "This is the internal engine's search tree: the positions it explored from the board (first 4 moves deep), the moves linking them, how often it came back (size) and its latest score for the side that played each move (colour; cut-off moves show bounds). It is a classical alpha-beta search, not a neural network. The drawing is a capped sample and never slows the search.",
+  "brain.honestUci": "External engines do not show their search: this map is built only from the lines they report (their principal variations). For a neural engine it still shows moves, not the network's internal activations.",
+  "brain.aria": "Search tree with {n} nodes; best line {line}",
+  "brain.root": "The position on the board",
+  "brain.node": "{san} · score {score} for the side that played it · visited {visits} times · {ply} moves deep",
+  "brain.stats": "{engine} · depth {depth} · {searched} positions searched · {drawn} of at most {cap} drawn.",
+  "brain.capped": "More were explored than drawn.",
+  "brain.legend": "Size: how often the search visited a move. Colour: blue good, orange bad, for the side that played it; grey is about equal. The dashed glowing line is the current best line."
 }

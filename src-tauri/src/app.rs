@@ -1521,7 +1521,13 @@ pub async fn engine_move(state: State<'_, AppState>) -> Res<EngineMoveResult> {
         *lock(&inner.play_stop) = stop.clone();
         let decision = match (spec.use_book, book_pick(&inner, &input)) {
             (true, Some(d)) => d,
-            _ => lock(&inner.play_host).think(&spec, &input, false, Some(stop))?,
+            _ => {
+                let mut host = lock(&inner.play_host);
+                host.brain = brain_sink(&side.to_string());
+                let d = host.think(&spec, &input, false, Some(stop));
+                host.brain = None;
+                d?
+            }
         };
         let mut s = lock(&inner.session);
         if s.gen != gen0 {
@@ -1675,7 +1681,13 @@ pub async fn analyze(state: State<'_, AppState>, engine_id: Option<String>, move
             cur.store(true, Ordering::Relaxed);
             *cur = stop.clone();
         }
-        let d = lock(&inner.ana_host).think(&spec, &input, true, Some(stop))?;
+        let d = {
+            let mut host = lock(&inner.ana_host);
+            host.brain = brain_sink("analysis");
+            let d = host.think(&spec, &input, true, Some(stop));
+            host.brain = None;
+            d?
+        };
         let legal = r.legal_moves(&input.pos);
         let find = |u: &str| legal.iter().copied().find(|&m| r.uci(m) == u);
         let ranked = d.ranked.iter().filter_map(|m| find(&m.uci).map(|mv| AnaMove { uci: m.uci.clone(), san: san(&r, &input.pos, mv, &legal), from: mv.from, to: mv.to, score: m.score })).collect();
@@ -3367,6 +3379,44 @@ fn lan_emitter(app: &tauri::AppHandle) -> crate::lan::Emit {
     Arc::new(move |event: &str, payload: serde_json::Value| {
         let _ = app.emit(event, payload);
     })
+}
+
+// ---------------- brain map (engine search visualisation) ----------------
+
+struct BrainCfg {
+    /// "off", a seat ("0", "1", ...) or "analysis".
+    watch: String,
+    cap: usize,
+    emit: Option<crate::lan::Emit>,
+}
+
+fn brain_cfg() -> MutexGuard<'static, BrainCfg> {
+    static B: std::sync::OnceLock<Mutex<BrainCfg>> = std::sync::OnceLock::new();
+    lock(B.get_or_init(|| Mutex::new(BrainCfg { watch: "off".into(), cap: crate::engines::internal::brain::DEFAULT_CAP, emit: None })))
+}
+
+/// A sink for `target` when the brain map watches it (None = no recording at all).
+fn brain_sink(target: &str) -> Option<(crate::engines::internal::brain::BrainSink, usize)> {
+    let c = brain_cfg();
+    let emit = c.emit.clone()?;
+    (c.watch == target).then(|| {
+        let sink: crate::engines::internal::brain::BrainSink = Arc::new(move |snap| emit("brain", serde_json::to_value(&snap).unwrap_or_default()));
+        (sink, c.cap)
+    })
+}
+
+/// Choose what the brain map watches ("off", a seat number, "analysis") and how many nodes it draws.
+#[tauri::command]
+pub fn brain_set(app: tauri::AppHandle, watch: String, cap: usize) -> Res<usize> {
+    use crate::engines::internal::brain::{MAX_CAP, MIN_CAP};
+    if !(watch == "off" || watch == "analysis" || watch.parse::<u8>().is_ok_and(|t| (t as usize) < crate::core::rules::MAX_TEAMS)) {
+        return Err("unknown brain map target".into());
+    }
+    let mut c = brain_cfg();
+    c.watch = watch;
+    c.cap = cap.clamp(MIN_CAP, MAX_CAP);
+    c.emit = Some(lan_emitter(&app));
+    Ok(c.cap)
 }
 
 // ---------------- Bughouse over LAN (4 players) ----------------

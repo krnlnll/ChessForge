@@ -154,6 +154,8 @@ pub struct EngineHost {
     rng: Option<Rng>,
     /// Analysis that keeps the spec's style (roundtable voices).
     keep_style: bool,
+    /// Brain map: where to send search snapshots and how many nodes to draw (None = off).
+    pub brain: Option<(internal::brain::BrainSink, usize)>,
 }
 
 impl EngineHost {
@@ -214,12 +216,15 @@ impl EngineHost {
                 let key = format!("{}@{}", spec.id, r.board.id);
                 let seed = self.rng().next_u64();
                 let neutral = analyze && !self.keep_style;
+                let tracer = self.brain.clone().map(|(sink, cap)| internal::brain::Tracer::new(r.clone(), input.pos, sink, spec.name.clone(), cap));
                 let eng = self.internal_for(&key, &r);
                 eng.params = if neutral { Default::default() } else { styles::eval_params(spec.style) };
                 eng.noise = st.noise;
                 eng.set_seed(seed);
                 let limits = Limits { max_depth: depth, max_nodes: nodes, move_time_ms: spec.move_time_ms };
+                eng.brain = tracer;
                 let res = eng.search(&input.pos, &input.history, limits, ranked_needed, stop);
+                eng.brain = None;
                 let pv = res.moves.first().map(|s| s.pv.iter().map(|m| r.uci(*m)).collect()).unwrap_or_default();
                 let ranked: Vec<RankedMove> = res.moves.iter().map(|s| RankedMove { uci: r.uci(s.mv), score: s.score }).collect();
                 (ranked, pv, res.depth, res.nodes, res.millis, "ChessForge Internal".to_string())
@@ -242,6 +247,10 @@ impl EngineHost {
                 }
                 let pv = res.lines.first().map(|l| l.pv.clone()).unwrap_or_default();
                 let depth = res.lines.first().map(|l| l.depth).unwrap_or(0);
+                if let Some((sink, cap)) = &self.brain {
+                    let lines: Vec<(Vec<String>, i32)> = res.lines.iter().map(|l| (l.pv.clone(), l.score)).collect();
+                    sink(internal::brain::from_lines(&r, &input.pos, &lines, name.clone(), depth, res.nodes, *cap));
+                }
                 (ranked, pv, depth, res.nodes, t0.elapsed().as_millis() as u64, name)
             }
         };

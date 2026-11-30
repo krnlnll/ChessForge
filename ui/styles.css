@@ -694,3 +694,15 @@ textarea { width: 100%; font: inherit; resize: vertical; border: 1px solid var(-
 .rule-num { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .rule-num input { width: 64px; }
 .pg.picked { outline: 3px solid var(--accent); outline-offset: -3px; }
+
+/* ---- brain map (engine search tree) ---- */
+svg.brain { width: 100%; height: auto; display: block; }
+.brain-edge { stroke: var(--g-400); stroke-width: 1; opacity: .55; transition: x1 var(--dur-base) var(--ease), y1 var(--dur-base) var(--ease), x2 var(--dur-base) var(--ease), y2 var(--dur-base) var(--ease); }
+.brain-edge.pv { stroke: var(--cb-pv); stroke-width: 3; opacity: 1; stroke-dasharray: 6 4; filter: drop-shadow(0 0 3px var(--cb-pv)); }
+svg.brain.live .brain-edge.pv { animation: brain-flow 1s linear infinite; }
+@keyframes brain-flow { to { stroke-dashoffset: -20; } }
+.brain-node { transition: transform var(--dur-base) var(--ease); }
+.brain-node circle { stroke: var(--surface, #fff); stroke-width: 1; transition: r var(--dur-base) var(--ease); }
+.brain-node.pv circle { stroke: var(--cb-pv); stroke-width: 2.5; filter: drop-shadow(0 0 4px var(--cb-pv)); }
+.brain-node text { font: 700 10px var(--font); fill: var(--text); paint-order: stroke; stroke: var(--panel-bg); stroke-width: 3px; }
+@media (prefers-reduced-motion: reduce) { svg.brain.live .brain-edge.pv { animation: none; } .brain-node, .brain-edge { transition: none; } }

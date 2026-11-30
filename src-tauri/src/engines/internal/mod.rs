@@ -4,6 +4,7 @@
 //! so it also plays custom pieces and boards (where external UCI engines can't).
 pub mod eval;
 
+pub mod brain;
 use crate::core::descriptor::RoyalRule;
 use crate::core::rules::*;
 use eval::{evaluate, EvalParams, EvalTables};
@@ -75,6 +76,8 @@ pub struct InternalEngine {
     ignore_stop: bool,
     stop: Option<Arc<AtomicBool>>,
     move_bufs: Vec<Vec<Move>>,
+    /// Brain map recorder (None = nobody watching: no extra work).
+    pub brain: Option<brain::Tracer>,
 }
 
 impl InternalEngine {
@@ -98,6 +101,7 @@ impl InternalEngine {
             ignore_stop: false,
             stop: None,
             move_bufs: (0..MAX_PLY + 1).map(|_| Vec::with_capacity(96)).collect(),
+            brain: None,
             rules,
         }
     }
@@ -128,6 +132,11 @@ impl InternalEngine {
     fn check_stop(&mut self) -> bool {
         if self.stopped {
             return true;
+        }
+        if self.nodes & 1023 == 0 {
+            if let Some(b) = self.brain.as_mut() {
+                b.maybe_emit(self.nodes, false);
+            }
         }
         if self.ignore_stop {
             return false;
@@ -256,6 +265,10 @@ impl InternalEngine {
                 continue;
             }
             legal += 1;
+            let bid = match self.brain.as_mut() {
+                Some(b) => b.enter(ply, m),
+                None => None,
+            };
             let gives_check = r.board.royal_rule == RoyalRule::Checkmate && r.in_check(&child, child.side as usize);
             let ext = if gives_check && ply < 24 { 1 } else { 0 };
             self.path.push(child.hash);
@@ -268,6 +281,9 @@ impl InternalEngine {
             if self.stopped {
                 self.move_bufs[ply] = moves;
                 return 0;
+            }
+            if let (Some(id), Some(b)) = (bid, self.brain.as_mut()) {
+                b.leave(id, s);
             }
             if s > best {
                 best = s;
@@ -428,6 +444,10 @@ impl InternalEngine {
                 let m = sc.mv;
                 let mut child = *pos;
                 r.apply(&mut child, m, None);
+                let bid = match self.brain.as_mut() {
+                    Some(b) => b.enter(0, m),
+                    None => None,
+                };
                 self.path.push(child.hash);
                 // score_all: every move needs an exact score, so alpha stays -INF; but
                 // beta can sit just above the best so far (re-search on fail-high).
@@ -440,6 +460,9 @@ impl InternalEngine {
                 if self.stopped {
                     complete = false;
                     break;
+                }
+                if let (Some(id), Some(b)) = (bid, self.brain.as_mut()) {
+                    b.leave(id, s);
                 }
                 // Fail-low moves (s <= alpha) carry an upper bound: fine for ranking.
                 alpha = alpha.max(s);
@@ -459,6 +482,11 @@ impl InternalEngine {
             iter.sort_by(|a, b| b.score.cmp(&a.score));
             root = iter;
             result.depth = depth as u32;
+            if let Some(b) = self.brain.as_mut() {
+                b.depth = depth as u32;
+                b.best = Some(root[0].mv);
+                b.maybe_emit(self.nodes, false);
+            }
             // Store root in TT for PV extraction.
             let slot = (pos.hash as usize) & (self.tt.len() - 1);
             self.tt[slot] = TtEntry { key: pos.hash, mv: root[0].mv, score: to_tt(root[0].score, 0), depth: depth as i8, flag: EXACT };
@@ -477,6 +505,9 @@ impl InternalEngine {
             if i < 3 || score_all {
                 sc.pv = self.pv_from_tt(pos, sc.mv, 12);
             }
+        }
+        if let Some(b) = self.brain.as_mut() {
+            b.maybe_emit(self.nodes, true);
         }
         result.moves = root;
         result.nodes = self.nodes;
