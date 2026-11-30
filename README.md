@@ -9,7 +9,8 @@ a data-only mod system.
 npm install
 npm run tauri dev        # run
 npm run tauri build      # installers
-cd src-tauri && cargo test --release   # Rust tests (perft, engine, styles, mods, DB, tournaments)
+cd src-tauri && cargo test --release   # Rust tests (mods, DB, tournaments, app)
+cd src-tauri && cargo test --release -p chessforge-core   # perft, engine, styles, review, book
 npm test                 # UI unit tests
 ```
 
@@ -17,10 +18,11 @@ Layout:
 
 | path | what |
 |---|---|
-| `src-tauri/src/core/` | data-driven rules: descriptors, move generation, FEN/SAN/PGN, games |
-| `src-tauri/src/engines/internal/` | original engine (alpha-beta, TT, quiescence, tapered eval) |
-| `src-tauri/src/engines/styles/` | personalities as policies on top of one engine |
-| `src-tauri/src/engines/uci.rs` | adapter for external UCI engines (standard chess only) |
+| `core/` | **shared crate** `chessforge-core` (also used by ChessForge Lite for Android, krnlnll/ChessForgeAPP) |
+| `core/src/core/` | data-driven rules: descriptors, move generation, FEN/SAN/PGN, games |
+| `core/src/engines/internal/` | original engine (alpha-beta, TT, quiescence, tapered eval) |
+| `core/src/engines/styles/` | personalities as policies on top of one engine |
+| `core/src/engines/uci.rs` | adapter for external UCI engines (standard chess only) |
 | `src-tauri/src/mods.rs` | runtime mod loader |
 | `src-tauri/src/data.rs` | SQLite: games, opening book, stats, license key |
 | `src-tauri/src/tournament.rs` | round-robin / knockout runner |
@@ -28,7 +30,8 @@ Layout:
 | `ui/` | React UI: shell (`App.tsx`), drag-and-drop board (`Board.tsx`), panels, drawers, tutorial (`Tutorial.tsx`), piece sets (`pieceSets.ts`), themes |
 | `ui/styles.css` | design system: tokens + components (see `docs/DESIGN_TOKENS.md`) |
 | `mods/` | example mods + `mods/README.md` (how to add pieces/boards/engines/themes) |
-| `docs/DISTRIBUTION.md` | build, code signing, GPL engines, honest protection limits |
+| `docs/DISTRIBUTION.md` | build, code signing, signed updates and releases (krnlnll/scripts), GPL engines |
+| `.github/workflows/release.yml` | publishes the desktop installer + Android APK to krnlnll/scripts |
 | `docs/DESIGN_TOKENS.md` | colours, type, spacing, radius, elevation, motion; theme layers |
 | `CREDITS.md` | third-party fonts and icons with licenses |
 
