@@ -235,7 +235,7 @@
   "set.unlock": "Unlock",
   "set.upToDate": "You are up to date ({v}).",
   "set.updateAvailable": "Update available: {v}",
-  "set.updatesHint": "Off by default. When on, the app asks the ChessForge release page (github.com/krnlnll/scripts) for a newer version — the only network request it ever makes. An update is installed only if its signature matches the key built into the app. No telemetry.",
+  "set.updatesHint": "Off by default. When on, the app asks the ChessForge release page (github.com/krnlnll/ChessReleases) for a newer version — the only network request it ever makes. An update is installed only if its signature matches the key built into the app. No telemetry.",
   "set.worstMove": "Worst move",
   "status.draw": "Draw — {reason}",
   "status.out": "{text} · out: {teams}",

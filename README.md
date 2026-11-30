@@ -30,8 +30,8 @@ Layout:
 | `ui/` | React UI: shell (`App.tsx`), drag-and-drop board (`Board.tsx`), panels, drawers, tutorial (`Tutorial.tsx`), piece sets (`pieceSets.ts`), themes |
 | `ui/styles.css` | design system: tokens + components (see `docs/DESIGN_TOKENS.md`) |
 | `mods/` | example mods + `mods/README.md` (how to add pieces/boards/engines/themes) |
-| `docs/DISTRIBUTION.md` | build, code signing, signed updates and releases (krnlnll/scripts), GPL engines |
-| `.github/workflows/release.yml` | publishes the desktop installer + Android APK to krnlnll/scripts |
+| `docs/DISTRIBUTION.md` | build, code signing, signed updates and releases (krnlnll/ChessReleases), GPL engines |
+| `.github/workflows/release.yml` | publishes the desktop installer + Android APK to krnlnll/ChessReleases |
 | `docs/DESIGN_TOKENS.md` | colours, type, spacing, radius, elevation, motion; theme layers |
 | `CREDITS.md` | third-party fonts and icons with licenses |
 

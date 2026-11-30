@@ -47,12 +47,12 @@ The reliable fix is **code signing**, not tricks:
 ## Updates (signed) and releases
 
 Installers for **both** apps are published to the public Releases of
-**krnlnll/scripts**. This repo (ChessForge) is the desktop source; the Android
+**krnlnll/ChessReleases**. This repo (ChessForge) is the desktop source; the Android
 app's source is **krnlnll/ChessForgeAPP**, which is no longer a release host.
 
 - The desktop updater is **off by default** (Settings → Data & updates). When
   on, the Rust updater plugin reads
-  `https://github.com/krnlnll/scripts/releases/latest/download/latest.json`
+  `https://github.com/krnlnll/ChessReleases/releases/latest/download/latest.json`
   (GitHub serves release files from its download CDN). That is the only network
   request the app makes; no telemetry.
 - Every update is signed. The public key is in `src-tauri/tauri.conf.json`
@@ -69,11 +69,11 @@ app's source is **krnlnll/ChessForgeAPP**, which is no longer a release host.
 2. Push a tag `v<version>` (or run the `release` workflow by hand with that tag).
 3. `.github/workflows/release.yml` builds the signed Windows installer plus
    `latest.json` (tauri-action) and the signed APK from krnlnll/ChessForgeAPP,
-   and uploads all of them to that tag's release in krnlnll/scripts.
+   and uploads all of them to that tag's release in krnlnll/ChessReleases.
 
 Secrets the workflow needs (Settings → Secrets → Actions of this repo):
 `RELEASES_TOKEN` (fine-grained token with Contents read/write on
-krnlnll/scripts), `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
+krnlnll/ChessReleases), `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
 (empty for the current key), `ANDROID_KEYSTORE_BASE64`,
 `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`.
 

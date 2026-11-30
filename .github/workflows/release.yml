@@ -1,9 +1,9 @@
 # Release: builds the signed desktop installer (this repo) and the signed
 # Android APK (krnlnll/ChessForgeAPP) and publishes both to the public
-# Releases of krnlnll/scripts, which the opt-in desktop updater reads.
+# Releases of krnlnll/ChessReleases, which the opt-in desktop updater reads.
 #
 # Repository secrets (never commit these):
-#   RELEASES_TOKEN               fine-grained PAT, Contents: read/write on krnlnll/scripts
+#   RELEASES_TOKEN               fine-grained PAT, Contents: read/write on krnlnll/ChessReleases
 #   TAURI_SIGNING_PRIVATE_KEY    contents of the updater private key (tauri signer generate)
 #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD   its password (empty if none)
 #   ANDROID_KEYSTORE_BASE64      base64 of the release keystore (.jks)
@@ -22,7 +22,7 @@ on:
 
 env:
   TAG: ${{ github.event.inputs.tag || github.ref_name }}
-  RELEASE_REPO: krnlnll/scripts
+  RELEASE_REPO: krnlnll/ChessReleases
 
 jobs:
   desktop:
@@ -40,7 +40,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           owner: krnlnll
-          repo: scripts
+          repo: ChessReleases
           tagName: ${{ env.TAG }}
           releaseName: ChessForge ${{ env.TAG }}
           releaseBody: "Desktop installer (Windows) and ChessForge Lite APK (Android). Desktop updates are signed; the app verifies the signature before installing."

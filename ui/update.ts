@@ -1,11 +1,11 @@
 // OPT-IN signed update check, off by default. When on, the Rust updater plugin
-// reads latest.json from the Releases of krnlnll/scripts (the only host it
+// reads latest.json from the Releases of krnlnll/ChessReleases (the only host it
 // contacts; see tauri.conf.json > plugins.updater). An update is installed only
 // if its signature matches the public key built into the app. No telemetry.
 import { check } from "@tauri-apps/plugin-updater";
 import { api } from "./api";
 
-export const UPDATE_REPO = "krnlnll/scripts";
+export const UPDATE_REPO = "krnlnll/ChessReleases";
 
 export interface UpdateInfo { current: string; latest: string; newer: boolean; open: () => Promise<void> }
 

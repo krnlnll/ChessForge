@@ -235,7 +235,7 @@
   "set.unlock": "Desbloquear",
   "set.upToDate": "Tienes la última versión ({v}).",
   "set.updateAvailable": "Actualización disponible: {v}",
-  "set.updatesHint": "Desactivado por defecto. Si lo activas, la app consulta la página de versiones de ChessForge (github.com/krnlnll/scripts) en busca de una versión nueva: es la única petición de red que hace. Una actualización solo se instala si su firma coincide con la clave integrada en la app. Sin telemetría.",
+  "set.updatesHint": "Desactivado por defecto. Si lo activas, la app consulta la página de versiones de ChessForge (github.com/krnlnll/ChessReleases) en busca de una versión nueva: es la única petición de red que hace. Una actualización solo se instala si su firma coincide con la clave integrada en la app. Sin telemetría.",
   "set.worstMove": "Peor jugada",
   "status.draw": "Tablas — {reason}",
   "status.out": "{text} · eliminados: {teams}",
