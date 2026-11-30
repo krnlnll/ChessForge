@@ -47,14 +47,14 @@ The reliable fix is **code signing**, not tricks:
 ## Updates (signed, opt-in)
 
 Installers and the update manifest are published to the **Releases of
-[krnlnll/Scripts](https://github.com/krnlnll/Scripts/releases)**. This repository
+[krnlnll/ChessReleases](https://github.com/krnlnll/ChessReleases/releases)**. This repository
 (`krnlnll/ChessForge`) holds the desktop source and the release workflow;
 `krnlnll/ChessForgeAPP` is the Android app's source repository (it is not a
 release host).
 
 - The updater (Tauri's `tauri-plugin-updater`) is **off by default**. Settings →
   Data → "Check for updates" turns it on. It then reads one file,
-  `https://github.com/krnlnll/Scripts/releases/latest/download/latest.json`, at
+  `https://github.com/krnlnll/ChessReleases/releases/latest/download/latest.json`, at
   start and on "Check now". No other host is contacted for updates; no telemetry.
 - Every download is verified against the public key in `src-tauri/tauri.conf.json`
   (`plugins.updater.pubkey`) before it installs; a file with a bad signature is
@@ -69,7 +69,7 @@ release host).
 2. Commit, then tag and push: `git tag v0.2.0` and `git push origin v0.2.0`.
 3. `.github/workflows/release.yml` runs the tests, builds the Windows installer
    (NSIS), signs it with the updater key and creates release `v0.2.0` in
-   krnlnll/Scripts with the installer, its `.sig` and `latest.json`.
+   krnlnll/ChessReleases with the installer, its `.sig` and `latest.json`.
 
 Secrets the workflow needs (this repository → Settings → Secrets and variables →
 Actions):
@@ -78,11 +78,11 @@ Actions):
 |---|---|
 | `TAURI_SIGNING_PRIVATE_KEY` | the contents of `%USERPROFILE%\.chessforge-signing\updater.key` |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | the contents of `updater.key.password.txt` in the same folder |
-| `SCRIPTS_RELEASE_TOKEN` | a fine-grained personal access token with access to **only** `krnlnll/Scripts`, permission "Contents: Read and write" |
+| `SCRIPTS_RELEASE_TOKEN` | a fine-grained personal access token with access to **only** `krnlnll/ChessReleases`, permission "Contents: Read and write" |
 
 Losing the private key means installed copies can no longer update themselves
 (they would need a manual reinstall), so keep a copy in a password manager.
 
 The Android APK is not built here: `krnlnll/ChessForgeAPP` has no source yet. When
 it does, its own workflow should publish the signed APK to the same
-krnlnll/Scripts release (same kind of token; its keystore as a secret there).
+krnlnll/ChessReleases release (same kind of token; its keystore as a secret there).

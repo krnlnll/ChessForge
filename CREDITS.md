@@ -14,7 +14,7 @@ move sounds) is original work made for ChessForge.
 | ECO opening names | lichess-org/chess-openings (`a.tsv`–`e.tsv`, 3 865 lines, ~395 KB) — https://github.com/lichess-org/chess-openings | CC0-1.0 (public domain; text in `src-tauri/src/core/eco-COPYING.txt`) | bundled as `src-tauri/src/core/eco.tsv`, matched locally by position |
 | Default opening book (20 lines) | Same data set: 20 rows copied verbatim from `eco.tsv` (a test checks each row) | CC0-1.0 | bundled as `src-tauri/src/book.tsv`; editable per profile in the app |
 | `gifenc` | npm `gifenc` 1.0.3 | MIT | animated GIF export |
-| Tauri updater + process plugins | crates.io `tauri-plugin-updater`, `tauri-plugin-process` 2.x; npm `@tauri-apps/plugin-updater`, `@tauri-apps/plugin-process` | MIT OR Apache-2.0 | opt-in signed updates from krnlnll/Scripts Releases, restart after install |
+| Tauri updater + process plugins | crates.io `tauri-plugin-updater`, `tauri-plugin-process` 2.x; npm `@tauri-apps/plugin-updater`, `@tauri-apps/plugin-process` | MIT OR Apache-2.0 | opt-in signed updates from krnlnll/ChessReleases Releases, restart after install |
 
 Fonts are packaged into the app, so it never contacts Google Fonts at runtime.
 The OFL allows bundling and redistribution, including in commercial software, as

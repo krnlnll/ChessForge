@@ -1,11 +1,11 @@
 # Desktop release: build the signed Windows installer and publish it, with the
-# updater manifest (latest.json), to the Releases of krnlnll/Scripts — the one
+# updater manifest (latest.json), to the Releases of krnlnll/ChessReleases — the one
 # public place the opt-in updater reads. Runs when a version tag (v1.2.3) is pushed.
 #
 # Secrets (Settings → Secrets and variables → Actions of this repository):
 #   TAURI_SIGNING_PRIVATE_KEY           contents of the private updater key (never in git)
 #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  its password
-#   SCRIPTS_RELEASE_TOKEN               fine-grained token: only krnlnll/Scripts, "Contents: read and write"
+#   SCRIPTS_RELEASE_TOKEN               fine-grained token: only krnlnll/ChessReleases, "Contents: read and write"
 name: Release (desktop)
 
 on:
@@ -40,7 +40,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           owner: krnlnll
-          repo: Scripts
+          repo: ChessReleases
           tagName: ${{ github.ref_name }}
           releaseName: ChessForge ${{ github.ref_name }}
           releaseBody: ChessForge desktop ${{ github.ref_name }}. Windows installer below; the app's opt-in updater installs it after checking its signature.

@@ -236,7 +236,7 @@
   "set.unlock": "Desbloquear",
   "set.upToDate": "Tienes la última versión ({v}).",
   "set.updateAvailable": "Actualización disponible: {v}",
-  "set.updatesHint": "Apagado por defecto. Si lo activas, la app lee un único archivo de actualización firmado de las Releases de GitHub de krnlnll/Scripts al arrancar (y cuando pulsas Comprobar ahora): es la única petición de red que hace para actualizar. Sin telemetría. Cada actualización se verifica con la clave de firma de ChessForge antes de instalarse.",
+  "set.updatesHint": "Apagado por defecto. Si lo activas, la app lee un único archivo de actualización firmado de las Releases de GitHub de krnlnll/ChessReleases al arrancar (y cuando pulsas Comprobar ahora): es la única petición de red que hace para actualizar. Sin telemetría. Cada actualización se verifica con la clave de firma de ChessForge antes de instalarse.",
   "set.worstMove": "Peor jugada",
   "status.draw": "Tablas — {reason}",
   "status.out": "{text} · eliminados: {teams}",
@@ -1377,5 +1377,5 @@
   "set.updateSource": "Las actualizaciones vienen de github.com/{repo} (Releases).",
   "update.install": "Instalar y reiniciar",
   "update.installing": "Descargando y verificando la actualización… {pct}",
-  "error.Could not fetch a valid release JSON from the remote": "Todavía no hay ninguna versión publicada en krnlnll/Scripts (o no se pudo leer). Vuelve a intentarlo más tarde."
+  "error.Could not fetch a valid release JSON from the remote": "Todavía no hay ninguna versión publicada en krnlnll/ChessReleases (o no se pudo leer). Vuelve a intentarlo más tarde."
 }

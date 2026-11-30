@@ -1,6 +1,6 @@
 // OPT-IN updates: off until the user switches them on in Settings. When on, the
 // Tauri updater reads one signed manifest (latest.json) from the Releases of
-// krnlnll/Scripts (endpoint and public key in tauri.conf.json) — the only network
+// krnlnll/ChessReleases (endpoint and public key in tauri.conf.json) — the only network
 // request the app makes for updates. Every download is checked against that
 // public key before it is installed; a bad signature is refused. No telemetry.
 import { check } from "@tauri-apps/plugin-updater";
@@ -8,7 +8,7 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { api } from "./api";
 
 /** Where installers and the update manifest are published. */
-export const RELEASES_REPO = "krnlnll/Scripts";
+export const RELEASES_REPO = "krnlnll/ChessReleases";
 export const RELEASES_URL = `https://github.com/${RELEASES_REPO}/releases`;
 
 export interface UpdateInfo {

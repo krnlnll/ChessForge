@@ -236,7 +236,7 @@
   "set.unlock": "Unlock",
   "set.upToDate": "You are up to date ({v}).",
   "set.updateAvailable": "Update available: {v}",
-  "set.updatesHint": "Off by default. When on, the app reads one signed update file from the GitHub Releases of krnlnll/Scripts at start (and when you press Check now): the only network request it makes for updates. No telemetry. Updates are verified against ChessForge's signing key before they install.",
+  "set.updatesHint": "Off by default. When on, the app reads one signed update file from the GitHub Releases of krnlnll/ChessReleases at start (and when you press Check now): the only network request it makes for updates. No telemetry. Updates are verified against ChessForge's signing key before they install.",
   "set.worstMove": "Worst move",
   "status.draw": "Draw — {reason}",
   "status.out": "{text} · out: {teams}",
@@ -1377,5 +1377,5 @@
   "set.updateSource": "Updates come from github.com/{repo} (Releases).",
   "update.install": "Install and restart",
   "update.installing": "Downloading and verifying the update… {pct}",
-  "error.Could not fetch a valid release JSON from the remote": "No release is published yet in krnlnll/Scripts (or it could not be read). Try again later."
+  "error.Could not fetch a valid release JSON from the remote": "No release is published yet in krnlnll/ChessReleases (or it could not be read). Try again later."
 }

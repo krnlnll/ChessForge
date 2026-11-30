@@ -1,4 +1,4 @@
-# Wave 4 report: Duck Chess, Bughouse over LAN, rule editor, brain map, updates from krnlnll/Scripts
+# Wave 4 report: Duck Chess, Bughouse over LAN, rule editor, brain map, updates from krnlnll/ChessReleases
 
 Every part: Rust tests (118 pass, 2 ignored), UI tests (10 pass), production build clean,
 and a live run of the real app over WebView2 remote debugging with a clean console. Each
@@ -85,14 +85,14 @@ part is its own commit, pushed to `krnlnll/ChessForge`.
   the page were the same with the map off (174/64/57 ms) as on (72/59/91 ms), so the map adds
   no visible stutter. Screenshot `s4f-brain-map.png`.
 
-## Releases repo: krnlnll/Scripts
+## Releases repo: krnlnll/ChessReleases
 
-- Checked first: the repository exists as **`krnlnll/Scripts`** (capital S; GitHub names
+- Checked first: the repository exists as **`krnlnll/ChessReleases`** (capital S; GitHub names
   ignore case, so it is the same repository), public, no releases yet.
   `krnlnll/ChessForgeAPP` exists but is **empty** (no Android source).
 - Auto-update (Tauri's official updater, free): off by default; Settings → Data → "Check
   for updates". It reads only
-  `https://github.com/krnlnll/Scripts/releases/latest/download/latest.json`, verifies every
+  `https://github.com/krnlnll/ChessReleases/releases/latest/download/latest.json`, verifies every
   download against the public key in `tauri.conf.json`, installs and restarts. The old
   free-text repository field is gone; the web view no longer calls api.github.com (CSP
   tightened).
@@ -100,7 +100,7 @@ part is its own commit, pushed to `krnlnll/ChessForge`.
   the repository); only the public key is in git.
 - CI: `.github/workflows/release.yml` (on a `v*` tag): tests, Windows NSIS build, signs
   with the key from repository secrets, publishes installer + `.sig` + `latest.json` to
-  krnlnll/Scripts Releases. Steps and secrets in `docs/DISTRIBUTION.md`.
+  krnlnll/ChessReleases Releases. Steps and secrets in `docs/DISTRIBUTION.md`.
 - Verified: a local signed release build produced the installer and its `.sig`; checking
   it with `minisign-verify` (the library the updater uses) against the public key in
   `tauri.conf.json`: genuine installer accepted, the same file with one bit changed refused.
@@ -111,7 +111,7 @@ part is its own commit, pushed to `krnlnll/ChessForge`.
 
 1. Add the three secrets in krnlnll/ChessForge (see `docs/DISTRIBUTION.md`): the private
    key and its password from `%USERPROFILE%\.chessforge-signing\`, and a fine-grained token
-   for krnlnll/Scripts only. Keep a copy of the key in a password manager.
+   for krnlnll/ChessReleases only. Keep a copy of the key in a password manager.
 2. The Android APK cannot be published yet: krnlnll/ChessForgeAPP has no source. When it
-   does, its own workflow should upload the signed APK to the same Scripts release.
+   does, its own workflow should upload the signed APK to the same ChessReleases release.
 3. The CI workflow has not run on GitHub yet (it needs the secrets and a version tag).
