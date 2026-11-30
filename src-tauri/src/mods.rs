@@ -340,6 +340,49 @@ mod tests {
     }
 
     #[test]
+    fn duck_chess_two_part_turns_blocking_king_capture_and_pgn() {
+        let r = variant("duck");
+        assert!(r.board.humans_only());
+        let mut g = Game::new(r.clone());
+        g.play_uci("e2e4").unwrap();
+        // Same side must now place the duck; only duck placements are legal.
+        assert_eq!(g.current().side, 0);
+        assert!(g.legal().iter().all(|m| m.flags & crate::core::rules::M_DUCK != 0));
+        assert_eq!(g.legal().len(), 64 - 32);
+        g.play_uci("@a3").unwrap();
+        assert_eq!(g.current().side, 1);
+        for m in ["f7f5", "@a4", "d1h5"] {
+            g.play_uci(m).unwrap();
+        }
+        // The duck must move: a5 is fine, a4 (where it is) is not.
+        assert!(g.play_uci("@a4").is_err());
+        let mut blocked = g.clone();
+        blocked.play_uci("@a5").unwrap();
+        blocked.play_uci("a7a6").unwrap();
+        blocked.play_uci("@g6").unwrap(); // Black blocks h5-e8 with the duck
+        assert!(blocked.play_uci("h5e8").is_err(), "the duck blocks the queen");
+        assert!(blocked.play_uci("g1g6").is_err());
+        // Without the block the queen takes the king: game over, no duck placement.
+        for m in ["@a5", "a7a6", "@b4", "h5e8"] {
+            g.play_uci(m).unwrap();
+        }
+        assert_eq!(g.outcome(), Outcome::Win { team: 0, reason: "last team standing".into() });
+        let pgn = g.pgn(&[]);
+        assert!(pgn.contains("1. e4 @a3 f5 @a4 2. Qh5 @a5 a6 @b4 3. Qxe8#"), "{pgn}");
+        let back = crate::core::pgn::replay(r.clone(), &crate::core::pgn::parse_pgn(&pgn)[0]).unwrap();
+        assert_eq!(back.current().hash, g.current().hash);
+        assert_eq!(back.current().duck, g.current().duck);
+        // Repetition hashing sees the duck square.
+        let mut a = Game::new(r.clone());
+        let mut b = Game::new(r.clone());
+        a.play_uci("e2e4").unwrap();
+        b.play_uci("e2e4").unwrap();
+        a.play_uci("@a3").unwrap();
+        b.play_uci("@h3").unwrap();
+        assert_ne!(a.current().hash, b.current().hash);
+    }
+
+    #[test]
     fn racing_kings_forbid_checks_and_race_to_the_eighth_rank() {
         let r = variant("racing-kings");
         let g = Game::new(r.clone());

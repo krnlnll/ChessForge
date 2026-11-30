@@ -671,3 +671,9 @@ textarea { width: 100%; font: inherit; resize: vertical; border: 1px solid var(-
 .ad-img { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: pointer; }
 .ad-img img, img.ad-img { width: 100%; max-height: 140px; object-fit: contain; border-radius: var(--r-sm); }
 .ad-frame { width: 100%; height: 140px; border: 0; border-radius: var(--r-sm); background: var(--surface-2); }
+
+/* ---- Duck Chess: the neutral duck ---- */
+.duck { pointer-events: none; }
+.duck ellipse, .duck circle { fill: var(--ann-y); stroke: var(--g-900); stroke-width: 2; }
+.duck .duck-beak { fill: var(--accent-2); stroke: var(--g-900); stroke-width: 1.5; }
+.duck .duck-eye { fill: var(--g-900); stroke: none; }

@@ -1236,5 +1236,11 @@
   "ads.err.link": "{file}: el enlace debe empezar por https:// o http://.",
   "ads.err.size": "{file}: pesa más de 1 MB.",
   "ads.err.read": "{file}: no se pudo leer.",
-  "ads.err.missing": "{file}: no está en la carpeta de anuncios."
+  "ads.err.missing": "{file}: no está en la carpeta de anuncios.",
+  "notice.humansOnly": "Solo para personas: ningún motor juega esta variante, así que cada asiento es una persona (aquí o por LAN).",
+  "board.duck": "El pato en {sq}",
+  "board.duckDue": "Ahora coloca el pato: haz clic en cualquier casilla vacía resaltada.",
+  "error.This variant is for humans only: no engine plays it.": "Solo para personas: ningún motor juega esta variante.",
+  "board.duck.name": "Ajedrez con pato",
+  "board.duck.desc": "Tras cada jugada también mueves el pato a otra casilla vacía. Nada puede atravesar el pato ni caer en su casilla. No hay jaque: captura al rey para ganar; el bando que no tiene ninguna jugada gana. Solo para personas (ningún motor lo juega)."
 }

@@ -287,7 +287,7 @@ export default function App() {
   }, [prefs.analysisEngine, prefs.analysisMs, prefs.chat, fail]);
 
   useEffect(() => {
-    if (!view || !prefs.live) return;
+    if (!view || !prefs.live || view.variant.includes("duck")) return;
     const t = window.setTimeout(() => runAnalysis(view), 120);
     return () => window.clearTimeout(t);
   }, [view?.hash, view?.cursor, prefs.live]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -794,7 +794,8 @@ export default function App() {
             </div>
           )}
           {premove && <div className="notice" role="status">{t("premove.hint")}</div>}
-          {view.notice && <div className="notice">{view.notice === catalog.variantNotice ? t("notice.variant") : view.notice}</div>}
+          {view.duckDue && view.outcome.type === "ongoing" && <div className="notice" role="status">{t("board.duckDue")}</div>}
+          {view.notice && <div className="notice">{view.notice === catalog.variantNotice ? t("notice.variant") : view.variant.includes("duck") ? t("notice.humansOnly") : view.notice}</div>}
           <div className="board-area" ref={areaRef}>
             {multi ? (
               <MultiBoard boards={boards} openView={view} live={Object.values(liveTiles)} pieces={pieces} art={art}
@@ -943,7 +944,7 @@ export default function App() {
           {prefs.teacher && <TeacherCard notes={notes} pieces={pieces} busy={teaching} />}
           {view.outcome.type !== "ongoing" && (
             <EndCard status={status} randomColors={prefs.randomColors} setRandomColors={(v) => setPrefs({ randomColors: v })}
-              onReview={runReview} onRematch={rematch} reviewing={!!reviewProgress} canReview={two && view.history.length > 0} />
+              onReview={runReview} onRematch={rematch} reviewing={!!reviewProgress} canReview={two && view.history.length > 0 && !view.variant.includes("duck")} />
           )}
           {showReview && (activeReview || reviewProgress) && (
             <ReviewCard review={activeReview} view={view} progress={reviewProgress} onGoto={(p) => act(api.goto(p))} onClose={() => setShowReview(false)}

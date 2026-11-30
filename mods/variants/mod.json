@@ -3,7 +3,7 @@
   "name": "Chess variants",
   "version": "1.0.0",
   "author": "ChessForge",
-  "description": "Built-in variants as data: King of the Hill, Three-check, Atomic, Chess960, Crazyhouse, Antichess, Racing Kings, Horde and Fog of war. Each uses a small rule hook in the core; external UCI engines are disabled on them.",
+  "description": "Built-in variants as data: King of the Hill, Three-check, Atomic, Chess960, Crazyhouse, Antichess, Racing Kings, Horde Fog of war and Duck Chess (humans only). Each uses a small rule hook in the core; external UCI engines are disabled on them.",
   "boards": [
     "boards/king-of-the-hill.json",
     "boards/three-check.json",
@@ -13,7 +13,8 @@
     "boards/antichess.json",
     "boards/racing-kings.json",
     "boards/horde.json",
-    "boards/fog-of-war.json"
+    "boards/fog-of-war.json",
+    "boards/duck.json"
   ],
   "pieces": [
     "pieces/commoner.json",

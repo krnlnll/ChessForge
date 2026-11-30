@@ -9,7 +9,7 @@ use crate::core::setup::{self, Setup};
 use crate::core::rules::{Rules, NO_SQ};
 use crate::data::{Db, GameRecord, Stats, BOOK_PLIES};
 use crate::engines::styles::{self, Rng, StyleInfo};
-use crate::engines::{uci::UciEngine, Backend, Decision, EngineHost, EngineSpec, RankedMove, SearchInput, VARIANT_NOTICE};
+use crate::engines::{uci::UciEngine, Backend, Decision, EngineHost, EngineSpec, RankedMove, SearchInput, HUMANS_ONLY, VARIANT_NOTICE};
 use crate::mods::{Catalog, ModInfo, PieceSetDesc, ThemeDesc};
 use crate::review::{self as rv, Review};
 use crate::tournament::{self, Runner, TournamentConfig, TournamentState};
@@ -185,7 +185,10 @@ pub(crate) fn clock_after_move(s: &mut Session, mover: usize) {
     let ply = s.game.moves.len();
     if let Some(c) = s.clock.as_mut() {
         // The flag was checked just before the move, so this cannot fail.
-        let _ = c.moved(mover, next, now);
+        // Duck Chess: the mover's clock keeps running until the duck is placed.
+        if !s.game.current().duck_due {
+            let _ = c.moved(mover, next, now);
+        }
         if over {
             c.finish(now);
         }
@@ -342,6 +345,8 @@ pub struct BoardView {
     teams: Vec<TeamView>,
     standard: bool,
     capture_royal: bool,
+    /// No engine seats on this board (Duck Chess).
+    humans_only: bool,
     source: String,
 }
 
@@ -432,6 +437,9 @@ pub struct GameView {
     variant: Vec<&'static str>,
     /// Fog of war: the cells the viewing side can see (None = everything).
     fog: Option<Vec<bool>>,
+    /// Duck Chess: the duck's cell, and whether the side to move must place it now.
+    duck: Option<u8>,
+    duck_due: bool,
     /// Your annotations by ply (comments, symbols, arrows, circles).
     notes: crate::core::annot::Notes,
 }
@@ -486,7 +494,9 @@ fn view_of(g: &Game, seats: &[Seat], god_lock: bool, gen: u64, clock: Option<&Cl
         let m = &g.moves[g.cursor - 1];
         LastMove { from: m.mv.from, to: m.mv.to, relocations: m.relocations.clone() }
     });
-    let notice = if !r.standard {
+    let notice = if r.board.humans_only() {
+        Some(HUMANS_ONLY.to_string())
+    } else if !r.standard {
         Some(if r.n_teams() > 2 { format!("{} Multi-player search is shallow (limited strength).", VARIANT_NOTICE) } else { VARIANT_NOTICE.to_string() })
     } else {
         None
@@ -531,11 +541,14 @@ fn view_of(g: &Game, seats: &[Seat], god_lock: bool, gen: u64, clock: Option<&Cl
             (r.has_goal(), "hill"),
             (r.board.checks_to_win.is_some(), "checks"),
             (r.board.castling == crate::core::descriptor::CastlingMode::Fixed, "960"),
+            (r.board.duck, "duck"),
         ]
         .into_iter()
         .filter_map(|(on, v)| on.then_some(v))
         .collect(),
         fog: None,
+        duck: (pos.duck != NO_SQ).then_some(pos.duck),
+        duck_due: pos.duck_due,
         notes: Default::default(),
     }
 }
@@ -589,6 +602,9 @@ fn validate_seats(r: &Rules, seats: &[Seat]) -> Result<(), String> {
             return Err("remote seats are created by LAN games only".into());
         }
         if !s.human {
+            if r.board.humans_only() {
+                return Err(HUMANS_ONLY.into());
+            }
             let e = s.engine.as_ref().ok_or("engine seat without an engine")?;
             if !r.standard && matches!(e.backend, Backend::Uci { .. }) {
                 return Err(VARIANT_NOTICE.into());
@@ -652,6 +668,7 @@ fn catalog_view(inner: &Inner) -> CatalogView {
                 teams: b.teams.iter().map(|t| TeamView { name: t.name.clone(), color: t.color.clone() }).collect(),
                 standard,
                 capture_royal: b.royal_rule == RoyalRule::Capture,
+                humans_only: b.humans_only(),
                 source: src.clone(),
             }
         })

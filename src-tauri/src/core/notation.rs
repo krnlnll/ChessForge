@@ -206,6 +206,9 @@ pub fn to_fen(rules: &Rules, pos: &Position) -> Option<String> {
 /// Standard Algebraic Notation for `mv` in `pos` (`legal` = legal moves of `pos`).
 pub fn san(rules: &Rules, pos: &Position, mv: Move, legal: &[Move]) -> String {
     let mut s = String::new();
+    if mv.flags & M_DUCK != 0 {
+        return rules.uci(mv); // "@d5": where the duck goes
+    }
     if mv.flags & M_DROP != 0 {
         s = rules.uci(mv);
         let mut np = *pos;
@@ -272,7 +275,7 @@ pub fn san(rules: &Rules, pos: &Position, mv: Move, legal: &[Move]) -> String {
     rules.apply(&mut np, mv, None);
     if rules.alive_count(&np) < rules.alive_count(pos) {
         s.push('#');
-    } else if rules.in_check(&np, np.side as usize) {
+    } else if !rules.board.duck && rules.in_check(&np, np.side as usize) {
         let mate = rules.board.royal_rule == RoyalRule::Checkmate && rules.legal_moves(&np).is_empty();
         s.push(if mate { '#' } else { '+' });
     }

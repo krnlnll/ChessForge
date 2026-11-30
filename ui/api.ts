@@ -101,12 +101,17 @@ export interface GameView {
   variant: string[];
   /** Fog of war: cells the viewing side can see (null = everything). */
   fog?: boolean[] | null;
+  /** Duck Chess: the duck's cell, and whether the side to move must place it now. */
+  duck?: number | null;
+  duckDue?: boolean;
   /** Your annotations by ply (0 = before the first move). */
   notes?: Record<number, Annotation>;
 }
 
 /** `LegalView.from` of a drop from the hand (Crazyhouse). */
 export const DROP = 254;
+/** `LegalView.from` of a duck placement (Duck Chess). */
+export const DUCK = 253;
 
 export interface PieceView {
   id: string; name: string; symbol: string; svg: string | null; value: number;
@@ -119,7 +124,7 @@ export interface SetupDesc { cells: (SetupPiece | null)[]; side: number; castlin
 export interface SetupCheck { error: string | null; fen: string | null; legal: number; outcome: Outcome | null; castleCandidates: number[] }
 export interface BoardView {
   id: string; name: string; description: string | null; width: number; height: number;
-  teams: TeamView[]; standard: boolean; captureRoyal: boolean; source: string;
+  teams: TeamView[]; standard: boolean; captureRoyal: boolean; humansOnly?: boolean; source: string;
 }
 export interface ThemeDesc { id: string; name: string; layer: "background" | "buttons" | "board"; vars: Record<string, string>; source: string }
 export interface StyleInfo { id: Style; label: string; description: string; inspiredBy: boolean }

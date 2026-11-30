@@ -38,7 +38,7 @@ export function GameCard(p: {
         </div>
       )}
       <div className="game-actions">
-        <button className="btn icon" data-tip={t("game.hint")} aria-label={t("game.hint")} onClick={p.onHint} disabled={over}><Lightbulb size={17} /></button>
+        <button className="btn icon" data-tip={t("game.hint")} aria-label={t("game.hint")} onClick={p.onHint} disabled={over || p.view.variant.includes("duck")}><Lightbulb size={17} /></button>
         <button className="btn icon" data-tip={flipLabel} aria-label={flipLabel} onClick={() => p.setPrefs({ rot: (prefs.rot + (view.teams.length > 2 ? 1 : 2)) % 4 })}><RotateCw size={17} /></button>
         <button className="btn icon" data-tip={t("game.copyPgn")} aria-label={t("game.copyPgn")} onClick={p.onCopyPgn}><Copy size={17} /></button>
         <button className="btn icon" data-tip={t("editor.title")} aria-label={t("editor.title")} onClick={p.onEdit}><LayoutGrid size={17} /></button>
@@ -64,7 +64,7 @@ export function AnalysisCard({ catalog, view, analysis, analyzing, prefs, setPre
     <section className="card" aria-label={t("ana.title")}>
       <div className="card-head">
         <h3>{t("ana.title")}</h3>
-        <button className="btn small primary" data-tour="analyze" onClick={() => { onAnalyze(); tourSignal("analyze"); }} disabled={analyzing || view.outcome.type !== "ongoing"}>
+        <button className="btn small primary" data-tour="analyze" onClick={() => { onAnalyze(); tourSignal("analyze"); }} disabled={analyzing || view.outcome.type !== "ongoing" || view.variant.includes("duck")}>
           <Sparkles size={14} /> {analyzing ? t("ana.thinking") : t("ana.analyze")}
         </button>
       </div>
@@ -111,7 +111,8 @@ export function AnalysisCard({ catalog, view, analysis, analyzing, prefs, setPre
 
 export function MovesCard({ view, onGoto, onType, classes, onExport, exporting }: { view: GameView; onGoto: (ply: number) => void; onType: (uci: string) => void; classes?: Map<number, MoveClass>; onExport?: (kind: "png" | "gif") => void; exporting?: string | null }) {
   const [text, setText] = useState("");
-  const n = view.teams.length;
+  // Duck Chess: a turn is two plies (the move, then the duck).
+  const n = view.teams.length * (view.variant.includes("duck") ? 2 : 1);
   const rows: { num: number; plies: { i: number; san: string }[] }[] = [];
   view.history.forEach((m, i) => {
     if (i % n === 0) rows.push({ num: i / n + 1, plies: [] });
@@ -193,10 +194,10 @@ function EngineGlyph({ e }: { e: EngineSpec | null }) {
   );
 }
 
-function SeatEditor({ catalog, seat, team, color, standard, index, onChange }: {
-  catalog: CatalogView; seat: Seat; team: string; color: string; standard: boolean; index: number; onChange: (s: Seat) => void;
+function SeatEditor({ catalog, seat, team, color, standard, humansOnly, index, onChange }: {
+  catalog: CatalogView; seat: Seat; team: string; color: string; standard: boolean; humansOnly: boolean; index: number; onChange: (s: Seat) => void;
 }) {
-  const all = [...catalog.engines, ...catalog.presets];
+  const all = humansOnly ? [] : [...catalog.engines, ...catalog.presets];
   const usable = all.filter((e) => standard || e.backend.type === "internal");
   const ladder = usable.filter((x) => x.tier && TIERS.includes(x.tier)).sort((a, b) => TIERS.indexOf(a.tier!) - TIERS.indexOf(b.tier!) || (a.elo ?? 9999) - (b.elo ?? 9999));
   const others = usable.filter((x) => !ladder.includes(x));
@@ -264,7 +265,7 @@ export function PlayPanel({ catalog, view, onApply, onNew, timeControl, setTimeC
   useEffect(() => setSeats(view.seats), [view.boardId, view.seats]);
   useEffect(() => setBoardId(view.boardId), [view.boardId]);
   const fit = (n: number) => Array.from({ length: n }, (_, i) => seats[i] ?? { human: false, engine: newSpec() })
-    .map((s) => (!board.standard && s.engine?.backend.type === "uci" ? { human: false, engine: newSpec() } : s));
+    .map((s) => (board.humansOnly ? { human: true, engine: null } : !board.standard && s.engine?.backend.type === "uci" ? { human: false, engine: newSpec() } : s));
   const shown = fit(board.teams.length);
   return (
     <>
@@ -277,14 +278,15 @@ export function PlayPanel({ catalog, view, onApply, onNew, timeControl, setTimeC
           ))}
         </div>
         {board.description && <p className="hint">{boardDesc(board.id, board.description)}</p>}
-        {!board.standard && <p className="notice">{t("notice.variant")}</p>}
+        {board.humansOnly && <p className="notice">{t("notice.humansOnly")}</p>}
+        {!board.humansOnly && !board.standard && <p className="notice">{t("notice.variant")}</p>}
       </div>
       <div className="stack">
         <div className="section-title"><h3>{t("clock.title")}</h3></div>
         <TimeControlPicker value={timeControl} onChange={setTimeControl} twoTeams={board.teams.length === 2} />
       </div>
       {shown.map((s, i) => (
-        <SeatEditor key={`${board.id}-${i}`} index={i} catalog={catalog} seat={s} team={board.teams[i].name} color={board.teams[i].color} standard={board.standard}
+        <SeatEditor key={`${board.id}-${i}`} index={i} catalog={catalog} seat={s} team={board.teams[i].name} color={board.teams[i].color} standard={board.standard} humansOnly={!!board.humansOnly}
           onChange={(ns) => setSeats(shown.map((x, j) => (j === i ? ns : x)))} />
       ))}
       <div className="row drawer-foot">

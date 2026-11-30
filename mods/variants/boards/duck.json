@@ -1,0 +1,37 @@
+{
+  "id": "duck",
+  "name": "Duck Chess",
+  "width": 8,
+  "height": 8,
+  "teams": [
+    {
+      "name": "White",
+      "color": "#f4f1e8",
+      "forward": "north"
+    },
+    {
+      "name": "Black",
+      "color": "#23232b",
+      "forward": "south"
+    }
+  ],
+  "description": "After every move you also move the duck to any other empty square. Nothing can pass through or land on the duck. There is no check: capture the king to win; a side with no move at all wins. Humans only (no engine plays it).",
+  "layout": [
+    "R1 N1 B1 Q1 K1 B1 N1 R1",
+    "P1 P1 P1 P1 P1 P1 P1 P1",
+    ". . . . . . . .",
+    ". . . . . . . .",
+    ". . . . . . . .",
+    ". . . . . . . .",
+    "P0 P0 P0 P0 P0 P0 P0 P0",
+    "R0 N0 B0 Q0 K0 B0 N0 R0"
+  ],
+  "royalRule": "capture",
+  "promotionTo": [
+    "queen",
+    "rook",
+    "bishop",
+    "knight"
+  ],
+  "duck": true
+}

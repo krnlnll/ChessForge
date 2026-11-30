@@ -245,6 +245,11 @@ pub struct BoardDesc {
     /// Crazyhouse: captured pieces join the capturer's hand and can be dropped.
     #[serde(default)]
     pub drops: bool,
+    /// Duck Chess: after every move the mover places a neutral duck on an empty
+    /// square; nothing may pass through or land on it. Use royalRule "capture".
+    /// Humans only: no engine plays it.
+    #[serde(default)]
+    pub duck: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -258,6 +263,11 @@ pub enum CastlingMode {
 impl BoardDesc {
     /// Any rule beyond plain chess (used to keep external engines away).
     pub fn is_variant_ruleset(&self) -> bool {
-        !self.goal_squares.is_empty() || self.checks_to_win.is_some() || self.atomic || self.castling != CastlingMode::Classic || self.random_back_rank || self.drops || self.antichess || self.no_checks || self.fog
+        !self.goal_squares.is_empty() || self.checks_to_win.is_some() || self.atomic || self.castling != CastlingMode::Classic || self.random_back_rank || self.drops || self.antichess || self.no_checks || self.fog || self.duck
+    }
+
+    /// Boards no engine may play (internal or external): Duck Chess.
+    pub fn humans_only(&self) -> bool {
+        self.duck
     }
 }

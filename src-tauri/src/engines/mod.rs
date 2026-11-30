@@ -142,6 +142,9 @@ pub(crate) fn material_for(r: &Rules, pos: &crate::core::rules::Position, team: 
         .sum()
 }
 
+/// Boards no engine plays (Duck Chess): every engine call refuses them.
+pub const HUMANS_ONLY: &str = "This variant is for humans only: no engine plays it.";
+
 pub const VARIANT_NOTICE: &str = "External UCI engines only play standard chess. This board/piece set is a variant, so only the internal engine can play it.";
 
 #[derive(Default)]
@@ -192,6 +195,9 @@ impl EngineHost {
 
     /// Ask an engine for a move (`analyze` = score every legal move, no style).
     pub fn think(&mut self, spec: &EngineSpec, input: &SearchInput, analyze: bool, stop: Option<Arc<AtomicBool>>) -> Result<Decision, String> {
+        if input.rules.board.humans_only() {
+            return Err(HUMANS_ONLY.into());
+        }
         let st = strength_for_elo(if analyze { None } else { spec.elo });
         let policy = Policy { style: if analyze { Style::Default } else { spec.style }, chaos: spec.chaos, blunder_rate: st.blunder_rate, temperature: st.temperature };
         let ranked_needed = analyze || policy.needs_ranked();

@@ -12,6 +12,8 @@ pub const HAND_KINDS: usize = 16;
 /// `Move::from` value for a drop from the hand.
 pub const DROP: u8 = 254;
 pub const NO_SQ: u8 = 255;
+/// `Move::from` value for placing the duck (Duck Chess).
+pub const DUCK: u8 = 253;
 
 pub const F_MOVED: u8 = 1;
 pub const F_FROZEN: u8 = 2;
@@ -21,6 +23,7 @@ pub const M_EP: u8 = 2;
 pub const M_DOUBLE: u8 = 4;
 pub const M_CASTLE: u8 = 8;
 pub const M_DROP: u8 = 16;
+pub const M_DUCK: u8 = 32;
 /// Piece flag: promoted (reverts to the promoting kind when captured with drops).
 pub const F_PROMOTED: u8 = 4;
 
@@ -81,6 +84,10 @@ pub struct Position {
     pub checks: [u8; MAX_TEAMS],
     /// Pieces in hand per team and kind (Crazyhouse; 2-team boards only).
     pub hand: [[u8; HAND_KINDS]; 2],
+    /// Duck Chess: the duck's cell (NO_SQ before the first placement).
+    pub duck: u8,
+    /// Duck Chess: the side to move has moved and must now place the duck.
+    pub duck_due: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -137,6 +144,7 @@ pub struct Rules {
     z_alive: Vec<u64>,
     z_checks: Vec<u64>,
     z_hand: Vec<u64>,
+    z_duck: Vec<u64>,
     /// King of the Hill goal cells and each cell's king-distance to the nearest goal.
     pub goal: Vec<bool>,
     pub goal_dist: Vec<i32>,
@@ -313,10 +321,13 @@ impl Rules {
 
         // Variant rules need 2 teams; most are defined in terms of checkmate royals,
         // except Antichess and Fog of war, which need capturable kings.
-        let capture_variant = board.antichess || board.fog;
+        let capture_variant = board.antichess || board.fog || board.duck;
         let rule_ok = if capture_variant { board.royal_rule == RoyalRule::Capture } else { board.royal_rule == RoyalRule::Checkmate };
         if board.is_variant_ruleset() && (nt != 2 || !rule_ok) {
             return Err(format!("board {}: variant rules need 2 teams and royalRule \"{}\"", board.id, if capture_variant { "capture" } else { "checkmate" }));
+        }
+        if board.duck && (ncell > NO_SQ as usize || board.drops) {
+            return Err(format!("board {}: duck boards need at most 255 cells and no drops", board.id));
         }
         if board.drops && kinds.len() > HAND_KINDS {
             return Err(format!("board {}: drop boards support at most {} piece kinds", board.id, HAND_KINDS));
@@ -354,6 +365,8 @@ impl Rules {
         let z_alive = (0..nt).map(|_| splitmix(&mut seed)).collect();
         let z_checks = (0..nt * 16).map(|_| splitmix(&mut seed)).collect();
         let z_hand = (0..2 * HAND_KINDS * 64).map(|_| splitmix(&mut seed)).collect();
+        // One key per duck cell, plus one for "duck placement due".
+        let z_duck = (0..=ncell).map(|_| splitmix(&mut seed)).collect();
 
         let attackers = (0..nt)
             .map(|_| {
@@ -403,6 +416,8 @@ impl Rules {
                 royal: [NO_SQ; MAX_TEAMS],
                 checks: [0; MAX_TEAMS],
                 hand: [[0; HAND_KINDS]; 2],
+                duck: NO_SQ,
+                duck_due: false,
             },
             has_freeze,
             standard,
@@ -412,6 +427,7 @@ impl Rules {
             z_alive,
             z_checks,
             z_hand,
+            z_duck,
             goal,
             goal_dist,
             attackers,
@@ -676,7 +692,7 @@ impl Rules {
         let (x, y) = self.xy(from);
         for s in 1..g {
             match self.cell(x + sx * s, y + sy * s) {
-                Some(c) if pos.cells[c].is_empty() => {}
+                Some(c) if pos.cells[c].is_empty() && c != pos.duck as usize => {}
                 _ => return false,
             }
         }
@@ -692,6 +708,9 @@ impl Rules {
                 if pat.rider {
                     for s in 1..=pat.max as i32 {
                         let Some(c) = self.cell(x - dx * s, y - dy * s) else { break };
+                        if c == pos.duck as usize {
+                            break;
+                        }
                         let p = pos.cells[c];
                         if p.is_empty() {
                             continue;
@@ -739,6 +758,15 @@ impl Rules {
     /// Pseudo-legal moves for the side to move (appended to `out`).
     pub fn pseudo_moves(&self, pos: &Position, out: &mut Vec<Move>) {
         let team = pos.side as usize;
+        if pos.duck_due {
+            // Second half of a Duck Chess turn: move the duck to another empty cell.
+            for c in 0..self.n_cells() {
+                if self.active[c] && pos.cells[c].is_empty() && c != pos.duck as usize {
+                    out.push(Move { from: DUCK, to: c as u8, promo: 0, flags: M_DUCK });
+                }
+            }
+            return;
+        }
         if self.board.drops && team < 2 {
             self.drop_moves(pos, team, out);
         }
@@ -786,6 +814,9 @@ impl Rules {
                 if pat.rider {
                     for s in 1..=pat.max as i32 {
                         let Some(c) = self.cell(x + dx * s, y + dy * s) else { break };
+                        if c == pos.duck as usize {
+                            break;
+                        }
                         let t = pos.cells[c];
                         let reach = s as u32 >= pat.min;
                         if t.is_empty() {
@@ -805,7 +836,7 @@ impl Rules {
                     }
                 } else {
                     let Some(c) = self.cell(x + dx, y + dy) else { continue };
-                    if !pat.jumps && !self.path_clear(pos, from, dx, dy) {
+                    if c == pos.duck as usize || (!pat.jumps && !self.path_clear(pos, from, dx, dy)) {
                         continue;
                     }
                     let t = pos.cells[c];
@@ -836,7 +867,7 @@ impl Rules {
             }
             let promotes = self.kinds[k].desc.promotes;
             for c in 0..self.n_cells() {
-                if !self.active[c] || !pos.cells[c].is_empty() {
+                if !self.active[c] || !pos.cells[c].is_empty() || c == pos.duck as usize {
                     continue;
                 }
                 if promotes {
@@ -874,6 +905,9 @@ impl Rules {
                 if pat.rider {
                     for s in 1..=pat.max as i32 {
                         let Some(c) = self.cell(x + dx * s, y + dy * s) else { break };
+                        if c == pos.duck as usize {
+                            break;
+                        }
                         let t = pos.cells[c];
                         let reach = s as u32 >= pat.min;
                         if t.is_empty() {
@@ -884,7 +918,7 @@ impl Rules {
                         break;
                     }
                 } else if let Some(c) = self.cell(x + dx, y + dy) {
-                    if !pat.jumps && !self.path_clear(pos, from, dx, dy) {
+                    if c == pos.duck as usize || (!pat.jumps && !self.path_clear(pos, from, dx, dy)) {
                         continue;
                     }
                     let t = pos.cells[c];
@@ -907,6 +941,9 @@ impl Rules {
         let (x, y) = self.xy(king);
         for s in 1..self.w.max(self.h) {
             let c = self.cell(x + d.0 * s, y + d.1 * s)?;
+            if c == pos.duck as usize {
+                return None;
+            }
             let p = pos.cells[c];
             if p.is_empty() {
                 continue;
@@ -923,6 +960,9 @@ impl Rules {
         let (x, y) = self.xy(king);
         for s in 1..self.w {
             let c = self.cell(x + d.0 * s, y + d.1 * s)?;
+            if c == pos.duck as usize {
+                return None;
+            }
             let p = pos.cells[c];
             if p.is_empty() {
                 continue;
@@ -957,7 +997,7 @@ impl Rules {
             let span = |a: i32, b: i32| a.min(b)..=a.max(b);
             let clear = span(kx, ktx).chain(span(rx, rtx)).all(|x| {
                 let c = self.cell(x, y);
-                c.is_some_and(|c| c == king || c == rook || pos.cells[c].is_empty())
+                c.is_some_and(|c| c == king || c == rook || (pos.cells[c].is_empty() && c != pos.duck as usize))
             });
             // The king may not pass through or land on an attacked square.
             let safe = span(kx, ktx).all(|x| self.cell(x, y).is_some_and(|c| c == king || !self.attacked_by_enemy(pos, c, team)));
@@ -993,6 +1033,15 @@ impl Rules {
     /// relocations for UI animation. Does NOT switch eliminated teams' state
     /// beyond royal capture; call `settle` at the game layer for stuck teams.
     pub fn apply(&self, pos: &mut Position, mv: Move, mut moved: Option<&mut Vec<(u8, u8)>>) {
+        if mv.flags & M_DUCK != 0 {
+            let team = pos.side as usize;
+            self.set_duck(pos, mv.to, false);
+            if let Some(v) = moved.as_deref_mut() {
+                v.push((DUCK, mv.to));
+            }
+            self.switch_side(pos, team);
+            return;
+        }
         if mv.flags & M_DROP != 0 {
             let team = pos.side as usize;
             let k = mv.promo as usize - 1;
@@ -1153,6 +1202,18 @@ impl Rules {
         self.end_turn(pos, team);
     }
 
+    /// Duck Chess: put the duck on `sq` and set whether a placement is due.
+    fn set_duck(&self, pos: &mut Position, sq: u8, due: bool) {
+        let n = self.n_cells();
+        let key = |d: u8| if d == NO_SQ { 0 } else { self.z_duck[d as usize] };
+        pos.hash ^= key(pos.duck) ^ key(sq);
+        if pos.duck_due != due {
+            pos.hash ^= self.z_duck[n];
+        }
+        pos.duck = sq;
+        pos.duck_due = due;
+    }
+
     /// Shared end of every move: eliminations, turn order, check counting.
     fn end_turn(&self, pos: &mut Position, team: usize) {
         // Royal captured => eliminate that team (only possible with royalRule capture);
@@ -1167,6 +1228,18 @@ impl Rules {
             }
         }
 
+        // Duck Chess: a piece move is only the first half; the same side now places
+        // the duck (not after a king capture: the game is over).
+        if self.board.duck && self.alive_count(pos) > 1 {
+            let d = pos.duck;
+            self.set_duck(pos, d, true);
+            return;
+        }
+        self.switch_side(pos, team);
+    }
+
+    /// Hand the turn to the next living team (and count Three-check checks).
+    fn switch_side(&self, pos: &mut Position, team: usize) {
         pos.hash ^= self.z_side[pos.side as usize];
         let next = self.next_team(pos, team);
         if next <= team {
@@ -1294,6 +1367,9 @@ impl Rules {
     }
 
     pub fn uci(&self, mv: Move) -> String {
+        if mv.flags & M_DUCK != 0 {
+            return format!("@{}", self.sq_name(mv.to as usize));
+        }
         if mv.flags & M_DROP != 0 {
             return format!("{}@{}", self.kinds[mv.promo as usize - 1].desc.symbol.to_uppercase(), self.sq_name(mv.to as usize));
         }

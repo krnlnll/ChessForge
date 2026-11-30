@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { DROP, type GameView, type LegalView, type PieceView } from "./api";
+import { DROP, DUCK, type GameView, type LegalView, type PieceView } from "./api";
 import { outlineFor, pieceKeys, screenDims, sqName, svgInner, toScreen } from "./geometry";
 import { boardName, pieceName, t, teamName } from "./i18n";
 
@@ -85,7 +85,9 @@ export function Board({ view, pieces, art, rot, interactive, onMove, marks, coor
   const offered = legal ?? view.legal;
   const movesFrom = (c: number) => offered.filter((m) => m.from === c);
   const dropTargets = dropKind ? offered.filter((m) => m.from === DROP && m.promo === dropKind) : [];
-  const targets = dropKind ? dropTargets : sel === null ? [] : movesFrom(sel);
+  // Duck Chess, second half of the turn: any highlighted empty square takes the duck.
+  const duckTargets = view.duckDue ? offered.filter((m) => m.from === DUCK) : [];
+  const targets = view.duckDue ? duckTargets : dropKind ? dropTargets : sel === null ? [] : movesFrom(sel);
 
   function svgPoint(e: { clientX: number; clientY: number }): [number, number] {
     const svg = svgRef.current!;
@@ -158,6 +160,11 @@ export function Board({ view, pieces, art, rot, interactive, onMove, marks, coor
     if (e.key !== "Enter" && e.key !== " ") return;
     e.preventDefault();
     if (!interactive) return setSaid(t("board.kbNotYourTurn"));
+    if (view.duckDue) {
+      const m = duckTargets.find((d) => d.to === cur);
+      if (m) onMove(m.uci);
+      return;
+    }
     if (dropKind) {
       const m = dropTargets.find((d) => d.to === cur);
       onDropDone?.();
@@ -192,6 +199,11 @@ export function Board({ view, pieces, art, rot, interactive, onMove, marks, coor
     }
     const [x, y] = svgPoint(e);
     const c = cellAt(x, y);
+    if (view.duckDue) {
+      const m = duckTargets.find((d) => d.to === c);
+      if (m) onMove(m.uci);
+      return;
+    }
     if (dropKind) {
       const m = dropTargets.find((d) => d.to === c);
       onDropDone?.();
@@ -353,6 +365,19 @@ export function Board({ view, pieces, art, rot, interactive, onMove, marks, coor
           : <circle key={`t${i}`} cx={x} cy={y} r={S * 0.15} className="target" />;
       })}
 
+      {view.duck != null && (() => {
+        const [x, y] = pos(view.duck);
+        // Original duck mark: a round body, a head and a beak, in the theme's accent.
+        return (
+          <g className="duck" transform={`translate(${x * S} ${y * S})`} aria-hidden>
+            <ellipse cx={S * 0.46} cy={S * 0.62} rx={S * 0.3} ry={S * 0.2} />
+            <circle cx={S * 0.64} cy={S * 0.36} r={S * 0.14} />
+            <path d={`M${S * 0.76} ${S * 0.34} l${S * 0.14} ${S * 0.04} l-${S * 0.14} ${S * 0.05}z`} className="duck-beak" />
+            <circle cx={S * 0.67} cy={S * 0.32} r={S * 0.025} className="duck-eye" />
+            <title>{t("board.duck", { sq: sqName(view.duck, w) })}</title>
+          </g>
+        );
+      })()}
       {view.fog && view.fog.map((seen, c) => {
         if (seen || !view.active[c]) return null;
         const [fx, fy] = pos(c);

@@ -151,6 +151,9 @@ pub fn validate(cfg: &TournamentConfig, rules: &Rules) -> Result<(), String> {
     if rules.n_teams() != 2 {
         return Err("tournaments are for 2-team boards".into());
     }
+    if rules.board.humans_only() {
+        return Err(crate::engines::HUMANS_ONLY.into());
+    }
     if !rules.standard && cfg.entrants.iter().any(|e| matches!(e.backend, Backend::Uci { .. })) {
         return Err(VARIANT_NOTICE.into());
     }

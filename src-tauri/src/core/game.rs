@@ -41,7 +41,9 @@ pub fn settle(rules: &Rules, pos: &mut Position) {
     }
     while rules.alive_count(pos) > 1 && rules.legal_moves(pos).is_empty() {
         let s = pos.side as usize;
-        rules.eliminate(pos, s);
+        // Duck Chess: a side with no move at all wins (it is the opponent who goes).
+        let gone = if rules.board.duck { rules.next_team(pos, s) } else { s };
+        rules.eliminate(pos, gone);
     }
 }
 
@@ -227,7 +229,8 @@ impl Game {
             s.push_str(&format!("[{} \"{}\"]\n", k, v.replace('"', "'")));
         }
         s.push('\n');
-        let n = self.rules.n_teams();
+        // Duck Chess: each turn is two plies (move, then "@square" for the duck).
+        let n = self.rules.n_teams() * if self.rules.board.duck { 2 } else { 1 };
         let mut line = String::new();
         if let Some(c) = notes.get(&0).and_then(|a| a.comment_pgn()) {
             line.push_str(&format!("{{{}}} ", c));

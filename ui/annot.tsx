@@ -17,7 +17,7 @@ export function AnnotCard({ view, onView, onError }: { view: GameView; onView: (
   const [text, setText] = useState(note.comment);
   useEffect(() => setText(note.comment), [ply, note.comment]);
   const save = async (n: Annotation) => { try { onView(await api.annotate(ply, n)); } catch (e) { onError(e); } };
-  const label = ply === 0 ? t("ann.start") : t("ann.after", { n: Math.ceil(ply / 2), san: view.history[ply - 1]?.san ?? "" });
+  const label = ply === 0 ? t("ann.start") : t("ann.after", { n: Math.ceil(ply / (view.variant.includes("duck") ? 4 : 2)), san: view.history[ply - 1]?.san ?? "" });
   return (
     <section className="card" aria-label={t("ann.title")}>
       <div className="card-head"><h3><MessageSquareText size={16} /> {t("ann.title")}</h3><span className="hint">{label}</span></div>

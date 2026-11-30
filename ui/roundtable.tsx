@@ -36,7 +36,7 @@ export function RoundtableCard({ catalog, view, feed, setFeed, focus, setFocus, 
     setFeed((f) => [...f, { persona: "", name: "", kind: "divider", text: t("rt.councilOn", { n: view.fullmove }), uci: null, san: null, eval: null, llm: false }]);
     try { await api.roundtableCouncil(voices, 600); } catch (e) { onError(e); } finally { setBusy(false); }
   };
-  const ongoing = view.outcome.type === "ongoing";
+  const ongoing = view.outcome.type === "ongoing" && !view.variant.includes("duck");
 
   return (
     <section className="card rt" aria-label={t("rt.title")}>

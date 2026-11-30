@@ -1236,5 +1236,11 @@
   "ads.err.link": "{file}: the link must start with https:// or http://.",
   "ads.err.size": "{file}: larger than 1 MB.",
   "ads.err.read": "{file}: could not be read.",
-  "ads.err.missing": "{file}: file not found in the ads folder."
+  "ads.err.missing": "{file}: file not found in the ads folder.",
+  "notice.humansOnly": "Humans only: no engine plays this variant, so every seat is a person (here or over LAN).",
+  "board.duck": "The duck on {sq}",
+  "board.duckDue": "Now place the duck: click any highlighted empty square.",
+  "error.This variant is for humans only: no engine plays it.": "Humans only: no engine plays this variant.",
+  "board.duck.name": "Duck Chess",
+  "board.duck.desc": "After every move you also move the duck to any other empty square. Nothing can pass through or land on the duck. There is no check: capture the king to win; a side with no move at all wins. Humans only (no engine plays it)."
 }
