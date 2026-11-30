@@ -229,8 +229,6 @@
   "set.previousMoves": "Jugadas anteriores",
   "set.replay": "Repetir el tutorial",
   "set.replayHint": "Si no es tu turno en la partida actual, el tutorial empieza una partida de práctica nueva.",
-  "set.repo": "Repositorio de GitHub (usuario/nombre)",
-  "set.repoPlaceholder": "tu-usuario/chessforge",
   "set.showLegal": "Mostrar jugadas legales",
   "set.sounds": "Sonidos al mover",
   "set.tutorial": "Tutorial",
@@ -238,7 +236,7 @@
   "set.unlock": "Desbloquear",
   "set.upToDate": "Tienes la última versión ({v}).",
   "set.updateAvailable": "Actualización disponible: {v}",
-  "set.updatesHint": "Desactivado por defecto. Si lo activas, la app consulta en GitHub Releases cuál es la versión más nueva: es la única petición de red que hace. Sin telemetría.",
+  "set.updatesHint": "Apagado por defecto. Si lo activas, la app lee un único archivo de actualización firmado de las Releases de GitHub de krnlnll/Scripts al arrancar (y cuando pulsas Comprobar ahora): es la única petición de red que hace para actualizar. Sin telemetría. Cada actualización se verifica con la clave de firma de ChessForge antes de instalarse.",
   "set.worstMove": "Peor jugada",
   "status.draw": "Tablas — {reason}",
   "status.out": "{text} · eliminados: {teams}",
@@ -303,9 +301,6 @@
   "unit.ms": "{v} ms",
   "unit.seconds": "{v} s",
   "update.available": "Hay una versión {latest} disponible (tienes la {current}).",
-  "update.badRepo": "El repositorio debe tener la forma usuario/nombre",
-  "update.download": "Página de descarga",
-  "update.http": "GitHub respondió {status}",
   "team.White": "Blancas",
   "team.Black": "Negras",
   "team.Red": "Rojo",
@@ -1378,5 +1373,9 @@
   "brain.node": "{san} · evaluación {score} para el bando que la jugó · visitada {visits} veces · a {ply} jugadas de profundidad",
   "brain.stats": "{engine} · profundidad {depth} · {searched} posiciones buscadas · {drawn} de como máximo {cap} dibujadas.",
   "brain.capped": "Exploró más de las que se dibujan.",
-  "brain.legend": "Tamaño: cuántas veces la búsqueda visitó una jugada. Color: azul bueno, naranja malo, para el bando que la jugó; gris es parecido. La línea discontinua brillante es la mejor línea actual."
+  "brain.legend": "Tamaño: cuántas veces la búsqueda visitó una jugada. Color: azul bueno, naranja malo, para el bando que la jugó; gris es parecido. La línea discontinua brillante es la mejor línea actual.",
+  "set.updateSource": "Las actualizaciones vienen de github.com/{repo} (Releases).",
+  "update.install": "Instalar y reiniciar",
+  "update.installing": "Descargando y verificando la actualización… {pct}",
+  "error.Could not fetch a valid release JSON from the remote": "Todavía no hay ninguna versión publicada en krnlnll/Scripts (o no se pudo leer). Vuelve a intentarlo más tarde."
 }

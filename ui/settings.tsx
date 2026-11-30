@@ -4,7 +4,7 @@ import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialo
 import { api, errText, type LicenseStatus } from "./api";
 import type { Prefs } from "./App";
 import { outlineFor, svgInner } from "./geometry";
-import { LANGS, t, tx, type Lang } from "./i18n";
+import { LANGS, t, tx, type Lang, errorText } from "./i18n";
 import type { PieceSet } from "./pieceSets";
 import { CUSTOM_KEYS, type CustomColors, type Layer, type ThemePreset } from "./themes";
 import { Accordion, Pick, Slider, Toggle } from "./ui";
@@ -12,7 +12,7 @@ import { ProfilesSettings, ViewSettings } from "./platform";
 import { DeveloperSettings } from "./guide";
 import { AdsSettings } from "./ads";
 import { tourSignal } from "./Tutorial";
-import { checkForUpdate, type UpdateInfo } from "./update";
+import { RELEASES_REPO, checkForUpdate, type UpdateInfo } from "./update";
 import { playMoveSound, SOUND_PROFILES, type SoundProfile } from "./sound";
 
 const WHITE = "#f4f1e8";
@@ -193,16 +193,14 @@ export function SettingsPanel({ themes, sets, prefs, setPrefs, license, setLicen
       {sec("data", t("set.data"), <>
         <p className="hint">{t("set.updatesHint")}</p>
         <Toggle label={t("set.checkUpdates")} checked={s.updateEnabled === "true"} onChange={(v) => save("updateEnabled", String(v))} />
-        <label>{t("set.repo")}
-          <input value={s.updateRepo ?? ""} onChange={(e) => setS({ ...s, updateRepo: e.target.value })} onBlur={(e) => save("updateRepo", e.target.value.trim())} placeholder={t("set.repoPlaceholder")} />
-        </label>
+        <p className="small">{t("set.updateSource", { repo: RELEASES_REPO })}</p>
         <div className="row">
-          <button className="btn" disabled={!s.updateRepo || s.updateEnabled !== "true"} onClick={async () => {
+          <button className="btn" disabled={s.updateEnabled !== "true"} onClick={async () => {
             try {
-              const u = await checkForUpdate(s.updateRepo);
+              const u = await checkForUpdate();
               setMsg(u.newer ? t("set.updateAvailable", { v: u.latest }) : t("set.upToDate", { v: u.current }));
               if (u.newer) onUpdate(u);
-            } catch (e) { setMsg(errText(e)); }
+            } catch (e) { setMsg(errorText(errText(e))); }
           }}>{t("set.checkNow")}</button>
           {msg && <span className="small">{msg}</span>}
         </div>

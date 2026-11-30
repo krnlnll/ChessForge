@@ -1,0 +1,50 @@
+# Desktop release: build the signed Windows installer and publish it, with the
+# updater manifest (latest.json), to the Releases of krnlnll/Scripts — the one
+# public place the opt-in updater reads. Runs when a version tag (v1.2.3) is pushed.
+#
+# Secrets (Settings → Secrets and variables → Actions of this repository):
+#   TAURI_SIGNING_PRIVATE_KEY           contents of the private updater key (never in git)
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  its password
+#   SCRIPTS_RELEASE_TOKEN               fine-grained token: only krnlnll/Scripts, "Contents: read and write"
+name: Release (desktop)
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - run: npm ci
+      - name: Tests before publishing
+        run: |
+          npm test
+          cargo test --manifest-path src-tauri/Cargo.toml
+      - uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.SCRIPTS_RELEASE_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          owner: krnlnll
+          repo: Scripts
+          tagName: ${{ github.ref_name }}
+          releaseName: ChessForge ${{ github.ref_name }}
+          releaseBody: ChessForge desktop ${{ github.ref_name }}. Windows installer below; the app's opt-in updater installs it after checking its signature.
+          releaseDraft: false
+          prerelease: false
+          uploadUpdaterJson: true
+          updaterJsonPreferNsis: true

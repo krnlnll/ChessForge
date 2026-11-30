@@ -123,6 +123,8 @@ export default function App() {
   const [settingsFocus, setSettingsFocus] = useState<SettingsSection | undefined>(undefined);
   const [license, setLicense] = useState<LicenseStatus | null>(null);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  /** Install progress 0..1, -1 = started with unknown size, null = not installing. */
+  const [updating, setUpdating] = useState<number | null>(null);
   const [tour, setTour] = useState(false);
   const [editing, setEditing] = useState(false);
   const [review, setReview] = useState<Review | null>(null);
@@ -205,8 +207,8 @@ export default function App() {
             /* corrupt prefs: keep defaults */
           }
         }
-        if (s.updateEnabled === "true" && s.updateRepo) {
-          checkForUpdate(s.updateRepo).then(setUpdate).catch(() => undefined);
+        if (s.updateEnabled === "true") {
+          checkForUpdate().then(setUpdate).catch(() => undefined);
         }
       } catch (e) {
         fail(e);
@@ -798,8 +800,12 @@ export default function App() {
         <section className="stage" aria-label={t("play.board")}>
           {update?.newer && (
             <div className="banner">
-              <span className="grow">{t("update.available", { latest: update.latest, current: update.current })}</span>
-              <button className="btn small primary" onClick={() => update.open()}>{t("update.download")}</button>
+              <span className="grow">{updating === null ? t("update.available", { latest: update.latest, current: update.current })
+                : t("update.installing", { pct: updating < 0 ? "…" : `${Math.round(updating * 100)}%` })}</span>
+              <button className="btn small primary" disabled={updating !== null} onClick={async () => {
+                setUpdating(-1);
+                try { await update.install((p) => setUpdating(p ?? -1)); } catch (e) { setUpdating(null); fail(e); }
+              }}>{t("update.install")}</button>
               <button className="btn small ghost" onClick={() => setUpdate(null)}>{t("common.dismiss")}</button>
             </div>
           )}

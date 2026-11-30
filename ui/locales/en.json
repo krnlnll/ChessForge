@@ -229,8 +229,6 @@
   "set.previousMoves": "Previous moves",
   "set.replay": "Replay tutorial",
   "set.replayHint": "The tour starts a fresh practice game if the current one is not your move.",
-  "set.repo": "GitHub repository (owner/name)",
-  "set.repoPlaceholder": "you/chessforge",
   "set.showLegal": "Show legal moves",
   "set.sounds": "Move sounds",
   "set.tutorial": "Tutorial",
@@ -238,7 +236,7 @@
   "set.unlock": "Unlock",
   "set.upToDate": "You are up to date ({v}).",
   "set.updateAvailable": "Update available: {v}",
-  "set.updatesHint": "Off by default. When on, the app asks GitHub Releases for the newest version — the only network request it ever makes. No telemetry.",
+  "set.updatesHint": "Off by default. When on, the app reads one signed update file from the GitHub Releases of krnlnll/Scripts at start (and when you press Check now): the only network request it makes for updates. No telemetry. Updates are verified against ChessForge's signing key before they install.",
   "set.worstMove": "Worst move",
   "status.draw": "Draw — {reason}",
   "status.out": "{text} · out: {teams}",
@@ -303,9 +301,6 @@
   "unit.ms": "{v} ms",
   "unit.seconds": "{v} s",
   "update.available": "Version {latest} is available (you have {current}).",
-  "update.badRepo": "Repository must look like owner/name",
-  "update.download": "Download page",
-  "update.http": "GitHub answered {status}",
   "team.White": "White",
   "team.Black": "Black",
   "team.Red": "Red",
@@ -1378,5 +1373,9 @@
   "brain.node": "{san} · score {score} for the side that played it · visited {visits} times · {ply} moves deep",
   "brain.stats": "{engine} · depth {depth} · {searched} positions searched · {drawn} of at most {cap} drawn.",
   "brain.capped": "More were explored than drawn.",
-  "brain.legend": "Size: how often the search visited a move. Colour: blue good, orange bad, for the side that played it; grey is about equal. The dashed glowing line is the current best line."
+  "brain.legend": "Size: how often the search visited a move. Colour: blue good, orange bad, for the side that played it; grey is about equal. The dashed glowing line is the current best line.",
+  "set.updateSource": "Updates come from github.com/{repo} (Releases).",
+  "update.install": "Install and restart",
+  "update.installing": "Downloading and verifying the update… {pct}",
+  "error.Could not fetch a valid release JSON from the remote": "No release is published yet in krnlnll/Scripts (or it could not be read). Try again later."
 }

@@ -19,6 +19,8 @@
           "url": "https://github.com/*"
         }
       ]
-    }
+    },
+    "updater:default",
+    "process:allow-restart"
   ]
 }

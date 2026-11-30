@@ -1,10 +1,24 @@
-// OPT-IN update check: the only network call the app ever makes, and only when
-// the user enabled it and set a GitHub "owner/repo". No telemetry is sent.
-import { openUrl } from "@tauri-apps/plugin-opener";
+// OPT-IN updates: off until the user switches them on in Settings. When on, the
+// Tauri updater reads one signed manifest (latest.json) from the Releases of
+// krnlnll/Scripts (endpoint and public key in tauri.conf.json) — the only network
+// request the app makes for updates. Every download is checked against that
+// public key before it is installed; a bad signature is refused. No telemetry.
+import { check } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
 import { api } from "./api";
-import { t } from "./i18n";
 
-export interface UpdateInfo { current: string; latest: string; newer: boolean; open: () => Promise<void> }
+/** Where installers and the update manifest are published. */
+export const RELEASES_REPO = "krnlnll/Scripts";
+export const RELEASES_URL = `https://github.com/${RELEASES_REPO}/releases`;
+
+export interface UpdateInfo {
+  current: string;
+  latest: string;
+  newer: boolean;
+  notes: string;
+  /** Download, verify the signature, install and restart. `onProgress` gets 0..1 (or null when unknown). */
+  install: (onProgress: (p: number | null) => void) => Promise<void>;
+}
 
 export function newerThan(a: string, b: string): boolean {
   const p = (v: string) => v.replace(/^v/i, "").split(/[.+-]/).slice(0, 3).map((x) => parseInt(x, 10) || 0);
@@ -15,13 +29,23 @@ export function newerThan(a: string, b: string): boolean {
   return false;
 }
 
-export async function checkForUpdate(repo: string): Promise<UpdateInfo> {
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error(t("update.badRepo"));
+export async function checkForUpdate(): Promise<UpdateInfo> {
   const current = await api.version();
-  const r = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, { headers: { Accept: "application/vnd.github+json" } });
-  if (!r.ok) throw new Error(t("update.http", { status: r.status }));
-  const j = (await r.json()) as { tag_name?: string; html_url?: string };
-  const latest = j.tag_name ?? "0.0.0";
-  const url = j.html_url && j.html_url.startsWith("https://github.com/") ? j.html_url : `https://github.com/${repo}/releases`;
-  return { current, latest, newer: newerThan(latest, current), open: () => openUrl(url) };
+  const u = await check();
+  if (!u) return { current, latest: current, newer: false, notes: "", install: async () => undefined };
+  return {
+    current,
+    latest: u.version,
+    newer: newerThan(u.version, current),
+    notes: u.body ?? "",
+    install: async (onProgress) => {
+      let total = 0;
+      let done = 0;
+      await u.downloadAndInstall((ev) => {
+        if (ev.event === "Started") { total = ev.data.contentLength ?? 0; onProgress(total ? 0 : null); }
+        if (ev.event === "Progress") { done += ev.data.chunkLength; onProgress(total ? Math.min(1, done / total) : null); }
+      });
+      await relaunch();
+    },
+  };
 }
