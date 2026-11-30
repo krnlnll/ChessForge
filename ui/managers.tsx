@@ -140,7 +140,7 @@ export function TournamentPanel({ catalog, onError, onWatch }: { catalog: Catalo
   }, [onError]);
   const board = catalog.boards.find((b) => b.id === boardId);
   const all = [...catalog.engines, ...catalog.presets].filter((e) => board?.standard || e.backend.type === "internal");
-  const twoTeam = catalog.boards.filter((b) => b.teams.length === 2 && !b.humansOnly);
+  const twoTeam = catalog.boards.filter((b) => b.teams.length === 2 && !b.humansOnly && !b.bughouse);
   const label = (id: string) => {
     const s = catalog.styles.find((x) => x.id === id);
     return s ? styleLabel(s.id, s.label) : id;

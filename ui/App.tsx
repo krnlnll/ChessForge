@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Activity, Cpu, Database, GraduationCap, Grid2x2, Minimize2, Moon, Network, PanelLeftClose, PanelLeftOpen, Palette, Puzzle, Settings, ShieldCheck, Sun, Swords, Trophy } from "lucide-react";
-import { api, errText, newSpec, scoreText, type AnalysisView, type CatalogView, type Decision, type GameView, type LanStatus, type RtLine, type Veil, type LegalView, type LicenseStatus, type MoveClass, type Note, type PieceView, type Puzzle as PuzzleData, type Review, type Seat, type TimeControl, type TournamentState, type BoardsView } from "./api";
+import { api, errText, newSpec, scoreText, type AnalysisView, type CatalogView, type Decision, type GameView, type LanStatus, type RtLine, type Veil, type LegalView, type LicenseStatus, type MoveClass, type Note, type PieceView, type Puzzle as PuzzleData, type Review, type Seat, type TimeControl, type TournamentState, type BoardsView, type BugView } from "./api";
 import { ClockFace } from "./clock";
 import { PositionEditor } from "./editor";
 import { CLS, EndCard, ReviewCard, reviewMatches } from "./review";
@@ -20,6 +20,7 @@ import { isFullscreen, setFullscreen, type ViewMode } from "./platform";
 const Board3D = lazy(() => import("./Board3D"));
 import { AnnotCard, ANN_COLORS, CorrCard, emptyNote, VisualStatsCard } from "./annot";
 import { LanBar, LanPanel } from "./lan";
+import { BughousePanel, BughouseScreen } from "./bughouse";
 import { Welcome } from "./welcome";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
@@ -129,6 +130,8 @@ export default function App() {
   const [premove, setPremove] = useState<string | null>(null);
   const [premoveHints, setPremoveHints] = useState<LegalView[] | null>(null);
   const [dropKind, setDropKind] = useState<string | null>(null);
+  // Bughouse over LAN (4 players): the core sends the whole match on every change.
+  const [bug, setBug] = useState<BugView | null>(null);
   const [learn, setLearn] = useState<LearnMode | TrainMode | null>(null);
   const [hinting, setHinting] = useState(false);
   const [notes, setNotes] = useState<Note[] | null>(null);
@@ -167,6 +170,12 @@ export default function App() {
   }, []);
   const closeToast = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
   const fail = useCallback((e: unknown) => toast(errorText(errText(e)), "error"), [toast]);
+  useEffect(() => {
+    api.bugState().then(setBug).catch(() => undefined);
+    const un = listen<BugView>("bughouse", (e) => setBug(e.payload));
+    const un2 = listen<string>("bughouse-refused", (e) => toast(errorText(e.payload), "error"));
+    return () => { un.then((f) => f()); un2.then((f) => f()); };
+  }, [toast]);
 
   const setPrefs = useCallback((p: Partial<Prefs>) => {
     setPrefsState((old) => {
@@ -797,7 +806,10 @@ export default function App() {
           {view.duckDue && view.outcome.type === "ongoing" && <div className="notice" role="status">{t("board.duckDue")}</div>}
           {view.notice && <div className="notice">{view.notice === catalog.variantNotice ? t("notice.variant") : view.variant.includes("duck") ? t("notice.humansOnly") : view.notice}</div>}
           <div className="board-area" ref={areaRef}>
-            {multi ? (
+            {bug && (bug.role !== "off" || bug.boards.length > 0 || bug.reason) ? (
+              <BughouseScreen bug={bug} pieces={pieces} art={art} coords={prefs.coords} showLegal={prefs.showLegal} width={area.w}
+                onBug={setBug} onError={fail} />
+            ) : multi ? (
               <MultiBoard boards={boards} openView={view} live={Object.values(liveTiles)} pieces={pieces} art={art}
                 size={Math.max(150, Math.min(240, (area.w - 48) / 3))}
                 onOpen={openBoard}
@@ -1035,6 +1047,8 @@ export default function App() {
         </>}
         {shown === "lan" && <LanPanel catalog={catalog} view={view} timeControl={prefs.timeControl} setTimeControl={(tc) => setPrefs({ timeControl: tc })}
           name={prefs.lanName} setName={(n) => setPrefs({ lanName: n })} onError={fail} />}
+        {shown === "lan" && <><hr className="divider" /><BughousePanel bug={bug} name={prefs.lanName} timeControl={prefs.timeControl}
+          setTimeControl={(tc) => setPrefs({ timeControl: tc })} onBug={(v) => { setBug(v); if (v.role !== "off") setDrawer(null); }} onError={fail} /></>}
         {shown === "mods" && <ModsHub catalog={catalog} setCatalog={setCatalog} onError={fail} toast={toast} />}
         {shown === "themes" && <Appearance themes={themes} sets={sets} prefs={prefs} setPrefs={setPrefs} />}
         {shown === "settings" && (

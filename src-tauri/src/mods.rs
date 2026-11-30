@@ -287,12 +287,12 @@ impl Catalog {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::core::game::{Game, Outcome};
     use std::sync::Arc;
 
-    fn repo_mods() -> Catalog {
+    pub(crate) fn repo_mods() -> Catalog {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../mods");
         Catalog::load(&[dir])
     }

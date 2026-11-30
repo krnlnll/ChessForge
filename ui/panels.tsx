@@ -272,7 +272,7 @@ export function PlayPanel({ catalog, view, onApply, onNew, timeControl, setTimeC
       <div className="stack">
         <div className="section-title"><h3>{t("play.board")}</h3><span className="hint">{t("play.available", { n: catalog.boards.length })}</span></div>
         <div className="cards" role="group" aria-label={t("play.board")}>
-          {catalog.boards.map((b) => (
+          {catalog.boards.filter((b) => !b.bughouse).map((b) => (
             <Pick key={b.id} wide selected={b.id === boardId} title={boardName(b.id, b.name)} preview={<BoardPreview b={b} />}
               sub={t(b.standard ? "play.boardSub" : "play.boardSubVariant", { w: b.width, h: b.height, n: b.teams.length })} onClick={() => setBoardId(b.id)} />
           ))}

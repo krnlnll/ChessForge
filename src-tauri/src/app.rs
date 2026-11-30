@@ -177,6 +177,8 @@ pub(crate) fn settle_clock(inner: &Inner, s: &mut Session) {
     }
 }
 
+pub(crate) const BUGHOUSE_LAN: &str = "Bughouse is a 4-player LAN match (LAN → Bughouse)";
+
 /// Clock bookkeeping after a move by `mover` was applied to the game.
 pub(crate) fn clock_after_move(s: &mut Session, mover: usize) {
     let now = now_ms();
@@ -347,6 +349,8 @@ pub struct BoardView {
     capture_royal: bool,
     /// No engine seats on this board (Duck Chess).
     humans_only: bool,
+    /// Played only as a 4-player LAN match.
+    bughouse: bool,
     source: String,
 }
 
@@ -472,7 +476,7 @@ pub(crate) fn game_view(s: &Session) -> GameView {
 }
 
 /// View of any game (the session's, or a tournament game being watched).
-fn view_of(g: &Game, seats: &[Seat], god_lock: bool, gen: u64, clock: Option<&Clock>) -> GameView {
+pub(crate) fn view_of(g: &Game, seats: &[Seat], god_lock: bool, gen: u64, clock: Option<&Clock>) -> GameView {
     let r = &g.rules;
     let pos = g.current();
     let legal_moves = g.legal();
@@ -594,6 +598,9 @@ pub(crate) fn maybe_record(inner: &Inner, s: &mut Session) {
 }
 
 fn validate_seats(r: &Rules, seats: &[Seat]) -> Result<(), String> {
+    if r.board.bughouse {
+        return Err(BUGHOUSE_LAN.into());
+    }
     if seats.len() != r.n_teams() {
         return Err(format!("this board needs {} seats", r.n_teams()));
     }
@@ -669,6 +676,7 @@ fn catalog_view(inner: &Inner) -> CatalogView {
                 standard,
                 capture_royal: b.royal_rule == RoyalRule::Capture,
                 humans_only: b.humans_only(),
+                bughouse: b.bughouse,
                 source: src.clone(),
             }
         })
@@ -3332,6 +3340,40 @@ fn lan_emitter(app: &tauri::AppHandle) -> crate::lan::Emit {
     Arc::new(move |event: &str, payload: serde_json::Value| {
         let _ = app.emit(event, payload);
     })
+}
+
+// ---------------- Bughouse over LAN (4 players) ----------------
+
+#[tauri::command]
+pub fn bug_host(app: tauri::AppHandle, state: State<'_, AppState>, name: String, port: Option<u16>, time_control: Option<TimeControl>) -> Res<crate::bughouse::BugView> {
+    crate::bughouse::host(&state.0, &name, port.unwrap_or(crate::bughouse::DEFAULT_PORT), time_control, lan_emitter(&app))
+}
+
+#[tauri::command]
+pub async fn bug_join(app: tauri::AppHandle, state: State<'_, AppState>, address: String, name: String) -> Res<crate::bughouse::BugView> {
+    let inner = state.0.clone();
+    let emit = lan_emitter(&app);
+    tauri::async_runtime::spawn_blocking(move || crate::bughouse::join(&inner, &address, &name, emit)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn bug_move(board: u8, uci: String) -> Res<crate::bughouse::BugView> {
+    crate::bughouse::play(board, &uci)
+}
+
+#[tauri::command]
+pub fn bug_resign() -> Res<crate::bughouse::BugView> {
+    crate::bughouse::resign_local()
+}
+
+#[tauri::command]
+pub fn bug_leave() -> crate::bughouse::BugView {
+    crate::bughouse::leave("a player left the match")
+}
+
+#[tauri::command]
+pub fn bug_state() -> crate::bughouse::BugView {
+    crate::bughouse::state()
 }
 
 #[tauri::command]

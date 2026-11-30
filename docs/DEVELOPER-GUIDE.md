@@ -210,6 +210,7 @@ same rules code as the game, so search and real play never disagree.
 | `goalRace` | Racing Kings tie rule: if White's king reaches the goal first, Black gets one more move to draw |
 | `fog` | fog of war: each side sees only its own pieces and the squares they reach (use with `royalRule: "capture"`) |
 | `duck` | Duck Chess: after each move the mover places a neutral duck on another empty square; nothing passes through or lands on it; capture the king to win; a side with no move wins. Humans only: engine seats are refused (use with `royalRule: "capture"`) |
+| `bughouse` | Bughouse: a drop board (`drops: true`) whose captures go to the partner on the linked board instead of the capturer. Played only as a 4-player LAN match (two boards, teams of two). Humans only |
 | `drops` | Crazyhouse: captured pieces join the capturer's hand and can be dropped |
 
 A team may have at most one royal piece; a team with none (Horde) loses when all

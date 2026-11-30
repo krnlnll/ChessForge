@@ -124,7 +124,7 @@ export interface SetupDesc { cells: (SetupPiece | null)[]; side: number; castlin
 export interface SetupCheck { error: string | null; fen: string | null; legal: number; outcome: Outcome | null; castleCandidates: number[] }
 export interface BoardView {
   id: string; name: string; description: string | null; width: number; height: number;
-  teams: TeamView[]; standard: boolean; captureRoyal: boolean; humansOnly?: boolean; source: string;
+  teams: TeamView[]; standard: boolean; captureRoyal: boolean; humansOnly?: boolean; bughouse?: boolean; source: string;
 }
 export interface ThemeDesc { id: string; name: string; layer: "background" | "buttons" | "board"; vars: Record<string, string>; source: string }
 export interface StyleInfo { id: Style; label: string; description: string; inspiredBy: boolean }
@@ -229,6 +229,18 @@ export interface TournamentConfig {
 export interface BoardsView { active: number; tiles: { id: number; active: boolean; view: GameView }[] }
 export interface EngineProbe { name: string; options: string[]; supportsElo: boolean; supportsSkill: boolean }
 export interface LicenseStatus { admin: boolean }
+export interface BugResult { team: number | null; reason: string; board: number }
+/** Bughouse over LAN: seats 0/1 = board A White/Black, 2/3 = board B White/Black. */
+export interface BugView {
+  role: "off" | "host" | "guest";
+  you: number;
+  names: (string | null)[];
+  boards: GameView[];
+  result: BugResult | null;
+  addresses: string[];
+  port: number;
+  reason: string | null;
+}
 export interface AdsView { dir: string; ads: { src: string; alt: string; link: string | null }[]; errors: [string, string][] }
 export interface GodState { paused: boolean; locked: boolean; forced: Record<string, string> }
 
@@ -308,6 +320,12 @@ export const api = {
   tournamentGodState: () => invoke<GodState>("tournament_god_state"),
   developerGuide: () => invoke<string>("developer_guide"),
   adsList: () => invoke<AdsView>("ads_list"),
+  bugHost: (name: string, port: number, timeControl: TimeControl | null) => invoke<BugView>("bug_host", { name, port, timeControl }),
+  bugJoin: (address: string, name: string) => invoke<BugView>("bug_join", { address, name }),
+  bugMove: (board: number, uci: string) => invoke<BugView>("bug_move", { board, uci }),
+  bugResign: () => invoke<BugView>("bug_resign"),
+  bugLeave: () => invoke<BugView>("bug_leave"),
+  bugState: () => invoke<BugView>("bug_state"),
   developerGuideSave: (path: string) => invoke<void>("developer_guide_save", { path }),
   adminResetLearning: () => invoke<Stats>("admin_reset_learning"),
   reloadMods: () => invoke<CatalogView>("reload_mods"),

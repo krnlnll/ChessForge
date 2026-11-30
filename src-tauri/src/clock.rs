@@ -92,6 +92,11 @@ impl Clock {
         }
     }
 
+    /// Time left for the team whose clock is running (None when stopped).
+    pub fn running_left(&self, now: u64) -> Option<i64> {
+        self.turn.filter(|t| t.since.is_some()).map(|t| self.remaining_at(t.team, now))
+    }
+
     /// The team whose time has run out, if any.
     pub fn flag(&mut self, now: u64) -> Option<usize> {
         if self.flagged.is_none() {

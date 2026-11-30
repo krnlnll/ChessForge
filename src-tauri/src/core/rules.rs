@@ -882,7 +882,7 @@ impl Rules {
     }
 
     /// The kind a captured piece returns to the hand as (promoted pieces revert).
-    fn hand_kind(&self, victim: Piece) -> usize {
+    pub fn hand_kind(&self, victim: Piece) -> usize {
         if victim.flags & F_PROMOTED != 0 {
             if let Some(k) = self.kinds.iter().position(|k| k.desc.promotes) {
                 return k;
@@ -1100,7 +1100,7 @@ impl Rules {
             let victim_sq = if mv.flags & M_EP != 0 { old_ep.map(|e| e.1 as usize).unwrap_or(to) } else { to };
             let victim = pos.cells[victim_sq];
             let victim_royal = !victim.is_empty() && self.kinds[victim.k()].desc.royal;
-            if self.board.drops && team < 2 && !victim.is_empty() && !victim_royal {
+            if self.board.drops && !self.board.bughouse && team < 2 && !victim.is_empty() && !victim_royal {
                 let k = self.hand_kind(victim);
                 let n = pos.hand[team][k].saturating_add(1);
                 self.set_hand(pos, team, k, n);

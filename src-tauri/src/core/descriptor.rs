@@ -250,6 +250,10 @@ pub struct BoardDesc {
     /// Humans only: no engine plays it.
     #[serde(default)]
     pub duck: bool,
+    /// Bughouse: a drop board whose captures go to the partner on the linked board
+    /// (handled by the 4-player LAN match), not to the capturer. Humans only.
+    #[serde(default)]
+    pub bughouse: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -268,6 +272,6 @@ impl BoardDesc {
 
     /// Boards no engine may play (internal or external): Duck Chess.
     pub fn humans_only(&self) -> bool {
-        self.duck
+        self.duck || self.bughouse
     }
 }

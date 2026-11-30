@@ -26,7 +26,7 @@ export function LanPanel({ catalog, view, timeControl, setTimeControl, name, set
     const un = listen<LanStatus>("lan", (e) => setSt(e.payload));
     return () => { un.then((f) => f()); };
   }, []);
-  const boards = catalog.boards.filter((b) => b.teams.length === 2);
+  const boards = catalog.boards.filter((b) => b.teams.length === 2 && !b.bughouse);
   const who = name.trim() || t("lan.defaultName");
   // Your side in the current LAN game (it swaps on a rematch).
   const mine = view.seats.some((s) => s.remote) ? view.seats.findIndex((s) => s.human) : -1;

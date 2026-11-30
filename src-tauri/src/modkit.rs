@@ -77,6 +77,7 @@ pub fn preview_piece(piece: &PieceDesc, catalog: &[PieceDesc]) -> Result<Vec<Rea
         goal_race: false,
         fog: false,
         duck: false,
+        bughouse: false,
     };
     let r = Rules::compile(&board, &pieces)?;
     let from = (c * N + c) as usize;

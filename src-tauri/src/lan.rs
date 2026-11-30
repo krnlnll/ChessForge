@@ -201,7 +201,7 @@ pub fn parse_addr(s: &str) -> Result<SocketAddr, String> {
 
 /// This computer's LAN addresses. A connected UDP socket only asks the OS which
 /// interface routes to a private address; no packet is sent.
-fn local_addresses() -> Vec<String> {
+pub(crate) fn local_addresses() -> Vec<String> {
     let mut out = Vec::new();
     for probe in ["192.168.0.1:9", "10.0.0.1:9", "172.16.0.1:9"] {
         let Ok(sock) = UdpSocket::bind("0.0.0.0:0") else { continue };
@@ -480,6 +480,9 @@ pub fn host(inner: &Arc<Inner>, cfg: HostConfig, emit: Emit) -> Result<LanStatus
     let rules = inner.rules_for_new_game(&cfg.board_id)?;
     if rules.n_teams() != 2 || cfg.team.is_some_and(|t| t > 1) {
         return Err("LAN games need a 2-player board".into());
+    }
+    if rules.board.bughouse {
+        return Err(crate::app::BUGHOUSE_LAN.into());
     }
     if let Some(tc) = &cfg.time_control {
         validate_tc(tc)?;

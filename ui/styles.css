@@ -677,3 +677,11 @@ textarea { width: 100%; font: inherit; resize: vertical; border: 1px solid var(-
 .duck ellipse, .duck circle { fill: var(--ann-y); stroke: var(--g-900); stroke-width: 2; }
 .duck .duck-beak { fill: var(--accent-2); stroke: var(--g-900); stroke-width: 1.5; }
 .duck .duck-eye { fill: var(--g-900); stroke: none; }
+
+/* ---- Bughouse (4 players, two boards) ---- */
+.bug-screen { display: flex; flex-direction: column; gap: var(--sp-3); width: 100%; height: 100%; overflow: auto; }
+.bug-head { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+.bug-boards { display: flex; gap: var(--sp-4); justify-content: center; flex-wrap: wrap; }
+.bug-board { display: flex; flex-direction: column; gap: var(--sp-1); align-items: center; }
+.bug-board .eyebrow { margin: 0; align-self: flex-start; }
+.bug-room { max-width: 560px; align-self: center; }

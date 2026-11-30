@@ -1,0 +1,38 @@
+{
+  "id": "bughouse",
+  "name": "Bughouse",
+  "description": "Four players, two boards, teams of two (Settings → LAN → Bughouse). Pieces you capture go to your partner, who can drop them on their board. One board's result decides the match. Humans only.",
+  "width": 8,
+  "height": 8,
+  "teams": [
+    {
+      "name": "White",
+      "color": "#f4f1e8",
+      "forward": "north"
+    },
+    {
+      "name": "Black",
+      "color": "#23232b",
+      "forward": "south"
+    }
+  ],
+  "layout": [
+    "R1 N1 B1 Q1 K1 B1 N1 R1",
+    "P1 P1 P1 P1 P1 P1 P1 P1",
+    ". . . . . . . .",
+    ". . . . . . . .",
+    ". . . . . . . .",
+    ". . . . . . . .",
+    "P0 P0 P0 P0 P0 P0 P0 P0",
+    "R0 N0 B0 Q0 K0 B0 N0 R0"
+  ],
+  "promotionTo": [
+    "queen",
+    "rook",
+    "bishop",
+    "knight"
+  ],
+  "drops": true,
+  "fiftyMoveRule": false,
+  "bughouse": true
+}

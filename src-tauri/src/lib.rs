@@ -1,6 +1,7 @@
 pub mod app;
 pub mod ads;
 pub mod backup;
+pub mod bughouse;
 pub mod book;
 pub mod boards;
 pub mod campaign;
@@ -93,6 +94,12 @@ pub fn run() {
             app::tournament_god,
             guide::developer_guide,
             ads::ads_list,
+            app::bug_host,
+            app::bug_join,
+            app::bug_move,
+            app::bug_resign,
+            app::bug_leave,
+            app::bug_state,
             guide::developer_guide_save,
             app::tournament_god_state,
             boards::board_add,
