@@ -72,7 +72,7 @@ app's source is **krnlnll/ChessForgeAPP**, which is no longer a release host.
    and uploads all of them to that tag's release in krnlnll/ChessReleases.
 
 Secrets the workflow needs (Settings → Secrets → Actions of this repo):
-`RELEASES_TOKEN` (fine-grained token with Contents read/write on
+`SCRIPTS_RELEASE_TOKEN` (fine-grained token with Contents read/write on
 krnlnll/ChessReleases), `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
 (empty for the current key), `ANDROID_KEYSTORE_BASE64`,
 `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`.

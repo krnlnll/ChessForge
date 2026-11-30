@@ -3,7 +3,7 @@
 # Releases of krnlnll/ChessReleases, which the opt-in desktop updater reads.
 #
 # Repository secrets (never commit these):
-#   RELEASES_TOKEN               fine-grained PAT, Contents: read/write on krnlnll/ChessReleases
+#   SCRIPTS_RELEASE_TOKEN        fine-grained PAT, Contents: read/write on krnlnll/ChessReleases
 #   TAURI_SIGNING_PRIVATE_KEY    contents of the updater private key (tauri signer generate)
 #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD   its password (empty if none)
 #   ANDROID_KEYSTORE_BASE64      base64 of the release keystore (.jks)
@@ -35,7 +35,7 @@ jobs:
       - run: npm ci
       - uses: tauri-apps/tauri-action@v0
         env:
-          GITHUB_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.SCRIPTS_RELEASE_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
@@ -78,7 +78,7 @@ jobs:
         run: npx tauri android build --apk --target aarch64 armv7 x86_64
       - name: Publish APK
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ secrets.SCRIPTS_RELEASE_TOKEN }}
         run: |
           apk=$(ls src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk | head -1)
           cp "$apk" "ChessForge-Lite-$TAG.apk"
