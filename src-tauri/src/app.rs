@@ -459,6 +459,7 @@ pub(crate) fn game_view(s: &Session) -> GameView {
     let mut v = view_of(&s.game, &s.seats, s.god_lock, s.gen, s.clock.as_ref());
     v.notes = s.notes.clone();
     apply_fog(s, &mut v);
+    apply_rule_fog(s, &mut v);
     // Visibility is decided here, not in the UI: blindfold hides every piece,
     // ghost mode keeps only the team colour. Moves are still checked normally.
     match s.veil {
@@ -1238,6 +1239,32 @@ fn fog_viewer(s: &Session) -> Option<usize> {
 
 /// Hide what the viewer cannot see: cells, the opponent's moves in the list,
 /// the opponent's last-move highlight, check marks and the FEN.
+/// Custom "fog" rules: hide those cells from the person looking (engines see everything).
+fn apply_rule_fog(s: &Session, v: &mut GameView) {
+    if s.game.rules.custom.is_empty() || s.game.outcome() != Outcome::Ongoing {
+        return;
+    }
+    let viewer = if let Some(l) = s.lan.as_ref() {
+        (!l.spectator).then_some(l.me as usize)
+    } else {
+        let humans: Vec<usize> = (0..s.seats.len()).filter(|&t| s.seats[t].human).collect();
+        match humans.len() {
+            0 => None,
+            1 => Some(humans[0]),
+            _ => Some(s.game.current().side as usize),
+        }
+    };
+    let Some(mask) = viewer.and_then(|t| s.game.rules.rule_fog(t)) else { return };
+    let mut seen = v.fog.take().unwrap_or_else(|| vec![true; mask.len()]);
+    for (c, cell) in v.cells.iter_mut().enumerate() {
+        if mask[c] {
+            *cell = None;
+            seen[c] = false;
+        }
+    }
+    v.fog = Some(seen);
+}
+
 fn apply_fog(s: &Session, v: &mut GameView) {
     let Some(me) = fog_viewer(s) else { return };
     let r = &s.game.rules;

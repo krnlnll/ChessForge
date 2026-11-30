@@ -685,3 +685,12 @@ textarea { width: 100%; font: inherit; resize: vertical; border: 1px solid var(-
 .bug-board { display: flex; flex-direction: column; gap: var(--sp-1); align-items: center; }
 .bug-board .eyebrow { margin: 0; align-self: flex-start; }
 .bug-room { max-width: 560px; align-self: center; }
+
+/* ---- visual rule editor ---- */
+.rule-card { border: 1px solid var(--field-border); border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-2); }
+.rule-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.rule-line > b { min-width: 64px; }
+.rule-squares { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.rule-num { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.rule-num input { width: 64px; }
+.pg.picked { outline: 3px solid var(--accent); outline-offset: -3px; }

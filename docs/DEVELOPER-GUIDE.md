@@ -218,6 +218,54 @@ its pieces are gone. Anything that is not plain 8x8 standard chess is a **varian
 external UCI engines are disabled there and the internal engine plays it.
 Complete examples: `mods/variants/boards/*.json` and `mods/four-player/`.
 
+### Special rules (`rules`): the visual rule editor
+
+A board may carry up to 16 `"when X, then Y"` rules (**Mods → Board editor → Special
+rules** builds them with no code). They are plain data from a fixed catalog that the core
+runs after every move, in order; nothing in a mod can run code. Boards with rules need 2
+teams and are never played by external UCI engines; the internal engine follows them.
+
+```json
+"rules": [
+  { "when": { "type": "reach", "squares": ["d5", "e5"] }, "then": { "type": "win" }, "piece": "pawn" },
+  { "when": { "type": "capture" }, "then": { "type": "changeSide" } },
+  { "when": { "type": "always" }, "then": { "type": "forbid", "squares": ["e4"] }, "team": 1 }
+]
+```
+
+| `when.type` | Fields | Fires when |
+|---|---|---|
+| `always` | | standing rule (only with `forbid` / `fog`) |
+| `moves` | | after any move |
+| `reach` | `squares` | the moving piece lands on one of `squares` |
+| `reachRank` | `rank` | it lands on that rank counted from its own side (1 = home rank) |
+| `capture` | | the moving piece captures |
+| `captured` | | a piece is captured (`piece` filters the captured kind) |
+| `checks` | `n` | the mover has given `n` checks in the game |
+| `turn` | `n` | move `n` is completed by both teams (`team` = who the effect is for) |
+| `occupy` | `squares`, `count` | the mover has at least `count` pieces on `squares` |
+| `piecesLeft` | `n` | the opponent has `n` pieces or fewer |
+| `promote` | | the move promotes |
+| `castle` | | the move castles |
+
+| `then.type` | Fields | Effect (the "mover" is the team that just moved) |
+|---|---|---|
+| `win` / `lose` / `draw` | | ends the game ("special rule") |
+| `changeSide` | | capture: the captured piece joins the mover on the capturer's start square; otherwise the moving piece joins the opponent |
+| `cloneCaptured` | | a copy of the captured piece joins the mover next to it (capture conditions only) |
+| `extraMove` | | the mover moves again (never twice in a row) |
+| `transform` | `into` | the moving piece becomes `into` (not a royal piece) |
+| `explode` | | the capturer and all non-royal neighbours vanish (capture conditions only) |
+| `freeze` | | enemy pieces next to the moving piece skip their next move |
+| `remove` | | the moving piece vanishes |
+| `spawn` | `piece`, `square` | a mover's piece appears on `square` if it is empty |
+| `forbid` | `squares` | standing: nobody (or `team`) may move onto those squares |
+| `fog` | `squares` | standing: those squares are hidden from the players (or from `team`); the engine still sees them |
+
+Filters on any rule: `piece` (piece id; the moving piece, or the captured one for
+`captured`) and `team` (0 = first team; only when that team moved). Royal pieces never
+change side, transform or vanish through a rule.
+
 ## 4. Engines
 
 ### 4.1 Engine presets (no code)

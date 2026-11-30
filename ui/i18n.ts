@@ -61,6 +61,8 @@ export function errorText(msg: string): string {
   if (pgnMove) return t("error.pgnMove", { n: pgnMove[1], move: pgnMove[2] });
   const illegal = /^illegal move (.+)$/.exec(msg);
   if (illegal) return t("error.illegalMoveX", { move: illegal[1] });
+  const boardProblem = /^board [^:]+: (.+)$/.exec(msg);
+  if (boardProblem && tx(`error.${boardProblem[1]}`, "") !== "") return t("error.boardProblem", { msg: t(`error.${boardProblem[1]}`) });
   const file = /^no file at '(.*)'$/.exec(msg);
   if (file) return t("error.noFile", { path: file[1] });
   // Position-editor validation messages.

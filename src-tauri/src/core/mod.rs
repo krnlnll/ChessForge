@@ -1,5 +1,6 @@
 //! Data-driven chess core: descriptors -> compiled rules -> games.
 pub mod annot;
+pub mod custom;
 pub mod descriptor;
 pub mod eco;
 pub mod game;

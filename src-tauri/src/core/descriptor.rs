@@ -254,6 +254,9 @@ pub struct BoardDesc {
     /// (handled by the 4-player LAN match), not to the capturer. Humans only.
     #[serde(default)]
     pub bughouse: bool,
+    /// Custom "when X, then Y" rules from the visual rule editor (see `custom.rs`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<super::custom::RuleDesc>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -267,7 +270,7 @@ pub enum CastlingMode {
 impl BoardDesc {
     /// Any rule beyond plain chess (used to keep external engines away).
     pub fn is_variant_ruleset(&self) -> bool {
-        !self.goal_squares.is_empty() || self.checks_to_win.is_some() || self.atomic || self.castling != CastlingMode::Classic || self.random_back_rank || self.drops || self.antichess || self.no_checks || self.fog || self.duck
+        !self.goal_squares.is_empty() || self.checks_to_win.is_some() || self.atomic || self.castling != CastlingMode::Classic || self.random_back_rank || self.drops || self.antichess || self.no_checks || self.fog || self.duck || !self.rules.is_empty()
     }
 
     /// Boards no engine may play (internal or external): Duck Chess.

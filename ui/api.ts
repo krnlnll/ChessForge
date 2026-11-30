@@ -185,6 +185,8 @@ export interface BoardDescJson {
   id: string; name: string; description: string; width: number; height: number;
   teams: { name: string; color: string; forward: string }[]; layout: string[]; legend: Record<string, string>;
   royalRule: string; promotionRank: number | null; promotionTo: string[];
+  /** Custom "when X, then Y" rules (visual rule editor). */
+  rules?: import("./rules").RuleJson[];
 }
 export interface Reach { dx: number; dy: number; moves: boolean; captures: boolean }
 

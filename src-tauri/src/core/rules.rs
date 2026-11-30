@@ -88,6 +88,10 @@ pub struct Position {
     pub duck: u8,
     /// Duck Chess: the side to move has moved and must now place the duck.
     pub duck_due: bool,
+    /// Custom rules: 0 = no verdict, team + 1 = that team won, 255 = drawn.
+    pub ruled: u8,
+    /// Custom rules: this side is on an extra move (no second one in a row).
+    pub bonus: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -145,6 +149,11 @@ pub struct Rules {
     z_checks: Vec<u64>,
     z_hand: Vec<u64>,
     z_duck: Vec<u64>,
+    z_rule: Vec<u64>,
+    /// Compiled custom rules, standing "forbid" cells per team, check counting.
+    pub custom: Vec<super::custom::CRule>,
+    pub forbid: Vec<Vec<bool>>,
+    pub count_checks: bool,
     /// King of the Hill goal cells and each cell's king-distance to the nearest goal.
     pub goal: Vec<bool>,
     pub goal_dist: Vec<i32>,
@@ -367,6 +376,8 @@ impl Rules {
         let z_hand = (0..2 * HAND_KINDS * 64).map(|_| splitmix(&mut seed)).collect();
         // One key per duck cell, plus one for "duck placement due".
         let z_duck = (0..=ncell).map(|_| splitmix(&mut seed)).collect();
+        // Rule verdict (0..=8 teams, 9 = draw) and the extra-move flag (10).
+        let z_rule = (0..11).map(|_| splitmix(&mut seed)).collect();
 
         let attackers = (0..nt)
             .map(|_| {
@@ -386,7 +397,20 @@ impl Rules {
             })
             .collect();
 
-        let has_freeze = kinds.iter().any(|k| k.desc.on_capture == CaptureEffect::Freeze);
+        let custom = super::custom::compile(board, &kinds, w, h, &active, nt)?;
+        let forbid = (0..nt)
+            .map(|t| {
+                let mut m = vec![false; ncell];
+                for r in custom.iter().filter(|r| matches!(r.then, super::custom::CThen::Forbid) && r.team.is_none_or(|x| x == t)) {
+                    for (c, &f) in r.mask.iter().enumerate() {
+                        m[c] |= f;
+                    }
+                }
+                m
+            })
+            .collect();
+        let count_checks = board.checks_to_win.is_some() || custom.iter().any(|r| matches!(r.when, super::custom::CWhen::Checks(_)));
+        let has_freeze = kinds.iter().any(|k| k.desc.on_capture == CaptureEffect::Freeze) || custom.iter().any(|r| matches!(r.then, super::custom::CThen::Freeze));
         let std_ids = ["pawn", "knight", "bishop", "rook", "queen", "king"];
         let standard = w == 8
             && h == 8
@@ -394,6 +418,7 @@ impl Rules {
             && board.royal_rule == RoyalRule::Checkmate
             && kinds.iter().all(|k| std_ids.contains(&k.desc.id.as_str()))
             && active.iter().all(|&a| a)
+            && kinds.iter().any(|k| k.desc.castles)
             && !board.is_variant_ruleset();
 
         let mut rules = Rules {
@@ -418,6 +443,8 @@ impl Rules {
                 hand: [[0; HAND_KINDS]; 2],
                 duck: NO_SQ,
                 duck_due: false,
+                ruled: 0,
+                bonus: false,
             },
             has_freeze,
             standard,
@@ -428,6 +455,10 @@ impl Rules {
             z_checks,
             z_hand,
             z_duck,
+            z_rule,
+            custom,
+            forbid,
+            count_checks,
             goal,
             goal_dist,
             attackers,
@@ -443,10 +474,6 @@ impl Rules {
         }
         rules.start = pos;
         rules.royal_team = (0..nt).map(|t| pos.royal[t] != NO_SQ).collect();
-        if standard {
-            // Standard chess must also be valid by FEN round-trip (sanity check).
-            debug_assert!(rules.kinds.iter().any(|k| k.desc.castles));
-        }
         Ok(rules)
     }
 
@@ -550,6 +577,9 @@ impl Rules {
 
     /// A variant-specific win in `pos`: (winning team, reason).
     pub fn variant_winner(&self, pos: &Position) -> Option<(usize, &'static str)> {
+        if pos.ruled != 0 && pos.ruled != super::custom::RULED_DRAW {
+            return Some((pos.ruled as usize - 1, "special rule"));
+        }
         if self.board.antichess {
             if let Some(t) = (0..self.n_teams()).find(|&t| self.alive(pos, t) && self.piece_count(pos, t) == 0) {
                 return Some((t, "lost all pieces"));
@@ -746,6 +776,9 @@ impl Rules {
     }
 
     fn push_with_promo(&self, team: usize, from: usize, to: usize, flags: u8, promotes: bool, out: &mut Vec<Move>) {
+        if !self.custom.is_empty() && self.forbidden(team, to) {
+            return;
+        }
         if promotes && !self.promo_kinds.is_empty() && self.rank(team, to) == self.promo_rank[team] {
             for &pk in &self.promo_kinds {
                 out.push(Move { from: from as u8, to: to as u8, promo: pk, flags });
@@ -867,7 +900,7 @@ impl Rules {
             }
             let promotes = self.kinds[k].desc.promotes;
             for c in 0..self.n_cells() {
-                if !self.active[c] || !pos.cells[c].is_empty() || c == pos.duck as usize {
+                if !self.active[c] || !pos.cells[c].is_empty() || c == pos.duck as usize || (!self.custom.is_empty() && self.forbidden(team, c)) {
                     continue;
                 }
                 if promotes {
@@ -1053,7 +1086,7 @@ impl Rules {
             if let Some(v) = moved.as_deref_mut() {
                 v.push((DROP, mv.to));
             }
-            self.end_turn(pos, team);
+            self.end_turn(pos, team, false);
             return;
         }
         let (from, to) = (mv.from as usize, mv.to as usize);
@@ -1066,6 +1099,11 @@ impl Rules {
             }
         };
         let old_ep = pos.ep;
+        let ctx = (!self.custom.is_empty()).then(|| {
+            let victim_sq = if mv.flags & M_EP != 0 { old_ep.map(|e| e.1 as usize).unwrap_or(to) } else { to };
+            let captured = (mv.is_capture() && mv.flags & M_CASTLE == 0).then(|| (pos.cells[victim_sq], victim_sq)).filter(|(v, _)| !v.is_empty());
+            super::custom::MoveCtx { team, kind: mover.k() as u8, from, to, captured, promo: mv.promo != 0, castle: mv.flags & M_CASTLE != 0 }
+        });
         self.set_ep(pos, None);
         pos.halfmove = if mv.is_capture() || kind.desc.resets_fifty { 0 } else { pos.halfmove.saturating_add(1) };
         let landed = Piece { flags: mover.flags | F_MOVED, ..mover };
@@ -1199,7 +1237,30 @@ impl Rules {
             }
         }
 
-        self.end_turn(pos, team);
+        // Custom rules run after the move itself (they may grant an extra move).
+        let extra = match &ctx {
+            Some(c) => {
+                let e = self.fire_rules(pos, c);
+                self.set_bonus(pos, e);
+                e
+            }
+            None => false,
+        };
+        self.end_turn(pos, team, extra);
+    }
+
+    fn set_bonus(&self, pos: &mut Position, on: bool) {
+        if pos.bonus != on {
+            pos.hash ^= self.z_rule[10];
+            pos.bonus = on;
+        }
+    }
+
+    /// Custom rules: record a verdict (team + 1, or RULED_DRAW).
+    pub fn set_ruled(&self, pos: &mut Position, v: u8) {
+        let key = |v: u8| if v == 0 { 0 } else if v == super::custom::RULED_DRAW { self.z_rule[9] } else { self.z_rule[v as usize] };
+        pos.hash ^= key(pos.ruled) ^ key(v);
+        pos.ruled = v;
     }
 
     /// Duck Chess: put the duck on `sq` and set whether a placement is due.
@@ -1215,7 +1276,7 @@ impl Rules {
     }
 
     /// Shared end of every move: eliminations, turn order, check counting.
-    fn end_turn(&self, pos: &mut Position, team: usize) {
+    fn end_turn(&self, pos: &mut Position, team: usize, keep_turn: bool) {
         // Royal captured => eliminate that team (only possible with royalRule capture);
         // a team that never had a royal piece is eliminated when it has no pieces left.
         for t in 0..self.n_teams() {
@@ -1235,6 +1296,9 @@ impl Rules {
             self.set_duck(pos, d, true);
             return;
         }
+        if keep_turn && self.alive(pos, team) {
+            return; // custom rule: the same side moves again
+        }
         self.switch_side(pos, team);
     }
 
@@ -1249,7 +1313,7 @@ impl Rules {
         pos.hash ^= self.z_side[next];
 
         // Three-check: count checks given by the mover.
-        if self.board.checks_to_win.is_some() && next != team && self.in_check(pos, next) {
+        if self.count_checks && next != team && self.in_check(pos, next) {
             let n = pos.checks[team].saturating_add(1);
             self.set_checks(pos, team, n);
         }

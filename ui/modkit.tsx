@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { Download, Upload } from "lucide-react";
+import { RulesEditor, pickSquare, pickedSquares, type Picking, type RuleJson } from "./rules";
 import { api, errText, type BoardDescJson, type CatalogView, type PieceDescJson, type Reach } from "./api";
 import { outlineFor, svgInner } from "./geometry";
 import { errorText, pieceName, t } from "./i18n";
@@ -248,6 +249,9 @@ function BoardEditor({ catalog, draftPiece, setCatalog, onError, toast }: {
   const [problem, setProblem] = useState<string | null>(null);
   const [modId, setModId] = useState("my-boards");
   const [includePiece, setIncludePiece] = useState(!!draftPiece);
+  const [rules, setRules] = useState<RuleJson[]>([]);
+  const [picking, setPicking] = useState<Picking | null>(null);
+  const picked = pickedSquares(rules, picking);
 
   const resize = (nw: number, nh: number) => {
     const next = Array(nw * nh).fill(".");
@@ -279,8 +283,9 @@ function BoardEditor({ catalog, draftPiece, setCatalog, onError, toast }: {
     return {
       id: slug(name) || "board", name, description: t("kit.autoDesc"), width: w, height: h, teams, layout, legend,
       royalRule: teams.length > 2 ? "capture" : "checkmate", promotionRank: promoRank, promotionTo: promoTo,
+      ...(rules.length ? { rules } : {}),
     };
-  }, [cells, w, h, teams, name, promoRank, pieces]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [cells, w, h, teams, name, promoRank, pieces, rules]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const hdl = window.setTimeout(() => {
@@ -333,15 +338,23 @@ function BoardEditor({ catalog, draftPiece, setCatalog, onError, toast }: {
           const i = y * w + x;
           const c = cells[i];
           const s = sym(c);
+          const name = `${String.fromCharCode(97 + x)}${y + 1}`;
           return (
-            <button key={i} className={`pg ${c === "#" ? "hole" : (x + y) % 2 ? "l" : "d"}`} aria-label={`${String.fromCharCode(97 + x)}${y + 1}`}
-              onPointerDown={() => { setPainting(true); paint(i); }} onPointerEnter={() => painting && paint(i)}>
+            <button key={i} className={`pg ${c === "#" ? "hole" : (x + y) % 2 ? "l" : "d"}${picked.includes(name) ? " picked" : ""}`} aria-label={name}
+              aria-pressed={picking ? picked.includes(name) : undefined}
+              onPointerDown={() => {
+                // While a rule is picking squares, clicks toggle squares instead of painting.
+                if (picking) { setRules(pickSquare(rules, picking, name)); return; }
+                setPainting(true); paint(i);
+              }} onPointerEnter={() => painting && !picking && paint(i)}>
               {s && <b style={{ color: teams[s.team]?.color, ["--pc-outline" as string]: outlineFor(teams[s.team]?.color ?? "#888") } as CSSProperties}>{s.s}</b>}
             </button>
           );
         }))}
       </div>
+      {picking && <p className="notice" role="status">{t("rules.picking", { n: picking.rule + 1 })}</p>}
       <div className={`editor-status${problem ? " bad" : ""}`}>{problem ?? t("kit.boardOk")}</div>
+      <RulesEditor rules={rules} setRules={setRules} pieces={pieces} teams={teams} picking={picking} setPicking={setPicking} />
       <details>
         <summary>{t("kit.json")}</summary>
         <textarea className="mono small" rows={10} readOnly value={JSON.stringify(board, null, 2)} aria-label={t("kit.json")} />

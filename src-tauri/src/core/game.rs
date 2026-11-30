@@ -57,6 +57,9 @@ pub fn outcome_of(rules: &Rules, pos: &Position, history: &[Position]) -> Outcom
     if let Some((t, reason)) = rules.variant_winner(pos) {
         return Outcome::Win { team: t as u8, reason: reason.into() };
     }
+    if pos.ruled == super::custom::RULED_DRAW {
+        return Outcome::Draw { reason: "special rule".into() };
+    }
     if rules.goal_race_draw(pos) {
         return Outcome::Draw { reason: "both kings reached the goal".into() };
     }
