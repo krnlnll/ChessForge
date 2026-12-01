@@ -42,6 +42,8 @@ jobs:
           owner: krnlnll
           repo: ChessReleases
           tagName: ${{ github.ref_name }}
+          # The tag is created in ChessReleases, on its own main branch.
+          releaseCommitish: main
           releaseName: ChessForge ${{ github.ref_name }}
           releaseBody: ChessForge desktop ${{ github.ref_name }}. Windows installer below; the app's opt-in updater installs it after checking its signature.
           releaseDraft: false
