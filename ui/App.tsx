@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Activity, Cpu, Database, GraduationCap, Grid2x2, Minimize2, Moon, Network, PanelLeftClose, PanelLeftOpen, Palette, Puzzle, Settings, ShieldCheck, Sun, Swords, Trophy } from "lucide-react";
-import { api, errText, newSpec, scoreText, type AnalysisView, type CatalogView, type Decision, type GameView, type LanStatus, type RtLine, type Veil, type LegalView, type LicenseStatus, type MoveClass, type Note, type PieceView, type Puzzle as PuzzleData, type Review, type Seat, type TimeControl, type TournamentState, type BoardsView, type BugView } from "./api";
+import { api, errText, newSpec, scoreText, type AnalysisView, type CatalogView, type Decision, type GameView, type LanStatus, type RtLine, type Reason, type Veil, type LegalView, type LicenseStatus, type MoveClass, type Note, type PieceView, type Puzzle as PuzzleData, type Review, type Seat, type TimeControl, type TournamentState, type BoardsView, type BugView } from "./api";
 import { ClockFace } from "./clock";
 import { PositionEditor } from "./editor";
 import { CLS, EndCard, ReviewCard, reviewMatches } from "./review";
@@ -23,6 +23,7 @@ import { LanBar, LanPanel } from "./lan";
 import { BughousePanel, BughouseScreen } from "./bughouse";
 import { BrainCard } from "./brain";
 import { Welcome } from "./welcome";
+import { commentText } from "./why";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import { Board, type Marks } from "./Board";
@@ -56,6 +57,12 @@ export interface Prefs {
   live: boolean;
   analysisEngine: string | null;
   analysisMs: number;
+  /** Analysis power: an ELO cap, or null = full strength (the default). */
+  analysisPower: number | null;
+  /** Analysis style: "default" = neutral evaluation (the default). */
+  analysisStyle: string;
+  /** Commentator: a line about every move in the analysis chat. */
+  commentator: boolean;
   delay: number;
   rot: number;
   coords: boolean;
@@ -86,7 +93,7 @@ export interface Prefs {
 
 const defaultPrefs: Prefs = {
   v: PREFS_VERSION, lang: "en", theme: defaultChoice, custom: {}, pieceSet: "minimal", arrows: true, blocks: false, chat: true, showBest: true, showWorst: true,
-  showPv: true, trail: true, live: false, analysisEngine: null, analysisMs: 700, delay: 500, rot: 0, coords: true, showLegal: true, animMs: 200,
+  showPv: true, trail: true, live: false, analysisEngine: null, analysisMs: 700, analysisPower: null, analysisStyle: "default", commentator: false, delay: 500, rot: 0, coords: true, showLegal: true, animMs: 200,
   sound: true, railOpen: false, sideOpen: true, timeControl: null, reviewMs: 250, randomColors: false, teacher: false, soundProfile: "theme", colorblind: false, welcome: true, lanName: "", viewMode: "normal", streamGreen: false, board3d: false, ads: "house", adsUrl: "",
 };
 
@@ -114,6 +121,7 @@ export default function App() {
   const [prefs, setPrefsState] = useState<Prefs>(defaultPrefs);
   const [analysis, setAnalysis] = useState<AnalysisView | null>(null);
   const [decision, setDecision] = useState<Decision | null>(null);
+  const [decisionWhy, setDecisionWhy] = useState<Reason[]>([]);
   const [chatLog, setChatLog] = useState<string[]>([]);
   const [paused, setPaused] = useState(true);
   const [thinking, setThinking] = useState(false);
@@ -252,7 +260,8 @@ export default function App() {
   useEffect(() => {
     if (!view || paused || busy.current || view.outcome.type !== "ongoing") return;
     const seat = view.seats[view.side];
-    if (!seat || seat.human || seat.remote) return;
+    // Teaching: the engine waits for your correction.
+    if (!seat || seat.human || seat.remote || view.teaching != null) return;
     const t = window.setTimeout(async () => {
       busy.current = true;
       setThinking(true);
@@ -260,6 +269,7 @@ export default function App() {
         const r = await api.engineMove();
         // In fog of war the engine's move must stay hidden.
         setDecision(r.decision && !r.view.fog ? r.decision : null);
+        setDecisionWhy(r.view.fog ? [] : r.why);
         if (r.banter.length) setRtFeed((old) => [...old, ...r.banter]);
         setView(r.applied ? r.view : await api.state());
       } catch (e) {
@@ -278,7 +288,7 @@ export default function App() {
     if (v.outcome.type !== "ongoing" || v.seats.some((s) => s.remote) || v.fog) return;
     setAnalyzing(true);
     try {
-      const a = await api.analyze(prefs.analysisEngine, prefs.analysisMs);
+      const a = await api.analyze(prefs.analysisEngine, prefs.analysisMs, prefs.analysisPower, prefs.analysisStyle === "default" ? null : prefs.analysisStyle);
       setAnalysis(a);
       if (prefs.chat && a.ranked.length) {
         const best = a.ranked[0];
@@ -296,13 +306,27 @@ export default function App() {
     } finally {
       setAnalyzing(false);
     }
-  }, [prefs.analysisEngine, prefs.analysisMs, prefs.chat, fail]);
+  }, [prefs.analysisEngine, prefs.analysisMs, prefs.analysisPower, prefs.analysisStyle, prefs.chat, fail]);
 
   useEffect(() => {
     if (!view || !prefs.live || view.variant.includes("duck")) return;
     const t = window.setTimeout(() => runAnalysis(view), 120);
     return () => window.clearTimeout(t);
   }, [view?.hash, view?.cursor, prefs.live]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Commentator: one line about each new move (the latest one only).
+  const commented = useRef("");
+  useEffect(() => {
+    if (!view || !prefs.commentator || view.cursor === 0 || view.cursor !== view.history.length) return;
+    if (view.fog || view.seats.some((x) => x.remote) || view.variant.includes("duck")) return;
+    const key = `${view.hash}:${view.cursor}`;
+    if (commented.current === key) return;
+    commented.current = key;
+    api.commentLast().then((c) => {
+      const who = teamName(view.teams[c.team]?.name ?? "");
+      setChatLog((log) => [commentText(c, who), ...log].slice(0, 60));
+    }).catch(() => undefined);
+  }, [view?.hash, view?.cursor, prefs.commentator]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const act = useCallback(async (p: Promise<GameView>): Promise<boolean> => {
     try {
@@ -575,7 +599,8 @@ export default function App() {
   const godAllowed = !humanTurn && !seat?.remote && paused && !view.godLock;
   const trainerWaiting = learn?.kind === "trainer" && view.side !== learn.team;
   const puzzleDone = learn?.kind === "puzzle" && !!learn.result?.correct;
-  const interactive = view.outcome.type === "ongoing" && (humanTurn || godAllowed) && !trainerWaiting && !puzzleDone
+  const correcting = view.teaching != null && view.side === view.teaching;
+  const interactive = view.outcome.type === "ongoing" && (humanTurn || godAllowed || correcting) && !trainerWaiting && !puzzleDone
     && learn?.kind !== "calc" && !(learn?.kind === "guess" && learn.g.done) && !(learn?.kind === "drill" && !!learn.result);
   // No engine help while playing a person over the LAN, or in fog of war.
   const fogLive = view.outcome.type === "ongoing" && !!view.fog;
@@ -877,6 +902,11 @@ export default function App() {
                       try { setView(await api.annotate(ply, next)); } catch (e) { fail(e); }
                     }}
                     onMove={async (uci) => {
+                      if (view.teaching != null) {
+                        const ok = await act(api.teachMove(uci));
+                        if (ok) { toast(t("lesson.saved")); setDecision(null); setDecisionWhy([]); setPaused(false); }
+                        return ok;
+                      }
                       if (learn?.kind === "puzzle") {
                         try {
                           const r = await api.puzzleAttempt(learn.puzzle.id, uci);
@@ -997,7 +1027,9 @@ export default function App() {
             <RoundtableCard catalog={catalog} view={view} feed={rtFeed} setFeed={setRtFeed} focus={rtFocus} setFocus={setRtFocus} onError={fail} />
           )}
           {!view.fog && <AnnotCard view={view} onView={setView} onError={fail} />}
-          <AnalysisCard catalog={catalog} view={view} analysis={fresh} analyzing={analyzing} prefs={prefs} setPrefs={setPrefs} chat={chatLog} decision={decision} onAnalyze={() => runAnalysis(view)} />
+          <AnalysisCard catalog={catalog} view={view} analysis={fresh} analyzing={analyzing} prefs={prefs} setPrefs={setPrefs} chat={chatLog} decision={decision} decisionWhy={decisionWhy} onAnalyze={() => runAnalysis(view)}
+            onTeach={lanLive || learn ? undefined : async () => { setPaused(true); await act(api.stop()); if (await act(api.teachStart())) toast(t("lesson.how")); }}
+            onTeachCancel={async () => { if (await act(api.teachCancel())) setPaused(false); }} />
           {!view.variant.includes("duck") && <BrainCard view={view} />}
           {!lanLive && <OpeningCard view={view} canPlay={interactive} onPlay={(uci) => act(api.play(uci, !humanTurn)).then((ok) => { if (ok && humanTurn) setPaused(false); })} />}
           <MovesCard view={view} classes={classes} exporting={exporting} onExport={async (kind) => {
@@ -1026,8 +1058,16 @@ export default function App() {
           <PlayPanel catalog={catalog} view={view} onApply={(seats) => act(api.setSeats(seats))} onNew={(board, seats) => newGame(board, seats).then(() => setDrawer(null))}
             timeControl={prefs.timeControl} setTimeControl={(tc) => setPrefs({ timeControl: tc })} />
           <hr className="divider" />
-          <RivalsPanel catalog={catalog} onError={fail}
-            onPlay={(seats) => { setCampaign(null); setLearn(null); newGame("standard", seats).then(() => { setDrawer(null); setPaused(false); }); }}
+          <RivalsPanel catalog={catalog} refreshKey={`${view.outcome.type}:${view.history.length}:${view.gen}`} onError={fail}
+            onPlay={(seats) => {
+              setCampaign(null); setLearn(null);
+              newGame("standard", seats).then(async () => {
+                setDrawer(null); setPaused(false);
+                // A rival greets you with what it remembers of your games.
+                const hello = await api.rivalHello().catch(() => []);
+                if (hello.length) setRtFeed((old) => [...old, ...hello]);
+              });
+            }}
             onCampaign={async (id) => {
               setLearn(null); setAnalysis(null); setReview(null); setShowReview(false);
               if (await act(api.campaignStart(id))) { setCampaign(id); setDrawer(null); setPaused(false); }

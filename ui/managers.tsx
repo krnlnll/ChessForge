@@ -7,6 +7,7 @@ import { api, newSpec, type Format, type BookMove, type CatalogView, type Engine
 import { boardName, engineDesc, engineName, pieceName, reasonText, styleLabel, t } from "./i18n";
 import { Slider, Toggle } from "./ui";
 import { BookEditor } from "./data";
+import { DetectEngines, ForgeNetCard, LessonsList, NightlyCard } from "./coach";
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 
@@ -67,7 +68,7 @@ export function EnginesPanel({ catalog, onChange, onError }: { catalog: CatalogV
       <ul className="list">
         {catalog.engines.map((e) => (
           <li key={e.id}>
-            <span className="col grow"><b>{engineName(e)}</b> <span className="hint mono">{e.backend.type === "uci" ? e.backend.path : t("engines.internal")} · {label(e.style)}{e.elo ? ` · ${e.elo}` : ""}</span></span>
+            <span className="col grow"><b>{engineName(e)}</b> <span className="hint mono">{e.backend.type === "uci" ? e.backend.path : t("engines.internal")} · {label(e.style)}{e.elo ? ` · ${e.elo}` : ""}{e.net ? " · Forge Net" : ""}{e.adaptive ? ` · ${t("seat.adaptiveShort")}` : ""}</span></span>
             <span className="row">
               {cloneBtn(e)}
               <button className="btn icon small ghost" aria-label={t("engines.edit", { name: e.name })} onClick={() => setDraft({ ...e })}><Pencil size={15} /></button>
@@ -110,7 +111,15 @@ export function EnginesPanel({ catalog, onChange, onError }: { catalog: CatalogV
       <Slider label={t("seat.timePerMove")} min={50} max={10000} step={50} value={draft.moveTimeMs} onChange={(v) => set({ moveTimeMs: v })} format={(v) => t("unit.seconds", { v: (v / 1000).toFixed(2) })} />
       <Slider label={t("seat.maxDepth")} min={0} max={30} value={draft.depth ?? 0} onChange={(v) => set({ depth: v || null })} format={(v) => (v ? String(v) : t("seat.auto"))} />
       <Toggle label={t("engines.useBook")} checked={draft.useBook} onChange={(v) => set({ useBook: v })} />
+      <Toggle label={t("seat.adaptive")} checked={!!draft.adaptive} onChange={(v) => set({ adaptive: v, elo: v ? draft.elo ?? 1200 : draft.elo })} />
+      {!uci && <Toggle label={t("engines.useNet")} checked={!!draft.net} onChange={(v) => set({ net: v })} />}
       <button className="btn primary" onClick={save} disabled={!draft.name || (uci && draft.backend.type === "uci" && !draft.backend.path)}>{t("engines.save")}</button>
+      <hr className="divider" />
+      <DetectEngines onChange={onChange} onError={onError} />
+      <hr className="divider" />
+      <ForgeNetCard catalog={catalog} onChange={onChange} onError={onError} />
+      <hr className="divider" />
+      <LessonsList onError={onError} />
     </div>
   );
 }
@@ -167,6 +176,8 @@ export function TournamentPanel({ catalog, onError, onWatch }: { catalog: Catalo
   return (
     <div className="stack">
       <Leaderboard refreshKey={st?.games.length ?? 0} onError={onError} />
+      <hr className="divider" />
+      <NightlyCard catalog={catalog} onError={onError} onStarted={() => api.tournamentStatus().then(setSt).catch(onError)} />
       <hr className="divider" />
       <label>{t("play.board")} <select value={boardId} onChange={(e) => { setBoardId(e.target.value); setPicked([]); }}>{twoTeam.map((b) => <option key={b.id} value={b.id}>{boardName(b.id, b.name)}</option>)}</select></label>
       <label>{t("trn.format")} <select value={format} onChange={(e) => setFormat(e.target.value as Format)}>

@@ -706,3 +706,11 @@ svg.brain.live .brain-edge.pv { animation: brain-flow 1s linear infinite; }
 .brain-node.pv circle { stroke: var(--cb-pv); stroke-width: 2.5; filter: drop-shadow(0 0 4px var(--cb-pv)); }
 .brain-node text { font: 700 10px var(--font); fill: var(--text); paint-order: stroke; stroke: var(--panel-bg); stroke-width: 3px; }
 @media (prefers-reduced-motion: reduce) { svg.brain.live .brain-edge.pv { animation: none; } .brain-node, .brain-edge { transition: none; } }
+/* 3D brain map: positions follow the rotation directly (no transitions); drag or arrow keys turn it. */
+svg.brain3d { cursor: grab; touch-action: none; }
+svg.brain3d:active { cursor: grabbing; }
+svg.brain3d .brain-node, svg.brain3d .brain-node circle { transition: none; }
+svg.brain3d:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-2, 6px); }
+.ana-power { gap: var(--sp-2); align-items: flex-end; }
+.ana-power label { min-width: 0; }
+.ana-why { margin: 0; }

@@ -301,6 +301,10 @@ make one in the app: **Engines → Clone** on any engine, change it, **Save engi
 | `persona` | id of a roundtable personality: the engine talks during the game (section 7) |
 | `tier` | strength-ladder group in the seat picker: `random`, `stupid`, `beginner`, `casual`, `club`, `strong`, `max` |
 | `description` | one line shown under the name |
+| `adaptive` | `true` = its ELO follows the game (eases off when winning easily, tries harder when losing); starts at `elo` (1200 if unset) |
+| `net` | `true` = the internal engine blends the Forge Net trained on this computer into its evaluation (plain 8x8 chess only; ignored if no network is trained) |
+| `params` | evaluation weights that replace the style's (set by the app for "your double"; mods normally leave it out) |
+| `imitate` | `true` = "your double": plays the moves you chose in positions from your own games (set by the app) |
 
 How `elo` limits the internal engine (approximate, calibrated by feel and self-play,
 not against rated players):

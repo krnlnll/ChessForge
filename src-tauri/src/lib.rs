@@ -7,8 +7,10 @@ pub mod boards;
 pub mod campaign;
 pub mod chat;
 pub mod clock;
+pub mod coach;
 pub mod core;
 pub mod data;
+pub mod detect;
 pub mod engines;
 pub mod guide;
 pub mod lan;
@@ -19,6 +21,9 @@ pub mod profile;
 pub mod profiles;
 pub mod review;
 pub mod llm;
+pub mod mirror;
+pub mod nightly;
+pub mod rivalmem;
 pub mod roundtable;
 pub mod tournament;
 pub mod training;
@@ -48,11 +53,33 @@ pub fn run() {
             mod_dirs.push(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../mods"));
             mod_dirs.push(user_mods.clone());
             let inner = app::Inner::new(app::Paths { data, mod_dirs, user_mods }).map_err(|e| Box::<dyn std::error::Error>::from(e))?;
-            app.manage(app::AppState(std::sync::Arc::new(inner)));
+            let inner = std::sync::Arc::new(inner);
+            coach::load_net(&inner);
+            coach::start_scheduler(app.handle().clone(), inner.clone());
+            app.manage(app::AppState(inner));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             app::get_catalog,
+            coach::mirror_build,
+            coach::mirror_get,
+            coach::mirror_spec,
+            coach::teach_start,
+            coach::teach_move,
+            coach::teach_cancel,
+            coach::lessons_list,
+            coach::lesson_delete,
+            coach::rival_memory,
+            coach::rival_hello,
+            coach::nightly_get,
+            coach::nightly_set,
+            coach::nightly_run_now,
+            coach::net_status,
+            coach::net_train,
+            coach::net_stop,
+            coach::net_delete,
+            coach::detect_engines,
+            coach::comment_last,
             app::get_state,
             app::set_clock_running,
             app::time_presets,

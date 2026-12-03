@@ -58,12 +58,16 @@ pub struct Session {
     pub veil: crate::training::Veil,
     /// Annotations on the current game, by ply.
     pub notes: crate::core::annot::Notes,
+    /// Teaching the engine: its move was taken back and this team waits for your correction.
+    pub teaching: Option<u8>,
+    /// Adaptive engines: their current ELO by seat (this game only).
+    pub adaptive: HashMap<usize, u32>,
 }
 
 impl Session {
     /// A new game at the start position with these seats.
     pub fn fresh(rules: Arc<Rules>, seats: Vec<Seat>) -> Session {
-        Session { game: Game::new(rules), seats, gen: 0, god_lock: false, recorded: false, clock: None, trainer: None, lan: None, chat: vec![], banter: Default::default(), move_clocks: vec![], training: Default::default(), veil: Default::default(), notes: Default::default() }
+        Session { game: Game::new(rules), seats, gen: 0, god_lock: false, recorded: false, clock: None, trainer: None, lan: None, chat: vec![], banter: Default::default(), move_clocks: vec![], training: Default::default(), veil: Default::default(), notes: Default::default(), teaching: None, adaptive: HashMap::new() }
     }
 }
 
@@ -122,7 +126,7 @@ struct LastGame {
 }
 
 /// Remember the session game while it is a normal game in progress.
-fn persist_last(inner: &Inner, s: &Session) {
+pub(crate) fn persist_last(inner: &Inner, s: &Session) {
     let db = lock(&inner.db);
     let g = &s.game;
     // LAN games cannot be continued alone.
@@ -306,7 +310,7 @@ impl Inner {
         Ok(Arc::new(Rules::compile(&shuffled, &cat.pieces)?))
     }
 
-    fn saved_engines(&self) -> Vec<EngineSpec> {
+    pub(crate) fn saved_engines(&self) -> Vec<EngineSpec> {
         let db = lock(&self.db);
         db.get("engines").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| vec![default_engine()])
     }
@@ -446,6 +450,8 @@ pub struct GameView {
     duck_due: bool,
     /// Your annotations by ply (comments, symbols, arrows, circles).
     notes: crate::core::annot::Notes,
+    /// Teaching: the team whose move you are correcting (None = not teaching).
+    pub(crate) teaching: Option<u8>,
 }
 
 #[derive(Clone, Serialize)]
@@ -458,6 +464,13 @@ pub struct HandView {
 pub(crate) fn game_view(s: &Session) -> GameView {
     let mut v = view_of(&s.game, &s.seats, s.god_lock, s.gen, s.clock.as_ref());
     v.notes = s.notes.clone();
+    v.teaching = s.teaching;
+    // Adaptive engines show the level they are playing at right now.
+    for (i, elo) in &s.adaptive {
+        if let Some(e) = v.seats.get_mut(*i).and_then(|x| x.engine.as_mut()) {
+            e.elo = Some(*elo);
+        }
+    }
     apply_fog(s, &mut v);
     apply_rule_fog(s, &mut v);
     // Visibility is decided here, not in the UI: blindfold hides every piece,
@@ -555,10 +568,11 @@ pub(crate) fn view_of(g: &Game, seats: &[Seat], god_lock: bool, gen: u64, clock:
         duck: (pos.duck != NO_SQ).then_some(pos.duck),
         duck_due: pos.duck_due,
         notes: Default::default(),
+        teaching: None,
     }
 }
 
-fn seat_label(seat: &Seat) -> String {
+pub(crate) fn seat_label(seat: &Seat) -> String {
     if let Some(name) = &seat.remote {
         return format!("{} (LAN)", name);
     }
@@ -596,6 +610,8 @@ pub(crate) fn maybe_record(inner: &Inner, s: &mut Session) {
     if let Err(e) = db.record_game(&rec) {
         eprintln!("could not record game: {}", e);
     }
+    drop(db);
+    crate::coach::remember_rival(inner, s);
 }
 
 fn validate_seats(r: &Rules, seats: &[Seat]) -> Result<(), String> {
@@ -1215,7 +1231,7 @@ pub(crate) fn validate_tc(tc: &TimeControl) -> Result<(), String> {
 
 /// A game against a person on the LAN, or a fog-of-war game, is in progress:
 /// no engine help (it would show what the fog hides).
-fn lan_live(s: &Session) -> bool {
+pub(crate) fn lan_live(s: &Session) -> bool {
     (s.lan.is_some() || s.game.rules.board.fog) && s.game.outcome() == Outcome::Ongoing
 }
 
@@ -1422,6 +1438,21 @@ pub struct EngineMoveResult {
     applied: bool,
     /// Roundtable banter about this move (empty unless banter is on).
     banter: Vec<crate::roundtable::Line>,
+    /// Why the engine played it (facts about the position).
+    why: Vec<crate::engines::explain::Reason>,
+}
+
+/// Reasons for an engine's move, with its expected reply from its own line.
+fn why_of(input: &SearchInput, d: &Decision) -> Vec<crate::engines::explain::Reason> {
+    let r = &input.rules;
+    let Some(mv) = r.parse_uci(&input.pos, &d.uci) else { return vec![] };
+    let mut after = input.pos;
+    r.apply(&mut after, mv, None);
+    let reply = d.pv.get(1).and_then(|u| {
+        let l = r.legal_moves(&after);
+        l.iter().copied().find(|&m| r.uci(m) == *u).map(|m| san(r, &after, m, &l))
+    });
+    crate::engines::explain::explain(r, &input.pos, mv, reply.as_deref())
 }
 
 /// A move from the default opening book (named main lines), one line at random.
@@ -1504,11 +1535,17 @@ pub async fn engine_move(state: State<'_, AppState>) -> Res<EngineMoveResult> {
                 return Err("game is over".to_string());
             }
             let side = s.game.current().side as usize;
+            if s.teaching.is_some() {
+                return Err("waiting for your correction (teaching)".to_string());
+            }
             let seat = s.seats.get(side).ok_or("no seat")?;
             if seat.human {
                 return Err("it is a human's turn".to_string());
             }
             let mut spec = seat.engine.clone().ok_or("no engine")?;
+            if spec.adaptive {
+                spec.elo = Some(s.adaptive.get(&side).copied().unwrap_or(spec.elo.unwrap_or(1200)));
+            }
             let ply = s.game.cursor;
             if let Some(c) = s.clock.as_mut() {
                 // Engines respect the clock: think within a budget that cannot overrun it.
@@ -1519,8 +1556,11 @@ pub async fn engine_move(state: State<'_, AppState>) -> Res<EngineMoveResult> {
         };
         let stop = Arc::new(AtomicBool::new(false));
         *lock(&inner.play_stop) = stop.clone();
-        let decision = match (spec.use_book, book_pick(&inner, &input)) {
-            (true, Some(d)) => d,
+        // Your corrections first, then your double's own moves, then the opening book.
+        let personal = crate::coach::lesson_pick(&inner, &spec, &input).or_else(|| if spec.imitate { crate::coach::mirror_pick(&inner, &input) } else { None });
+        let decision = match (personal, spec.use_book, book_pick(&inner, &input)) {
+            (Some(d), _, _) => d,
+            (None, true, Some(d)) => d,
             _ => {
                 let mut host = lock(&inner.play_host);
                 host.brain = brain_sink(&side.to_string());
@@ -1531,11 +1571,11 @@ pub async fn engine_move(state: State<'_, AppState>) -> Res<EngineMoveResult> {
         };
         let mut s = lock(&inner.session);
         if s.gen != gen0 {
-            return Ok(EngineMoveResult { view: game_view(&s), decision: Some(decision), applied: false, banter: vec![] });
+            return Ok(EngineMoveResult { view: game_view(&s), decision: Some(decision), applied: false, banter: vec![], why: vec![] });
         }
         settle_clock(&inner, &mut s);
         if s.game.outcome() != Outcome::Ongoing {
-            return Ok(EngineMoveResult { view: game_view(&s), decision: Some(decision), applied: false, banter: vec![] });
+            return Ok(EngineMoveResult { view: game_view(&s), decision: Some(decision), applied: false, banter: vec![], why: vec![] });
         }
         if decision.resign {
             s.game.resign(side as u8);
@@ -1545,13 +1585,18 @@ pub async fn engine_move(state: State<'_, AppState>) -> Res<EngineMoveResult> {
         } else {
             s.game.play_uci(&decision.uci)?;
             clock_after_move(&mut s, side);
+            if spec.adaptive && decision.depth > 0 {
+                let now = spec.elo.unwrap_or(1200);
+                s.adaptive.insert(side, crate::engines::adapt_elo(now, decision.best_score));
+            }
         }
         s.recorded = false;
         maybe_record(&inner, &mut s);
         endgame_done(&inner, &mut s);
         persist_last(&inner, &s);
         let banter = if decision.resign { vec![] } else { banter_lines(&inner, &mut s, side, &decision) };
-        Ok(EngineMoveResult { view: game_view(&s), decision: Some(decision), applied: true, banter })
+        let why = why_of(&input, &decision);
+        Ok(EngineMoveResult { view: game_view(&s), decision: Some(decision), applied: true, banter, why })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1648,10 +1693,12 @@ pub struct AnalysisView {
     nodes: u64,
     millis: u64,
     engine: String,
+    /// Why the best move: facts about the position (captures, threats, ...).
+    why: Vec<crate::engines::explain::Reason>,
 }
 
 #[tauri::command]
-pub async fn analyze(state: State<'_, AppState>, engine_id: Option<String>, move_time_ms: u64) -> Res<AnalysisView> {
+pub async fn analyze(state: State<'_, AppState>, engine_id: Option<String>, move_time_ms: u64, power: Option<u32>, style: Option<styles::Style>) -> Res<AnalysisView> {
     let inner = state.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let input = {
@@ -1672,8 +1719,19 @@ pub async fn analyze(state: State<'_, AppState>, engine_id: Option<String>, move
             spec = default_engine();
         }
         spec.move_time_ms = move_time_ms.clamp(100, 30_000);
-        spec.depth = None;
+        // Power: None = full strength (the default). A level caps how deep and how
+        // many positions the analysis looks at, like an engine at that ELO, but
+        // without its deliberate mistakes: the arrows show what it would find.
+        let cap = power.map(|e| crate::engines::strength_for_elo(Some(e)));
+        spec.depth = cap.map(|c| c.depth);
+        spec.nodes = cap.map(|c| c.nodes);
         spec.elo = None;
+        // Style: None / Default = neutral evaluation (the default).
+        let styled = style.filter(|s| *s != styles::Style::Default);
+        if let Some(st) = styled {
+            spec.style = st;
+            spec.params = None;
+        }
         // Cancel the previous analysis, then take the host.
         let stop = Arc::new(AtomicBool::new(false));
         {
@@ -1684,7 +1742,7 @@ pub async fn analyze(state: State<'_, AppState>, engine_id: Option<String>, move
         let d = {
             let mut host = lock(&inner.ana_host);
             host.brain = brain_sink("analysis");
-            let d = host.think(&spec, &input, true, Some(stop));
+            let d = if styled.is_some() { host.think_in_style(&spec, &input, Some(stop)) } else { host.think(&spec, &input, true, Some(stop)) };
             host.brain = None;
             d?
         };
@@ -1700,6 +1758,7 @@ pub async fn analyze(state: State<'_, AppState>, engine_id: Option<String>, move
             r.apply(&mut p, mv, None);
         }
         let side = input.pos.side;
+        let why = find(&d.uci).map(|mv| crate::engines::explain::explain(&r, &input.pos, mv, pv.get(1).map(|m: &AnaMove| m.san.as_str()))).unwrap_or_default();
         Ok(AnalysisView {
             hash: format!("{:016x}", input.pos.hash),
             side,
@@ -1712,6 +1771,7 @@ pub async fn analyze(state: State<'_, AppState>, engine_id: Option<String>, move
             nodes: d.nodes,
             millis: d.millis,
             engine: d.engine,
+            why,
         })
     })
     .await
@@ -1810,7 +1870,11 @@ pub fn stored_game_pgn(state: State<'_, AppState>, id: i64) -> Option<String> {
 
 #[tauri::command]
 pub fn tournament_start(app: tauri::AppHandle, state: State<'_, AppState>, config: TournamentConfig) -> Res<TournamentState> {
-    let inner = state.0.clone();
+    start_tournament(app, state.0.clone(), config)
+}
+
+/// Start a tournament on a background thread (the command and the nightly run).
+pub(crate) fn start_tournament(app: tauri::AppHandle, inner: Arc<Inner>, config: TournamentConfig) -> Res<TournamentState> {
     if lock(&inner.tourney).running {
         return Err("a tournament is already running".into());
     }
@@ -3202,7 +3266,7 @@ pub fn rep_delete(state: State<'_, AppState>, side: u8, uci: String) -> Res<RepV
 const PROFILE_MS: u64 = 250;
 
 /// Your rated games: standard chess, you against an engine with an ELO setting.
-fn rated_games(db: &Db) -> (Vec<crate::profile::RatedGame>, usize) {
+pub(crate) fn rated_games(db: &Db) -> (Vec<crate::profile::RatedGame>, usize) {
     let mut out = Vec::new();
     let mut unrated = 0;
     for g in db.human_games() {
@@ -3228,7 +3292,7 @@ pub fn profile_rating(state: State<'_, AppState>) -> crate::profile::MyRating {
 }
 
 /// Your standard games (one Human seat) as replayed games, with your team and clocks.
-fn my_games(inner: &Inner) -> Res<Vec<(i64, Game, u8, Option<Vec<Option<i64>>>)>> {
+pub(crate) fn my_games(inner: &Inner) -> Res<Vec<(i64, Game, u8, Option<Vec<Option<i64>>>)>> {
     let rules = inner.rules_for("standard")?;
     let rows = lock(&inner.db).human_games();
     Ok(rows

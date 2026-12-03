@@ -17,6 +17,9 @@
       "allow": [
         {
           "url": "https://github.com/*"
+        },
+        {
+          "url": "https://stockfishchess.org/*"
         }
       ]
     },

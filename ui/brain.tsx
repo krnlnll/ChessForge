@@ -2,7 +2,7 @@
 // the engine explored (moves from the position on the board), links are the moves,
 // size = how often the search came back to it, colour = its latest score for the
 // side that played it; the best line glows. The core samples and caps the tree.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { Network } from "lucide-react";
 import { api, type GameView } from "./api";
@@ -45,6 +45,50 @@ function layout(nodes: BrainNode[]): Map<number, [number, number]> {
   return pos;
 }
 
+/** 3D layout: angle around from the leaf share (as in 2D), height fanned out
+ * around the parent's, distance from the root = depth. Returns [x, y, z]. */
+export function layout3d(nodes: BrainNode[]): Map<number, [number, number, number]> {
+  const kids = new Map<number, number[]>();
+  for (const n of nodes) if (n.parent !== null) kids.set(n.parent, [...(kids.get(n.parent) ?? []), n.id]);
+  const leaves = new Map<number, number>();
+  const count = (id: number): number => {
+    const k = kids.get(id) ?? [];
+    const v = k.length ? k.reduce((a, c) => a + count(c), 0) : 1;
+    leaves.set(id, v);
+    return v;
+  };
+  count(0);
+  const maxPly = Math.max(1, ...nodes.map((n) => n.ply));
+  const ring = (C - 24) / maxPly;
+  const pos = new Map<number, [number, number, number]>([[0, [0, 0, 0]]]);
+  const place = (id: number, a0: number, a1: number, el: number, ply: number) => {
+    const k = kids.get(id) ?? [];
+    let a = a0;
+    k.forEach((c, i) => {
+      const span = ((a1 - a0) * (leaves.get(c) ?? 1)) / (leaves.get(id) ?? 1);
+      const az = a + span / 2;
+      const e = Math.max(-1.3, Math.min(1.3, el + (k.length > 1 ? (i / (k.length - 1) - 0.5) : 0) * (ply === 0 ? 0.6 : 0.9 / (ply + 1))));
+      const r = ring * (ply + 1);
+      pos.set(c, [r * Math.cos(e) * Math.cos(az), r * Math.sin(e), r * Math.cos(e) * Math.sin(az)]);
+      place(c, a, a + span, e, ply + 1);
+      a += span;
+    });
+  };
+  place(0, 0, Math.PI * 2, 0, 0);
+  return pos;
+}
+
+/** Rotate (yaw around the vertical axis, then pitch) and project with perspective: [sx, sy, depth, scale]. */
+export function project([x, y, z]: [number, number, number], yaw: number, pitch: number): [number, number, number, number] {
+  const x1 = x * Math.cos(yaw) + z * Math.sin(yaw);
+  const z1 = -x * Math.sin(yaw) + z * Math.cos(yaw);
+  const y2 = y * Math.cos(pitch) - z1 * Math.sin(pitch);
+  const z2 = y * Math.sin(pitch) + z1 * Math.cos(pitch);
+  const d = SIZE * 1.4;
+  const f = d / (d + z2);
+  return [C + x1 * f, C + y2 * f, z2, f];
+}
+
 /** Score for the side that played the move → mix between "bad" and "good" through a neutral grey. */
 function tone(score: number): string {
   const x = Math.tanh(score / 300);
@@ -56,6 +100,22 @@ export function BrainCard({ view }: { view: GameView }) {
   const [watch, setWatch] = useState("off");
   const [cap, setCap] = useState(300);
   const [snap, setSnap] = useState<BrainSnapshot | null>(null);
+  const [mode3d, setMode3d] = useState(false);
+  const [rot, setRot] = useState<[number, number]>([0.6, -0.35]);
+  const drag = useRef<{ x: number; y: number; r: [number, number] } | null>(null);
+  // Slow turn while the engine thinks (not with reduced motion, not while dragging).
+  useEffect(() => {
+    if (!mode3d || !snap || snap.done || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    let raf = 0;
+    let last = performance.now();
+    const step = (now: number) => {
+      if (!drag.current) setRot(([y, p]) => [y + (now - last) * 0.00025, p]);
+      last = now;
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [mode3d, snap?.done, snap === null]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const un = listen<BrainSnapshot>("brain", (e) => setSnap(e.payload));
     return () => { un.then((f) => f()); };
@@ -66,6 +126,7 @@ export function BrainCard({ view }: { view: GameView }) {
   // Leaving the screen stops the recording.
   useEffect(() => () => { api.brainSet("off", 300).catch(() => undefined); }, []);
   const pos = useMemo(() => (snap ? layout(snap.nodes) : new Map<number, [number, number]>()), [snap]);
+  const pos3 = useMemo(() => (snap && mode3d ? layout3d(snap.nodes) : null), [snap, mode3d]);
   const targets: [string, string][] = [["off", t("brain.off")]];
   view.seats.forEach((s, i) => { if (!s.human && !s.remote) targets.push([String(i), t("brain.seat", { team: teamName(view.teams[i]?.name ?? "") })]); });
   targets.push(["analysis", t("brain.analysis")]);
@@ -83,7 +144,55 @@ export function BrainCard({ view }: { view: GameView }) {
         {targets.map(([k, label]) => <button key={k} className="chip" role="radio" aria-checked={watch === k} onClick={() => { setWatch(k); setSnap(null); }}>{label}</button>)}
       </div>
       {watch !== "off" && <Slider label={t("brain.cap")} min={50} max={800} step={50} value={cap} onChange={setCap} />}
-      {watch !== "off" && (snap ? (
+      {watch !== "off" && (
+        <div className="chips" role="radiogroup" aria-label={t("brain.view")}>
+          <button className="chip" role="radio" aria-checked={!mode3d} onClick={() => setMode3d(false)}>2D</button>
+          <button className="chip" role="radio" aria-checked={mode3d} onClick={() => setMode3d(true)}>3D</button>
+        </div>
+      )}
+      {watch !== "off" && snap && pos3 && (() => {
+        const pr = new Map<number, [number, number, number, number]>();
+        pos3.forEach((p, id) => pr.set(id, project(p, rot[0], rot[1])));
+        const order = [...snap.nodes].sort((a, b) => (pr.get(b.id)?.[2] ?? 0) - (pr.get(a.id)?.[2] ?? 0));
+        const fade = (z: number) => Math.max(0.25, Math.min(1, 0.75 - z / SIZE));
+        return (
+          <>
+            <svg className={`brain brain3d${snap.done ? "" : " live"}`} viewBox={`0 0 ${SIZE} ${SIZE}`} role="img" tabIndex={0}
+              aria-label={`${t("brain.aria", { n: snap.nodes.length, line: snap.nodes.filter((n) => n.pv && n.ply > 0).map((n) => n.san).join(" ") })} ${t("brain.rotate")}`}
+              onPointerDown={(e) => { (e.target as Element).setPointerCapture?.(e.pointerId); drag.current = { x: e.clientX, y: e.clientY, r: rot }; }}
+              onPointerMove={(e) => { const d = drag.current; if (d) setRot([d.r[0] + (e.clientX - d.x) * 0.01, Math.max(-1.4, Math.min(1.4, d.r[1] + (e.clientY - d.y) * 0.01))]); }}
+              onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}
+              onKeyDown={(e) => {
+                const k: Record<string, [number, number]> = { ArrowLeft: [-0.15, 0], ArrowRight: [0.15, 0], ArrowUp: [0, -0.15], ArrowDown: [0, 0.15] };
+                const d = k[e.key];
+                if (d) { e.preventDefault(); setRot(([y, p]) => [y + d[0], Math.max(-1.4, Math.min(1.4, p + d[1]))]); }
+              }}>
+              {snap.nodes.map((n) => {
+                if (n.parent === null) return null;
+                const a = pr.get(n.parent), b = pr.get(n.id);
+                if (!a || !b) return null;
+                return <line key={`e${n.id}`} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} className={n.pv ? "brain-edge pv" : "brain-edge"} style={{ opacity: fade(b[2]) }} />;
+              })}
+              {order.map((n) => {
+                const p = pr.get(n.id);
+                if (!p) return null;
+                const r = radius(n) * p[3];
+                return (
+                  <g key={`n${n.id}`} className={`brain-node${n.pv ? " pv" : ""}`} style={{ transform: `translate(${p[0]}px, ${p[1]}px)`, opacity: fade(p[2]) }}>
+                    <circle r={r} style={{ fill: n.ply === 0 ? "var(--text)" : tone(n.score) }} />
+                    {n.pv && n.ply > 0 && <text y={-r - 3} textAnchor="middle">{n.san}</text>}
+                    <title>{n.ply === 0 ? t("brain.root") : t("brain.node", { san: n.san, score: (n.score / 100).toFixed(2), visits: n.visits, ply: n.ply })}</title>
+                  </g>
+                );
+              })}
+            </svg>
+            <p className="hint small">{t("brain.stats", { engine: snap.engine, depth: snap.depth, searched: snap.nodesSearched.toLocaleString(), drawn: snap.nodes.length, cap: snap.cap })}{snap.capped ? ` ${t("brain.capped")}` : ""}</p>
+            <p className="hint small">{t("brain.legend")} {t("brain.rotate")}</p>
+          </>
+        );
+      })()}
+      {watch !== "off" && mode3d && !snap && <p className="hint">{t("brain.waiting")}</p>}
+      {watch !== "off" && !mode3d && (snap ? (
         <>
           <svg className={`brain${snap.done ? "" : " live"}`} viewBox={`0 0 ${SIZE} ${SIZE}`} role="img"
             aria-label={t("brain.aria", { n: snap.nodes.length, line: snap.nodes.filter((n) => n.pv && n.ply > 0).map((n) => n.san).join(" ") })}>

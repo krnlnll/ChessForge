@@ -1,12 +1,18 @@
 import { useEffect, useState } from "react";
 import { Bot, ChevronLeft, ChevronRight, Copy, Film, Flag, ImageDown, LayoutGrid, Lightbulb, Pause, Play, RotateCw, SkipBack, SkipForward, Sparkles, User } from "lucide-react";
-import { newSpec, scoreText, TIERS, type AnalysisView, type BoardView, type CatalogView, type Decision, type EngineSpec, type GameView, type MoveClass, type Seat, type Style, type TimeControl } from "./api";
+import { newSpec, scoreText, TIERS, type AnalysisView, type BoardView, type CatalogView, type Decision, type EngineSpec, type GameView, type MoveClass, type Reason, type Seat, type Style, type TimeControl } from "./api";
 import { ClassBadge } from "./review";
 import { TimeControlPicker } from "./clock";
 import type { Prefs } from "./App";
 import { boardDesc, boardName, engineDesc, engineName, styleDesc, styleLabel, t, teamName } from "./i18n";
 import { Pick, Slider, Toggle } from "./ui";
 import { tourSignal } from "./Tutorial";
+import { reasonsText } from "./why";
+
+/** Analysis power levels: an ELO cap for the search (null = full strength). */
+const POWERS: (number | null)[] = [null, 2200, 1800, 1400, 1000, 600];
+/** Styles that change how a position is judged (pickers like "human" do not apply to analysis). */
+const ANALYSIS_STYLES = ["default", "aggressive", "defensive", "positional", "romantic", "magnus", "fischer", "kasparov", "capablanca"];
 
 const secs = (ms: number, digits = 1) => t("unit.seconds", { v: (ms / 1000).toFixed(digits) });
 
@@ -50,10 +56,14 @@ export function GameCard(p: {
 
 // ---------------- analysis ----------------
 
-export function AnalysisCard({ catalog, view, analysis, analyzing, prefs, setPrefs, chat, decision, onAnalyze }: {
+export function AnalysisCard({ catalog, view, analysis, analyzing, prefs, setPrefs, chat, decision, decisionWhy, onAnalyze, onTeach, onTeachCancel }: {
   catalog: CatalogView; view: GameView; analysis: AnalysisView | null; analyzing: boolean; prefs: Prefs;
-  setPrefs: (p: Partial<Prefs>) => void; chat: string[]; decision: Decision | null; onAnalyze: () => void;
+  setPrefs: (p: Partial<Prefs>) => void; chat: string[]; decision: Decision | null; decisionWhy: Reason[]; onAnalyze: () => void;
+  /** Take back the engine's last move to show it a better one (undefined = not available here). */
+  onTeach?: () => void; onTeachCancel: () => void;
 }) {
+  const lastByEngine = view.history.length > 0 && view.cursor === view.history.length && (() => { const s = view.seats[view.history[view.history.length - 1].team]; return !!s && !s.human && !s.remote; })();
+  const uciAnalysis = !!prefs.analysisEngine && [...catalog.engines, ...catalog.presets].find((e) => e.id === prefs.analysisEngine)?.backend.type === "uci";
   const engines = [...catalog.engines, ...catalog.presets].filter((e) => view.standard || e.backend.type === "internal");
   const best = analysis?.ranked[0];
   const worst = analysis && analysis.ranked.length > 1 ? analysis.ranked[analysis.ranked.length - 1] : null;
@@ -71,9 +81,24 @@ export function AnalysisCard({ catalog, view, analysis, analyzing, prefs, setPre
       <div className="chips" aria-label={t("ana.show")}>
         {chip("live", t("ana.live"))}{chip("showBest", t("ana.best"))}{chip("showWorst", t("ana.worst"))}{chip("showPv", t("ana.prediction"))}{chip("trail", t("ana.previous"))}
       </div>
+      <div className="row ana-power">
+        <label className="grow">{t("ana.power")}
+          <select value={prefs.analysisPower ?? ""} onChange={(e) => setPrefs({ analysisPower: e.target.value ? Number(e.target.value) : null })}>
+            {POWERS.map((p) => <option key={p ?? "max"} value={p ?? ""}>{p === null ? t("ana.powerMax") : t("ana.powerElo", { elo: p })}</option>)}
+          </select>
+        </label>
+        <label className="grow">{t("ana.style")}
+          <select value={prefs.analysisStyle} onChange={(e) => setPrefs({ analysisStyle: e.target.value })}>
+            {ANALYSIS_STYLES.map((id) => { const st = catalog.styles.find((x) => x.id === id); return st ? <option key={id} value={id}>{id === "default" ? t("ana.styleNeutral") : styleLabel(st.id, st.label)}</option> : null; })}
+          </select>
+        </label>
+        <span className="hint" tabIndex={0} data-tip={t("ana.powerHint")}>ⓘ</span>
+      </div>
+      {uciAnalysis && prefs.analysisStyle !== "default" && <p className="hint small">{t("ana.styleUci")}</p>}
       {analysis && best ? (
         <div className="stack tight">
           <div className="ana-line"><span className="tag good">{t("ana.best")}</span> <b>{best.san}</b> <span className="eval-num">{scoreText(best.score, analysis.mate)}</span></div>
+          {analysis.why.length > 0 && <p className="small ana-why"><b>{t("ana.why")}</b> {reasonsText(analysis.why)}</p>}
           {worst && <div className="ana-line"><span className="tag bad">{t("ana.worst")}</span> <b>{worst.san}</b> <span className="eval-num">{scoreText(worst.score, false)}</span></div>}
           <div className="ana-line pv"><span className="tag info">{t("ana.line")}</span> <span>{analysis.pv.map((m) => m.san).join(" ")}</span></div>
           <p className="hint">{t("ana.stats", { engine: analysis.engine, depth: analysis.depth, nodes: analysis.nodes.toLocaleString(), ms: analysis.millis })}</p>
@@ -91,14 +116,26 @@ export function AnalysisCard({ catalog, view, analysis, analyzing, prefs, setPre
             </select>
           </label>
           <Slider label={t("ana.time")} min={200} max={5000} step={100} value={prefs.analysisMs} onChange={(v) => setPrefs({ analysisMs: v })} format={(v) => secs(v)} />
-          <div className="chips" aria-label={t("ana.markWith")}>{chip("arrows", t("ana.arrows"))}{chip("blocks", t("ana.squares"))}{chip("chat", t("ana.chat"))}</div>
+          <div className="chips" aria-label={t("ana.markWith")}>{chip("arrows", t("ana.arrows"))}{chip("blocks", t("ana.squares"))}{chip("chat", t("ana.chat"))}{chip("commentator", t("ana.commentator"))}</div>
+          {prefs.commentator && <p className="hint small">{t("ana.commentatorHint")}</p>}
         </div>
       </details>
+      {decision && decisionWhy.length > 0 && lastByEngine && view.teaching == null && (
+        <p className="small ana-why"><b>{t("ana.engineWhy", { san: view.history[view.history.length - 1].san })}</b> {reasonsText(decisionWhy)}</p>
+      )}
       {decision && decision.ranked.length > 0 && (
         <details className="small">
           <summary className="dim">{t("ana.lastEngine", { uci: decision.uci, engine: decision.engine })}</summary>
           <p className="dim">{decision.ranked.map((m) => `${m.uci} ${scoreText(m.score, false)}`).join(" · ")}</p>
         </details>
+      )}
+      {view.teaching != null ? (
+        <div className="notice row" role="status">
+          <span className="grow">{t("lesson.waiting", { team: teamName(view.teams[view.teaching]?.name ?? "") })}</span>
+          <button className="btn small" onClick={onTeachCancel}>{t("lesson.cancel")}</button>
+        </div>
+      ) : onTeach && lastByEngine && view.outcome.type === "ongoing" && !view.clock && (
+        <button className="btn small" onClick={onTeach} data-tip={t("lesson.tip")}>{t("lesson.teach")}</button>
       )}
       {prefs.chat && chat.length > 0 && (
         <div className="chat" aria-live="polite">{chat.map((l, i) => <p key={i}>{l}</p>)}</div>
@@ -246,6 +283,8 @@ function SeatEditor({ catalog, seat, team, color, standard, humansOnly, index, o
           {e.style === "endgame" && <Toggle label={t("seat.mayResign", { score: scoreText(e.resignBelowCp, false) })} checked={e.resign} onChange={(v) => set({ resign: v })} />}
           <Toggle label={t("seat.limitElo")} checked={e.elo != null} onChange={(v) => set({ elo: v ? 1500 : null })} />
           {e.elo != null && <Slider label={t("seat.elo")} min={400} max={3000} step={50} value={e.elo} onChange={(v) => set({ elo: v })} />}
+          <Toggle label={t("seat.adaptive")} checked={!!e.adaptive} onChange={(v) => set({ adaptive: v, elo: v ? e.elo ?? 1200 : e.elo })} />
+          {e.adaptive && <p className="hint">{t("seat.adaptiveHint")}</p>}
           <Slider label={t("seat.timePerMove")} min={50} max={10000} step={50} value={e.moveTimeMs} onChange={(v) => set({ moveTimeMs: v })} format={(v) => secs(v, 2)} />
           <Slider label={t("seat.maxDepth")} min={0} max={30} value={e.depth ?? 0} onChange={(v) => set({ depth: v || null })} format={(v) => (v ? String(v) : t("seat.auto"))} />
           <Toggle label={t("seat.useBook")} checked={e.useBook} onChange={(v) => set({ useBook: v })} />

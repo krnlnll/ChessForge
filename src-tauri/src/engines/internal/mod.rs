@@ -5,6 +5,7 @@
 pub mod eval;
 
 pub mod brain;
+pub mod net;
 use crate::core::descriptor::RoyalRule;
 use crate::core::rules::*;
 use eval::{evaluate, EvalParams, EvalTables};
@@ -78,6 +79,9 @@ pub struct InternalEngine {
     move_bufs: Vec<Vec<Move>>,
     /// Brain map recorder (None = nobody watching: no extra work).
     pub brain: Option<brain::Tracer>,
+    /// Forge Net blended into the evaluation (plain chess only), with its kind map.
+    net: Option<(Arc<net::Net>, Vec<u8>)>,
+    feats: std::cell::RefCell<Vec<u16>>,
 }
 
 impl InternalEngine {
@@ -102,6 +106,8 @@ impl InternalEngine {
             stop: None,
             move_bufs: (0..MAX_PLY + 1).map(|_| Vec::with_capacity(96)).collect(),
             brain: None,
+            net: None,
+            feats: std::cell::RefCell::new(Vec::with_capacity(32)),
             rules,
         }
     }
@@ -119,9 +125,21 @@ impl InternalEngine {
         self.history.iter_mut().for_each(|h| *h = 0);
     }
 
+    /// Use a trained Forge Net (None = classical evaluation only). Ignored on
+    /// boards other than plain 8x8 chess.
+    pub fn set_net(&mut self, n: Option<Arc<net::Net>>) {
+        self.net = n.and_then(|n| net::kind_map(&self.rules).map(|m| (n, m)));
+    }
+
     /// Static eval for the side to move.
     pub fn static_eval(&self, pos: &Position) -> i32 {
         let mut v = evaluate(&self.rules, &self.tables, &self.params, pos, pos.side as usize);
+        if let Some((n, map)) = &self.net {
+            let mut f = self.feats.borrow_mut();
+            net::features(map, pos, &mut f);
+            // Half classical, half network.
+            v = (v + n.eval_cp(&f)) / 2;
+        }
         if self.noise > 0 {
             let h = (pos.hash ^ self.seed).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40;
             v += (h % (2 * self.noise as u64 + 1)) as i32 - self.noise;

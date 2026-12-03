@@ -99,6 +99,28 @@ pub fn rephrase_with(addr: SocketAddr, path: &str, model: &str, line: &Line, lan
     Ok(text)
 }
 
+/// Say `facts` as a short commentator line through the local model, if one is
+/// configured. Some(text) only when it kept every string in `keep`.
+pub fn commentate(inner: &Inner, facts: &str, keep: &[String], lang: &str) -> Option<String> {
+    let (url, model) = {
+        let db = lock(&inner.db);
+        (db.get("llmEndpoint").unwrap_or_default(), db.get("llmModel").unwrap_or_default())
+    };
+    let (addr, path) = check_endpoint(&url).ok()?;
+    let model = if model.trim().is_empty() { "llama3.2".to_string() } else { model };
+    let prompt = format!(
+        "You are a lively chess commentator. Say this in {}, in at most 35 words, as one or two sentences. Keep {} exactly as written. Facts: \"{}\". Reply with the commentary only.",
+        language(lang),
+        keep.iter().map(|k| format!("\"{}\"", k)).collect::<Vec<_>>().join(" and "),
+        facts
+    );
+    let body = serde_json::json!({ "model": model, "prompt": prompt, "stream": false }).to_string();
+    let v: serde_json::Value = serde_json::from_str(&post(addr, &path, &body).ok()?).ok()?;
+    let text = v["response"].as_str().or_else(|| v["choices"][0]["text"].as_str()).or_else(|| v["choices"][0]["message"]["content"].as_str())?;
+    let text: String = text.trim().trim_matches('"').chars().take(300).collect();
+    (!text.is_empty() && keep.iter().all(|k| text.contains(k.as_str()))).then_some(text)
+}
+
 /// Rephrase lines when a local model is configured; otherwise (or on any
 /// failure) return them unchanged.
 pub fn maybe_rephrase(inner: &Inner, mut lines: Vec<Line>, lang: &str) -> Vec<Line> {

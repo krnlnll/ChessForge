@@ -1,5 +1,6 @@
 //! Engines: the original internal engine, the style layer, the UCI adapter, and
 //! a host that turns an `EngineSpec` (backend + style + strength) into a move.
+pub mod explain;
 pub mod internal;
 pub mod styles;
 pub mod uci;
@@ -64,6 +65,18 @@ pub struct EngineSpec {
     /// One line shown under the name (presets).
     #[serde(default)]
     pub description: Option<String>,
+    /// Evaluation weights that replace the style's (your double, built from your games).
+    #[serde(default)]
+    pub params: Option<internal::eval::EvalParams>,
+    /// Your double: plays the moves you played in the same positions, when it knows them.
+    #[serde(default)]
+    pub imitate: bool,
+    /// Adaptive difficulty: its ELO moves during a game with how the game goes.
+    #[serde(default)]
+    pub adaptive: bool,
+    /// Blend the trained Forge Net into the internal engine's evaluation.
+    #[serde(default)]
+    pub net: bool,
 }
 
 /// The ladder from weakest to strongest (presets carry one of these in `tier`).
@@ -94,6 +107,21 @@ pub fn strength_for_elo(elo: Option<u32>) -> Strength {
             }
         }
     }
+}
+
+/// Adaptive difficulty: the next ELO for an engine after a move it scored
+/// `engine_score` (its own view, centipawns). Winning easily -> it eases off;
+/// losing -> it tries harder. It follows the game, not your rating. 400..2600.
+pub fn adapt_elo(elo: u32, engine_score: i32) -> u32 {
+    let e = elo as i32;
+    let n = match engine_score {
+        s if s > 300 => e - 60,
+        s if s > 150 => e - 25,
+        s if s < -300 => e + 80,
+        s if s < -100 => e + 35,
+        _ => e,
+    };
+    n.clamp(400, 2600) as u32
 }
 
 /// What an engine is asked to look at.
@@ -218,7 +246,8 @@ impl EngineHost {
                 let neutral = analyze && !self.keep_style;
                 let tracer = self.brain.clone().map(|(sink, cap)| internal::brain::Tracer::new(r.clone(), input.pos, sink, spec.name.clone(), cap));
                 let eng = self.internal_for(&key, &r);
-                eng.params = if neutral { Default::default() } else { styles::eval_params(spec.style) };
+                eng.params = if neutral { Default::default() } else { spec.params.unwrap_or_else(|| styles::eval_params(spec.style)) };
+                eng.set_net(if spec.net { internal::net::current() } else { None });
                 eng.noise = st.noise;
                 eng.set_seed(seed);
                 let limits = Limits { max_depth: depth, max_nodes: nodes, move_time_ms: spec.move_time_ms };
@@ -344,6 +373,21 @@ mod tests {
 
     fn input(g: &Game) -> SearchInput {
         SearchInput { rules: g.rules.clone(), pos: *g.current(), history: g.history_hashes(), start_fen: None, moves: g.moves.iter().map(|m| m.uci.clone()).collect() }
+    }
+
+    #[test]
+    fn adaptive_engines_ease_off_when_winning_and_push_when_losing() {
+        assert_eq!(adapt_elo(1500, 0), 1500);
+        assert_eq!(adapt_elo(1500, 500), 1440);
+        assert_eq!(adapt_elo(1500, -500), 1580);
+        assert_eq!(adapt_elo(420, 900), 400);
+        assert_eq!(adapt_elo(2590, -900), 2600);
+        // A long one-sided game walks the level down steadily.
+        let mut e = 2000;
+        for _ in 0..10 {
+            e = adapt_elo(e, 400);
+        }
+        assert_eq!(e, 1400);
     }
 
     #[test]

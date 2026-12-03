@@ -2,23 +2,37 @@
 // personalities playing at their ELO with their style; they talk during the
 // game. Campaign progress and unlocks are decided in the core.
 import { useEffect, useState } from "react";
-import { Check, Lock, Swords, Trophy } from "lucide-react";
-import { api, newSpec, type CatalogView, type LevelView, type Persona, type Seat } from "./api";
+import { Check, Copy, Lock, Swords, Trophy } from "lucide-react";
+import { api, newSpec, type CatalogView, type LevelView, type MirrorView, type Persona, type RivalRecord, type Seat } from "./api";
 import { styleLabel, t, teamName } from "./i18n";
 import { Avatar, personaName } from "./roundtable";
 
-export function RivalsPanel({ catalog, onPlay, onCampaign, onError }: {
-  catalog: CatalogView; onPlay: (seats: Seat[]) => void; onCampaign: (id: string) => void; onError: (e: unknown) => void;
+export function RivalsPanel({ catalog, refreshKey, onPlay, onCampaign, onError }: {
+  catalog: CatalogView; refreshKey: string; onPlay: (seats: Seat[]) => void; onCampaign: (id: string) => void; onError: (e: unknown) => void;
 }) {
   const [color, setColor] = useState<"0" | "1" | "random">("0");
   const [levels, setLevels] = useState<LevelView[] | null>(null);
+  const [memory, setMemory] = useState<Record<string, RivalRecord>>({});
+  const [mirror, setMirror] = useState<MirrorView | null>(null);
+  const [building, setBuilding] = useState(false);
   useEffect(() => { api.campaignList().then(setLevels).catch(onError); }, [catalog]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Re-read after every finished game: records and "studied" levels change.
+  useEffect(() => { api.rivalMemory().then(setMemory).catch(onError); api.mirrorGet().then(setMirror).catch(onError); }, [catalog, refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const seatsWith = (bot: Seat): Seat[] => {
+    const me = color === "random" ? (Math.random() < 0.5 ? 0 : 1) : Number(color);
+    return me === 0 ? [{ human: true, engine: null }, bot] : [bot, { human: true, engine: null }];
+  };
+  const playMirror = async () => {
+    try {
+      const spec = await api.mirrorSpec();
+      onPlay(seatsWith({ human: false, engine: { ...spec, name: t("mirror.name") } }));
+    } catch (e) { onError(e); }
+  };
   const rivals = catalog.personalities.filter((p) => p.elo !== null).sort((a, b) => (a.elo ?? 0) - (b.elo ?? 0));
   const play = (p: Persona) => {
-    const me = color === "random" ? (Math.random() < 0.5 ? 0 : 1) : Number(color);
-    const bot: Seat = { human: false, engine: newSpec({ name: personaName(p), style: p.style, elo: p.elo, persona: p.id }) };
-    const seats: Seat[] = me === 0 ? [{ human: true, engine: null }, bot] : [bot, { human: true, engine: null }];
-    onPlay(seats);
+    // A rival you keep beating has studied (+ELO); one that keeps beating you eases off.
+    const elo = Math.max(400, Math.min(2800, (p.elo ?? 1200) + (memory[p.id]?.grudge ?? 0)));
+    onPlay(seatsWith({ human: false, engine: newSpec({ name: personaName(p), style: p.style, elo, persona: p.id }) }));
   };
   const styleName = (id: string) => {
     const st = catalog.styles.find((s) => s.id === id);
@@ -38,11 +52,30 @@ export function RivalsPanel({ catalog, onPlay, onCampaign, onError }: {
         {rivals.map((p) => (
           <li key={p.id}>
             <Avatar p={p} size={34} />
-            <span className="grow"><b>{personaName(p)}</b><br /><span className="hint">{styleName(p.style)} · {p.elo}</span></span>
+            <span className="grow"><b>{personaName(p)}</b><br /><span className="hint">{styleName(p.style)} · {(p.elo ?? 0) + (memory[p.id]?.grudge ?? 0)}</span>
+              {memory[p.id] && <><br /><span className="hint small">{t("rival.record", { w: memory[p.id].wins, d: memory[p.id].draws, l: memory[p.id].losses })}
+                {memory[p.id].grudge > 0 ? ` · ${t("rival.studied", { n: memory[p.id].grudge })}` : memory[p.id].grudge < 0 ? ` · ${t("rival.eased", { n: -memory[p.id].grudge })}` : ""}</span></>}
+            </span>
             <button className="btn small primary" onClick={() => play(p)}>{t("rival.play")}</button>
           </li>
         ))}
       </ul>
+
+      <div className="section-title"><h3><Copy size={16} /> {t("mirror.title")}</h3></div>
+      <p className="hint">{t("mirror.hint")}</p>
+      {mirror && (
+        <p className="small">
+          {t("mirror.stats", { games: mirror.games, positions: mirror.positions, elo: mirror.rating })}<br />
+          <span className="hint">{mirror.words.map((w) => t(`mirror.word.${w}`)).join(" · ")} · {t("mirror.traits", { cap: Math.round(mirror.traits.captures * 100), chk: Math.round(mirror.traits.checks * 100), castle: Math.round(mirror.traits.castled * 100) })}</span>
+        </p>
+      )}
+      <div className="row">
+        <button className="btn small" disabled={building} onClick={async () => {
+          setBuilding(true);
+          try { setMirror(await api.mirrorBuild()); } catch (e) { onError(e); } finally { setBuilding(false); }
+        }}>{building ? t("mirror.building") : mirror ? t("mirror.rebuild") : t("mirror.build")}</button>
+        <button className="btn small primary" disabled={!mirror || mirror.games === 0} onClick={playMirror}>{t("mirror.play")}</button>
+      </div>
 
       <div className="section-title"><h3><Trophy size={16} /> {t("camp.title")}</h3>
         {levels && <span className="hint">{t("camp.progress", { n: levels.filter((l) => l.done).length, total: levels.length })}</span>}</div>

@@ -121,6 +121,17 @@ pub struct Puzzle {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct Lesson {
+    pub board_id: String,
+    pub pos: String,
+    pub uci: String,
+    pub san: String,
+    pub fen: String,
+    pub ts: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BookMove {
     pub uci: String,
     pub games: i64,
@@ -208,7 +219,8 @@ impl Db {
              CREATE TABLE IF NOT EXISTS rating_history (id INTEGER PRIMARY KEY, ts INTEGER, name TEXT, rating REAL);
              CREATE TABLE IF NOT EXISTS srs (kind TEXT, item TEXT, ease REAL, interval REAL, due INTEGER, reps INTEGER, lapses INTEGER, PRIMARY KEY(kind, item));
              CREATE TABLE IF NOT EXISTS daily (day INTEGER PRIMARY KEY, puzzles INTEGER DEFAULT 0, opening INTEGER DEFAULT 0, endgame INTEGER DEFAULT 0);
-             CREATE TABLE IF NOT EXISTS repertoire (side INTEGER, pos INTEGER, mv TEXT, san TEXT, note TEXT, PRIMARY KEY(side, pos, mv));",
+             CREATE TABLE IF NOT EXISTS repertoire (side INTEGER, pos INTEGER, mv TEXT, san TEXT, note TEXT, PRIMARY KEY(side, pos, mv));
+             CREATE TABLE IF NOT EXISTS lessons (board_id TEXT, pos INTEGER, mv TEXT, san TEXT, fen TEXT, ts INTEGER, PRIMARY KEY(board_id, pos));",
         )
         .map_err(|e| e.to_string())?;
         // Columns added after the first release: opening name / ECO per game.
@@ -527,6 +539,28 @@ impl Db {
             .collect()
     }
 
+    // ---------- lessons you taught the engine ----------
+    /// Remember `mv` as the move to play in position `pos` (replaces an older lesson there).
+    pub fn lesson_put(&self, board_id: &str, pos: u64, mv: &str, san: &str, fen: &str) -> Result<(), String> {
+        self.conn
+            .execute("INSERT OR REPLACE INTO lessons(board_id,pos,mv,san,fen,ts) VALUES(?1,?2,?3,?4,?5,?6)", params![board_id, pos as i64, mv, san, fen, now()])
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+    pub fn lesson_get(&self, board_id: &str, pos: u64) -> Option<String> {
+        self.conn.query_row("SELECT mv FROM lessons WHERE board_id=?1 AND pos=?2", params![board_id, pos as i64], |r| r.get(0)).optional().ok().flatten()
+    }
+    /// Newest first: (board, pos as hex, move, SAN, FEN, time).
+    pub fn lessons(&self) -> Vec<Lesson> {
+        let Ok(mut st) = self.conn.prepare("SELECT board_id, pos, mv, san, fen, ts FROM lessons ORDER BY ts DESC") else { return vec![] };
+        st.query_map([], |r| Ok(Lesson { board_id: r.get(0)?, pos: format!("{:016x}", r.get::<_, i64>(1)? as u64), uci: r.get(2)?, san: r.get(3)?, fen: r.get(4)?, ts: r.get(5)? }))
+            .map(|it| it.filter_map(|x| x.ok()).collect())
+            .unwrap_or_default()
+    }
+    pub fn lesson_delete(&self, board_id: &str, pos: u64) -> Result<(), String> {
+        self.conn.execute("DELETE FROM lessons WHERE board_id=?1 AND pos=?2", params![board_id, pos as i64]).map(|_| ()).map_err(|e| e.to_string())
+    }
+
     // ---------- searchable game database ----------
 
     /// Fill in opening names for stored standard games that lack one.
@@ -593,7 +627,7 @@ impl Db {
 
     /// Admin: wipe learning data (keeps settings and the license).
     pub fn reset_learning(&self) -> Result<(), String> {
-        self.conn.execute_batch("DELETE FROM games; DELETE FROM book; DELETE FROM stats; DELETE FROM counters; DELETE FROM reviews; DELETE FROM puzzles; DELETE FROM puzzle_scan; DELETE FROM ratings; DELETE FROM rating_history; VACUUM;").map_err(|e| e.to_string())
+        self.conn.execute_batch("DELETE FROM games; DELETE FROM book; DELETE FROM stats; DELETE FROM counters; DELETE FROM reviews; DELETE FROM puzzles; DELETE FROM puzzle_scan; DELETE FROM ratings; DELETE FROM rating_history; DELETE FROM lessons; DELETE FROM settings WHERE key IN ('mirror','rivalMemory'); VACUUM;").map_err(|e| e.to_string())
     }
 
     // ---------- admin code ----------

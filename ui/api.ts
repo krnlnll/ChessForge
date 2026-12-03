@@ -25,7 +25,26 @@ export interface EngineSpec {
   /** Strength-ladder tier (presets): random, stupid, beginner, casual, club, strong, max. */
   tier?: string | null;
   description?: string | null;
+  /** Evaluation weights replacing the style's (your double). */
+  params?: Record<string, number> | null;
+  /** Your double: replays your moves in positions it knows. */
+  imitate?: boolean;
+  /** Adaptive difficulty: its ELO follows how the game goes. */
+  adaptive?: boolean;
+  /** Blend the trained Forge Net into the internal engine's evaluation. */
+  net?: boolean;
 }
+
+/** Why a move: a checked fact about the position (translated in the UI). */
+export interface Reason { key: string; piece?: string; pieceName?: string; sq?: string; san?: string }
+export interface Commentary { ply: number; team: number; san: string; class: MoveClass; bestSan: string | null; why: Reason[]; bestWhy: Reason[]; text: string | null }
+export interface MirrorView { games: number; positions: number; rating: number; traits: { captures: number; checks: number; pawnMoves: number; castled: number; earlyQueen: number; moves: number }; words: string[] }
+export interface Lesson { boardId: string; pos: string; uci: string; san: string; fen: string; ts: number }
+export interface RivalRecord { games: number; wins: number; draws: number; losses: number; streak: number; lastTs: number; lastResult: string; lastOpening: string | null; openings: Record<string, number>; grudge: number }
+export interface NightlyConfig { enabled: boolean; hour: number; engines: string[]; moveTimeMs: number; tzOffsetMin: number }
+export interface NightlyView { config: NightlyConfig; lastDay: number | null }
+export interface NetStatus { running: boolean; phase: "idle" | "games" | "training" | "done" | "stopped" | "error"; gamesDone: number; gamesTotal: number; samples: number; epoch: number; epochs: number; loss: number; trained: boolean; error: string | null }
+export interface FoundEngine { path: string; name: string }
 
 export const TIERS = ["random", "stupid", "beginner", "casual", "club", "strong", "max"];
 
@@ -106,6 +125,8 @@ export interface GameView {
   duckDue?: boolean;
   /** Your annotations by ply (0 = before the first move). */
   notes?: Record<number, Annotation>;
+  /** Teaching: the engine team whose move you are correcting. */
+  teaching?: number | null;
 }
 
 /** `LegalView.from` of a drop from the hand (Crazyhouse). */
@@ -151,7 +172,7 @@ export interface Decision {
   uci: string; score: number; bestScore: number; mate: boolean; ranked: RankedMove[]; pv: string[];
   depth: number; nodes: number; millis: number; resign: boolean; engine: string; note: string;
 }
-export interface EngineMoveResult { view: GameView; decision: Decision | null; applied: boolean; banter: RtLine[] }
+export interface EngineMoveResult { view: GameView; decision: Decision | null; applied: boolean; banter: RtLine[]; why: Reason[] }
 
 /** A roundtable personality (from mods): name per language, sanitized SVG avatar. */
 export interface Persona { id: string; name: Record<string, string>; style: Style; elo: number | null; avatar: string; source: string }
@@ -162,6 +183,8 @@ export interface AnaMove { uci: string; san: string; from: number; to: number; s
 export interface AnalysisView {
   hash: string; side: number; ranked: AnaMove[]; pv: AnaMove[]; score: number; team0Score: number;
   mate: boolean; depth: number; nodes: number; millis: number; engine: string;
+  /** Why the best move. */
+  why: Reason[];
 }
 
 export type MoveClass = "brilliant" | "good" | "inaccuracy" | "mistake" | "blunder" | "miss";
@@ -299,7 +322,27 @@ export const api = {
   goto: (ply: number) => invoke<GameView>("goto_ply", { ply }),
   resign: (team: number) => invoke<GameView>("resign", { team }),
   setGodLock: (locked: boolean) => invoke<GameView>("set_god_lock", { locked }),
-  analyze: (engineId: string | null, moveTimeMs: number) => invoke<AnalysisView>("analyze", { engineId, moveTimeMs }),
+  /** `power` = ELO cap (null = full strength), `style` = evaluation style (null = neutral). */
+  analyze: (engineId: string | null, moveTimeMs: number, power: number | null = null, style: string | null = null) => invoke<AnalysisView>("analyze", { engineId, moveTimeMs, power, style }),
+  mirrorBuild: () => invoke<MirrorView>("mirror_build"),
+  mirrorGet: () => invoke<MirrorView | null>("mirror_get"),
+  mirrorSpec: () => invoke<EngineSpec>("mirror_spec"),
+  teachStart: () => invoke<GameView>("teach_start"),
+  teachMove: (uci: string) => invoke<GameView>("teach_move", { uci }),
+  teachCancel: () => invoke<GameView>("teach_cancel"),
+  lessonsList: () => invoke<Lesson[]>("lessons_list"),
+  lessonDelete: (boardId: string, pos: string) => invoke<Lesson[]>("lesson_delete", { boardId, pos }),
+  rivalMemory: () => invoke<Record<string, RivalRecord>>("rival_memory"),
+  rivalHello: () => invoke<RtLine[]>("rival_hello"),
+  nightlyGet: () => invoke<NightlyView>("nightly_get"),
+  nightlySet: (config: NightlyConfig) => invoke<NightlyView>("nightly_set", { config }),
+  nightlyRunNow: () => invoke<TournamentState>("nightly_run_now"),
+  netStatus: () => invoke<NetStatus>("net_status"),
+  netTrain: (games: number, epochs: number) => invoke<NetStatus>("net_train", { games, epochs }),
+  netStop: () => invoke<void>("net_stop"),
+  netDelete: () => invoke<NetStatus>("net_delete"),
+  detectEngines: () => invoke<FoundEngine[]>("detect_engines"),
+  commentLast: () => invoke<Commentary>("comment_last"),
   exportPgn: () => invoke<string>("export_pgn"),
   saveEngine: (spec: EngineSpec) => invoke<EngineSpec[]>("save_engine", { spec }),
   deleteEngine: (id: string) => invoke<EngineSpec[]>("delete_engine", { id }),
