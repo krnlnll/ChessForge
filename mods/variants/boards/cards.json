@@ -1,0 +1,36 @@
+{
+  "id": "cards",
+  "name": "Card Chess",
+  "description": "Every turn the side to move holds a card, drawn from the position itself (the same position always gives the same card): Calm (nothing), Double move (move again, unless your first move gave check), Freeze (enemy pieces next to the piece you moved skip their next move), Pawn rush (any pawn may step two cells forward) or King sprint (your king may walk two empty cells in a straight line). Internal engine only.",
+  "width": 8,
+  "height": 8,
+  "teams": [
+    {
+      "name": "White",
+      "color": "#f4f1e8",
+      "forward": "north"
+    },
+    {
+      "name": "Black",
+      "color": "#23232b",
+      "forward": "south"
+    }
+  ],
+  "layout": [
+    "R1 N1 B1 Q1 K1 B1 N1 R1",
+    "P1 P1 P1 P1 P1 P1 P1 P1",
+    ". . . . . . . .",
+    ". . . . . . . .",
+    ". . . . . . . .",
+    ". . . . . . . .",
+    "P0 P0 P0 P0 P0 P0 P0 P0",
+    "R0 N0 B0 Q0 K0 B0 N0 R0"
+  ],
+  "promotionTo": [
+    "queen",
+    "rook",
+    "bishop",
+    "knight"
+  ],
+  "cards": true
+}

@@ -57,6 +57,7 @@ pub fn preview_piece(piece: &PieceDesc, catalog: &[PieceDesc]) -> Result<Vec<Rea
         description: None,
         width: N as u32,
         height: N as u32,
+        hex: false,
         teams: serde_json::from_value(serde_json::json!([{ "name": "A", "color": "#fff", "forward": "north" }, { "name": "B", "color": "#000", "forward": "south" }])).map_err(|e| e.to_string())?,
         layout,
         legend,
@@ -78,6 +79,7 @@ pub fn preview_piece(piece: &PieceDesc, catalog: &[PieceDesc]) -> Result<Vec<Rea
         fog: false,
         duck: false,
         bughouse: false,
+        cards: false,
         rules: vec![],
     };
     let r = Rules::compile(&board, &pieces)?;

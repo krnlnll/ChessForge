@@ -809,4 +809,100 @@ pub(crate) mod tests {
         }
     }
 
+
+    #[test]
+    fn hex_three_players_each_get_the_same_rotated_army() {
+        let c = repo_mods();
+        let r = rules(&c, "hex3");
+        assert_eq!(r.n_teams(), 3);
+        assert!(!r.standard);
+        assert_eq!(r.active.iter().filter(|&&a| a).count(), 169);
+        for t in 0..3 {
+            assert_eq!(r.piece_count(&r.start, t), 17, "team {t}");
+            assert_eq!(r.promo_rank[t], 14, "team {t} promotes on the far edge");
+        }
+        // Team 0's middle pawn: two forward cells, two double steps on its first move.
+        let mut from: Vec<String> = r.legal_moves(&r.start).iter().filter(|m| r.sq_name(m.from as usize) == "h2").map(|&m| r.uci(m)).collect();
+        from.sort();
+        assert_eq!(from, ["h2f4", "h2g3", "h2h3", "h2h4"]);
+        assert_eq!(r.rank(0, sq(&r, "h2")), 1);
+        // The board is symmetric under the 120° turn: every army has as many moves.
+        let counts: Vec<usize> = (0..3)
+            .map(|t| {
+                let mut p = r.start;
+                p.side = t as u8;
+                r.legal_moves(&p).len()
+            })
+            .collect();
+        assert!(counts.iter().all(|&n| n == counts[0] && n > 20), "{counts:?}");
+        // Turn order goes round all three, and the internal engine plays it.
+        let mut g = crate::core::game::Game::new(r.clone());
+        for _ in 0..3 {
+            let mv = g.legal()[0];
+            g.play_uci(&r.uci(mv)).unwrap();
+        }
+        assert_eq!(g.current().side, 0);
+        let mut host = crate::engines::EngineHost::default();
+        let spec: crate::engines::EngineSpec = serde_json::from_value(serde_json::json!({ "id": "internal", "name": "i", "backend": { "type": "internal" }, "moveTimeMs": 200 })).unwrap();
+        let input = crate::engines::SearchInput { rules: r.clone(), pos: *g.current(), history: g.history_hashes(), start_fen: None, moves: vec![] };
+        let best = host.think(&spec, &input, false, None).unwrap().uci;
+        assert!(g.legal().iter().any(|&m| r.uci(m) == best), "{best}");
+    }
+
+    #[test]
+    fn hex_boards_refuse_square_symmetry() {
+        let c = repo_mods();
+        let mut b = c.board("hex3").unwrap().clone();
+        b.legend.insert("K".into(), "commoner".into());
+        let e = Rules::compile(&b, &c.pieces).unwrap_err();
+        assert!(e.contains("explicit offsets"), "{e}");
+    }
+
+    #[test]
+    fn card_chess_draws_every_card_and_each_one_works() {
+        use crate::core::rules::{Card, F_FROZEN};
+        let c = repo_mods();
+        let r = rules(&c, "cards");
+        assert!(!r.standard);
+        assert!(rules(&c, "standard").card(&rules(&c, "standard").start).is_none());
+        let mut seen = std::collections::HashSet::new();
+        let (mut rush, mut double, mut freeze) = (false, false, false);
+        let mut seed = 7u64;
+        for _game in 0..40 {
+            let mut g = crate::core::game::Game::new(r.clone());
+            for _ply in 0..40 {
+                if g.outcome() != crate::core::game::Outcome::Ongoing {
+                    break;
+                }
+                let pos = *g.current();
+                let card = r.card(&pos);
+                assert_eq!(card, r.card(&pos), "the same position holds the same card");
+                if let Some(cd) = card {
+                    seen.insert(format!("{cd:?}"));
+                }
+                let legal = g.legal();
+                if card == Some(Card::Rush) {
+                    // A pawn that already moved may still step two cells.
+                    rush |= legal.iter().any(|m| {
+                        let p = pos.cells[m.from as usize];
+                        !p.is_empty() && r.kinds[p.k()].desc.role == crate::core::descriptor::Role::Pawn && r.rank(pos.side as usize, m.from as usize) > 1 && (r.rank(pos.side as usize, m.to as usize) - r.rank(pos.side as usize, m.from as usize)) == 2
+                    });
+                }
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                let mv = legal[(seed >> 33) as usize % legal.len()];
+                g.play_uci(&r.uci(mv)).unwrap();
+                let after = *g.current();
+                if card == Some(Card::Double) && !r.in_check(&after, 1 - pos.side as usize) && g.outcome() == crate::core::game::Outcome::Ongoing {
+                    assert_eq!(after.side, pos.side, "double move keeps the turn");
+                    assert!(r.card(&after).is_none(), "no card on the extra move");
+                    double = true;
+                }
+                if card == Some(Card::Freeze) {
+                    freeze |= after.cells.iter().any(|p| !p.is_empty() && p.flags & F_FROZEN != 0);
+                }
+            }
+        }
+        assert_eq!(seen.len(), 5, "{seen:?}");
+        assert!(rush && double && freeze, "rush {rush} double {double} freeze {freeze}");
+    }
 }

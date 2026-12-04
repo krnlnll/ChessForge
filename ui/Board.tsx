@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DROP, DUCK, type GameView, type LegalView, type PieceView } from "./api";
-import { outlineFor, pieceKeys, screenDims, sqName, svgInner, toScreen } from "./geometry";
+import { hexLayout, hexPoints, outlineFor, pieceKeys, screenDims, sqName, svgInner, toScreen } from "./geometry";
 import { boardName, pieceName, t, teamName } from "./i18n";
 
 export interface Arrow {
@@ -61,8 +61,16 @@ export function Board({ view, pieces, art, rot, interactive, onMove, marks, coor
   }, [view, keys]);
 
   const { width: w, height: h } = view;
-  const [sw, sh] = screenDims(w, h, rot);
-  const pos = (c: number) => toScreen(c, w, h, rot);
+  const hexL = useMemo(() => (view.hex ? hexLayout(view.active, w, rot) : null), [view.hex, view.active, w, rot]);
+  const [sw, sh] = hexL ? hexL.dims : screenDims(w, h, rot);
+  const pos = (c: number): [number, number] => (hexL ? hexL.pos[c] : toScreen(c, w, h, rot));
+  /** A cell's outline: a square, or a hexagon on hex boards. */
+  const shape = (c: number, inset: number, className: string, key?: string, style?: React.CSSProperties, extra?: Record<string, unknown>) => {
+    const [x, y] = pos(c);
+    return hexL
+      ? <polygon key={key} points={hexPoints(x * S, y * S, S, inset)} className={className} style={style} {...extra} />
+      : <rect key={key} x={x * S + inset} y={y * S + inset} width={S - 2 * inset} height={S - 2 * inset} className={className} style={style} {...extra} />;
+  };
   const centre = (c: number): [number, number] => {
     const [x, y] = pos(c);
     return [x * S + S / 2, y * S + S / 2];
@@ -94,7 +102,17 @@ export function Board({ view, pieces, art, rot, interactive, onMove, marks, coor
     const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM()!.inverse());
     return [p.x, p.y];
   }
-  const cellAt = (x: number, y: number) => cellAtSq.get(`${Math.floor(x / S)},${Math.floor(y / S)}`) ?? null;
+  const cellAt = (x: number, y: number): number | null => {
+    if (!hexL) return cellAtSq.get(`${Math.floor(x / S)},${Math.floor(y / S)}`) ?? null;
+    let best: number | null = null, bd = S * 0.58;
+    view.active.forEach((on, c) => {
+      if (!on) return;
+      const [cx, cy] = centre(c);
+      const dd = Math.hypot(cx - x, cy - y);
+      if (dd < bd) { bd = dd; best = c; }
+    });
+    return best;
+  };
   const pieceEl = (c: number) => svgRef.current?.querySelector<SVGGElement>(`g.piece[data-cell="${c}"]`) ?? null;
 
   function restore() {
@@ -134,6 +152,28 @@ export function Board({ view, pieces, art, rot, interactive, onMove, marks, coor
   function onKey(e: React.KeyboardEvent<SVGSVGElement>) {
     const dirs: Record<string, [number, number]> = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
     const cur = cursor ?? startCell();
+    if (dirs[e.key] && hexL) {
+      // Hex: the nearest cell whose direction is closest to the arrow's.
+      e.preventDefault();
+      const [dx, dy] = dirs[e.key];
+      const [x0, y0] = centre(cur);
+      let best: number | null = null, score = Infinity;
+      view.active.forEach((on, c) => {
+        if (!on || c === cur) return;
+        const [x1, y1] = centre(c);
+        const vx = x1 - x0, vy = y1 - y0, len = Math.hypot(vx, vy);
+        const along = (vx * dx + vy * dy) / len;
+        if (along < 0.45) return;
+        const sc = len * (2 - along);
+        if (sc < score) { score = sc; best = c; }
+      });
+      if (best !== null) {
+        const c: number = best;
+        setCursor(c);
+        setSaid(describe(c) + (targets.some((m) => m.to === c) ? ` · ${t("board.kbTarget")}` : ""));
+      }
+      return;
+    }
     if (dirs[e.key]) {
       e.preventDefault();
       const [dx, dy] = dirs[e.key];
@@ -264,6 +304,8 @@ export function Board({ view, pieces, art, rot, interactive, onMove, marks, coor
   }
 
   const lightDark = (c: number) => (c % w + Math.floor(c / w)) % 2 === 1;
+  // Hex boards use three shades so no two neighbours match.
+  const hexShade = (c: number) => ["sq light", "sq dark", "sq mid"][(((c % w) - Math.floor(c / w)) % 3 + 3) % 3];
   const lastCells = view.last ? [view.last.from, view.last.to].filter((c) => c < view.cells.length) : [];
   const order = view.cells.map((cell, c) => ({ cell, c })).filter((x) => x.cell);
   if (dragCell !== null) order.sort((a, b) => (a.c === dragCell ? 1 : b.c === dragCell ? -1 : 0));
@@ -307,19 +349,22 @@ export function Board({ view, pieces, art, rot, interactive, onMove, marks, coor
         </marker>
       </defs>
       <rect x={-10} y={-10} width={sw * S + 20} height={sh * S + 20} rx={12} className="board-frame" />
-      {view.active.map((on, c) => {
-        if (!on) return null;
-        const [x, y] = pos(c);
-        return <rect key={c} data-cell={c} x={x * S} y={y * S} width={S} height={S} className={lightDark(c) ? "sq light" : "sq dark"} />;
+      {view.active.map((on, c) => (on ? shape(c, 0, hexL ? hexShade(c) : lightDark(c) ? "sq light" : "sq dark", `${c}`, undefined, { "data-cell": c }) : null))}
+      {view.goal.map((c) => shape(c, 2, "hl-goal", `g${c}`))}
+      {(view.specials ?? []).map((sp, i) => {
+        const [x, y] = centre(sp.cell);
+        const label = t(`special.${sp.kind}`, { sq: sp.to != null ? sqName(sp.to, w) : "" });
+        return (
+          <g key={`sp${i}`} className={`special sp-${sp.kind}`} aria-hidden>
+            {shape(sp.cell, 3, "sp-fill")}
+            {sp.kind === "lava" && [[-18, 14], [10, 22], [20, -10]].map(([dx, dy], k) => <circle key={k} cx={x + dx} cy={y + dy} r={7 - k} className="sp-mark" />)}
+            {sp.kind === "ice" && [-22, 0, 22].map((d) => <line key={d} x1={x - 26 + d} y1={y + 26} x2={x + 26 + d} y2={y - 26} className="sp-mark" />)}
+            {sp.kind === "portal" && [34, 22, 10].map((r) => <circle key={r} cx={x} cy={y} r={r} className="sp-ring" />)}
+            <title>{label}</title>
+          </g>
+        );
       })}
-      {view.goal.map((c) => {
-        const [x, y] = pos(c);
-        return <rect key={`g${c}`} x={x * S + 2} y={y * S + 2} width={S - 4} height={S - 4} className="hl-goal" />;
-      })}
-      {lastCells.map((c, i) => {
-        const [x, y] = pos(c);
-        return <rect key={`l${i}`} x={x * S} y={y * S} width={S} height={S} className="hl-last" />;
-      })}
+      {lastCells.map((c, i) => shape(c, 0, "hl-last", `l${i}`))}
       {marks.blocks.map((b, i) => {
         const [x, y] = pos(b.cell);
         return <rect key={`b${i}`} x={x * S + 4} y={y * S + 4} width={S - 8} height={S - 8} rx={8} style={{ fill: b.color }} className={`mark-block${b.dashed ? " dashed" : ""}`} />;
@@ -332,19 +377,13 @@ export function Board({ view, pieces, art, rot, interactive, onMove, marks, coor
         const [x, y] = centre(c);
         return <circle key={`c${c}`} cx={x} cy={y} r={S * 0.48} className="hl-check" />;
       })}
-      {sel !== null && (() => {
-        const [x, y] = pos(sel);
-        return <rect x={x * S} y={y * S} width={S} height={S} className="hl-sel" />;
-      })()}
+      {sel !== null && shape(sel, 0, "hl-sel")}
       {focused && cursor !== null && (() => {
         const [x, y] = pos(cursor);
         return <rect x={x * S + 4} y={y * S + 4} width={S - 8} height={S - 8} rx={6} className="hl-cursor" />;
       })()}
-      {hover !== null && targets.some((m) => m.to === hover) && (() => {
-        const [x, y] = pos(hover);
-        return <rect x={x * S + 3} y={y * S + 3} width={S - 6} height={S - 6} className="hl-hover" />;
-      })()}
-      {coords && view.active.map((on, c) => {
+      {hover !== null && targets.some((m) => m.to === hover) && shape(hover, 3, "hl-hover")}
+      {coords && !hexL && view.active.map((on, c) => {
         if (!on) return null;
         const [x, y] = pos(c);
         const below = cellAtSq.get(`${x},${y + 1}`);
@@ -378,11 +417,7 @@ export function Board({ view, pieces, art, rot, interactive, onMove, marks, coor
           </g>
         );
       })()}
-      {view.fog && view.fog.map((seen, c) => {
-        if (seen || !view.active[c]) return null;
-        const [fx, fy] = pos(c);
-        return <rect key={`fog${c}`} x={fx * S} y={fy * S} width={S} height={S} className="fog-cell" aria-hidden />;
-      })}
+      {view.fog && view.fog.map((seen, c) => (seen || !view.active[c] ? null : shape(c, 0, "fog-cell", `fog${c}`, undefined, { "aria-hidden": true })))}
 
       {order.map(({ cell, c }) => {
         const pv = pieces.get(cell!.piece);

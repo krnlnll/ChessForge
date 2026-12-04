@@ -231,7 +231,7 @@ mod tests {
         spec.move_time_ms = 20;
         spec.depth = Some(2);
         let rules = Arc::new(crate::core::standard_rules());
-        let engines = vec![crate::app::Seat { human: false, engine: Some(spec.clone()), remote: None }, crate::app::Seat { human: false, engine: Some(spec), remote: None }];
+        let engines = vec![crate::app::Seat { human: false, engine: Some(spec.clone()), remote: None, partner: None }, crate::app::Seat { human: false, engine: Some(spec), remote: None, partner: None }];
         // Park two engine games and step them by hand (the thread does the same).
         for id in [10, 11] {
             lock(&inner.boards).list.push(Parked { id, session: Session::fresh(rules.clone(), engines.clone()) });
@@ -246,7 +246,7 @@ mod tests {
         assert_eq!(b.list[1].session.game.moves.len(), 1);
         drop(b);
         // A human-to-move board waits.
-        let human = vec![crate::app::Seat { human: true, engine: None, remote: None }; 2];
+        let human = vec![crate::app::Seat { human: true, engine: None, remote: None, partner: None }; 2];
         lock(&inner.boards).list.push(Parked { id: 12, session: Session::fresh(rules, human) });
         assert!(!step(&inner, 12, &mut host).unwrap());
         assert!(!step(&inner, 99, &mut host).unwrap(), "a board that is gone stops its thread");

@@ -11,7 +11,10 @@ import { GodCard } from "./god";
 import { AdSlot, type AdsMode } from "./ads";
 import { ModsHub } from "./modkit";
 import { GamesBrowser, OpeningCard } from "./data";
-import { exportGif, exportPng } from "./exporter";
+import { exportGif, exportPng, exportVideo, videoType } from "./exporter";
+import { ExploreBoard } from "./explore";
+import { boardText, say } from "./speech";
+import { newSince, type Release } from "./changelog";
 import { ChatCard } from "./chat";
 import { Avatar, personaName, RoundtableCard, useRoundtableEvents } from "./roundtable";
 import { isTrain, TrainCard, type TrainActions, type TrainMode } from "./training";
@@ -28,7 +31,7 @@ import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import { Board, type Marks } from "./Board";
 import { evalFill, outlineFor, svgInner } from "./geometry";
-import { allThemes, applyTheme, defaultChoice, isDark, type CustomColors, type ThemeChoice } from "./themes";
+import { allThemes, applyTheme, defaultChoice, isDark, timeBackground, type CustomColors, type ThemeChoice } from "./themes";
 import { allSets, artFor } from "./pieceSets";
 import { AnalysisCard, GameCard, MovesCard, PlayPanel } from "./panels";
 import { EnginesPanel, StatsPanel, TournamentPanel } from "./managers";
@@ -36,7 +39,7 @@ import { Appearance, SettingsPanel } from "./settings";
 import { Drawer, Toasts, type ToastMsg } from "./ui";
 import { TOUR_KEY, Tutorial, tourSignal } from "./Tutorial";
 import { playMoveSound, type SoundProfile } from "./sound";
-import { checkForUpdate, type UpdateInfo } from "./update";
+import { checkForUpdate, newerThan, type UpdateInfo } from "./update";
 import { boardName, engineName, errorText, pieceName, reasonText, setLang, styleLabel, t, teamName, type Lang } from "./i18n";
 
 const PREFS_VERSION = 2;
@@ -89,12 +92,19 @@ export interface Prefs {
   ads: AdsMode;
   /** Online ad provider page (https), used only when `ads` is "online". */
   adsUrl: string;
+  /** Split screen: a second board for your own lines beside the game. */
+  split: boolean;
+  /** Background follows the time of day (dawn, day, dusk, night). */
+  timeTheme: boolean;
+  /** Say every move aloud (local system voices only). */
+  speakMoves: boolean;
 }
 
 const defaultPrefs: Prefs = {
   v: PREFS_VERSION, lang: "en", theme: defaultChoice, custom: {}, pieceSet: "minimal", arrows: true, blocks: false, chat: true, showBest: true, showWorst: true,
   showPv: true, trail: true, live: false, analysisEngine: null, analysisMs: 700, analysisPower: null, analysisStyle: "default", commentator: false, delay: 500, rot: 0, coords: true, showLegal: true, animMs: 200,
   sound: true, railOpen: false, sideOpen: true, timeControl: null, reviewMs: 250, randomColors: false, teacher: false, soundProfile: "theme", colorblind: false, welcome: true, lanName: "", viewMode: "normal", streamGreen: false, board3d: false, ads: "house", adsUrl: "",
+  split: false, timeTheme: false, speakMoves: false,
 };
 
 type DrawerKind = "play" | "engines" | "tournaments" | "learn" | "mods" | "themes" | "database" | "lan" | "settings";
@@ -156,6 +166,9 @@ export default function App() {
   const watchRound = useRef<string | null>(null);
   const [tourState, setTourState] = useState<TournamentState | null>(null);
   const [exporting, setExporting] = useState<string | null>(null);
+  const [cinema, setCinema] = useState(false);
+  const [whatsNew, setWhatsNew] = useState<Release[] | null>(null);
+  const [hour, setHour] = useState(() => new Date().getHours());
   const [welcome, setWelcome] = useState(false);
   const [moveSaid, setMoveSaid] = useState("");
   const [rtFeed, setRtFeedState] = useState<RtLine[]>([]);
@@ -218,6 +231,15 @@ export default function App() {
         if (s.updateEnabled === "true") {
           checkForUpdate().then(setUpdate).catch(() => undefined);
         }
+        // What's new: once, after the app was updated (not on a fresh install).
+        api.version().then((cur) => {
+          const seen = localStorage.getItem("cf.seenVersion");
+          localStorage.setItem("cf.seenVersion", cur);
+          if (seen && newerThan(cur, seen)) {
+            const notes = newSince(seen, cur, newerThan);
+            if (notes.length) setWhatsNew(notes);
+          }
+        }).catch(() => undefined);
       } catch (e) {
         fail(e);
       }
@@ -225,7 +247,14 @@ export default function App() {
   }, [fail]);
 
   const themes = useMemo(() => allThemes(catalog?.themes ?? []), [catalog]);
-  useEffect(() => applyTheme(prefs.theme, themes, prefs.custom), [prefs.theme, prefs.custom, themes]);
+  // Time of day: check the hour once a minute (only while the option is on).
+  useEffect(() => {
+    if (!prefs.timeTheme) return;
+    setHour(new Date().getHours());
+    const id = window.setInterval(() => setHour(new Date().getHours()), 60_000);
+    return () => window.clearInterval(id);
+  }, [prefs.timeTheme]);
+  useEffect(() => applyTheme(prefs.timeTheme ? { ...prefs.theme, background: timeBackground(hour) } : prefs.theme, themes, prefs.custom), [prefs.theme, prefs.custom, prefs.timeTheme, hour, themes]);
   useEffect(() => document.documentElement.style.setProperty("--move-ms", `${prefs.animMs}ms`), [prefs.animMs]);
 
   const sets = useMemo(() => allSets(catalog?.pieceSets ?? []), [catalog]);
@@ -583,8 +612,32 @@ export default function App() {
   useEffect(() => {
     if (!view || view.cursor === 0 || view.cursor !== view.history.length) return;
     const m = view.history[view.cursor - 1];
-    setMoveSaid(t("board.moveSaid", { team: teamName(view.teams[m.team]?.name ?? ""), san: m.san }));
+    const line = t("board.moveSaid", { team: teamName(view.teams[m.team]?.name ?? ""), san: m.san });
+    setMoveSaid(line);
+    if (prefs.speakMoves) void say(line, prefs.lang);
   }, [view?.cursor, view?.hash]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Cinematic replay: from the first move, one move every ~1.8 s with the 3D camera.
+  useEffect(() => {
+    if (!cinema || !view) return;
+    if (view.cursor >= view.history.length) {
+      const id = window.setTimeout(() => setCinema(false), 2500);
+      return () => window.clearTimeout(id);
+    }
+    const id = window.setTimeout(() => { act(api.goto(view.cursor + 1)); }, view.cursor === 0 ? 1200 : 1800);
+    return () => window.clearTimeout(id);
+  }, [cinema, view?.cursor]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Read the whole board aloud: Alt+B (local voices only).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.altKey && (e.key === "b" || e.key === "B")) || !view) return;
+      e.preventDefault();
+      void say(boardText(view, pieces), prefs.lang).then((ok) => ok || toast(t("speak.noVoice"), "error"));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [view, pieces, prefs.lang, toast]);
 
   if (!view || !catalog) {
     return (
@@ -678,7 +731,9 @@ export default function App() {
   const fill = fresh && two ? evalFill(fresh.team0Score) : 0.5;
   const swh = prefs.rot % 2 === 0 ? [view.width, view.height] : [view.height, view.width];
   const ratio = (swh[0] * 100 + 20) / (swh[1] * 100 + 20);
-  const availW = area.w - (two ? EVAL_W + GAP : 0);
+  // Split screen: two boards share the width (off in LAN games, fog, blindfold, lessons).
+  const splitOn = prefs.split && !learn && !lanLive && !view.fog && veil === "off";
+  const availW = (area.w - (two ? EVAL_W + GAP : 0) - (splitOn ? GAP : 0)) / (splitOn ? 2 : 1);
   const availH = area.h - (two ? 2 * (STRIP + GAP) : STRIP + GAP);
   const bw = Math.max(160, Math.min(availW, availH * ratio));
   const bh = bw / ratio;
@@ -699,7 +754,8 @@ export default function App() {
         <span className="swatch" style={{ background: view.teams[ti].color }} />
         {persona && <Avatar p={persona} size={22} />}
         <b>{teamName(view.teams[ti].name)}</b>
-        <span className="seat-label grow">{label}</span>
+        <span className="seat-label grow">{label}{s?.partner && <span className="hint small"> · {t("team2.with", { who: s.partner.human ? t("seat.human") : s.partner.engine ? engineName(s.partner.engine) : "" })}</span>}</span>
+        {view.card && view.side === ti && view.outcome.type === "ongoing" && <span className={`card-chip card-${view.card}`} title={t(`card.${view.card}.hint`)}>{t(`card.${view.card}`)}</span>}
         {view.checks && <span className="checks-count" title={t("variant.checksTitle")}>✚ {view.checks[0][ti]}/{view.checks[1]}</span>}
         {view.hands.length > 0 && (
           <span className="pocket" role="group" aria-label={t("variant.hand", { team: teamName(view.teams[ti].name) })}>
@@ -831,12 +887,27 @@ export default function App() {
                 setUpdating(-1);
                 try { await update.install((p) => setUpdating(p ?? -1)); } catch (e) { setUpdating(null); fail(e); }
               }}>{t("update.install")}</button>
+              {update.notes && <details className="update-notes"><summary>{t("update.notes")}</summary><p className="small">{update.notes}</p></details>}
               <button className="btn small ghost" onClick={() => setUpdate(null)}>{t("common.dismiss")}</button>
+            </div>
+          )}
+          {whatsNew && (
+            <div className="banner whats-new" role="status">
+              <div className="grow">
+                <b>{t("whatsNew.title")}</b>
+                {whatsNew.map((r) => (
+                  <div key={r.version}>
+                    <span className="hint small">{t("whatsNew.version", { v: r.version })}</span>
+                    <ul className="small">{r.notes[prefs.lang].map((n, i) => <li key={i}>{n}</li>)}</ul>
+                  </div>
+                ))}
+              </div>
+              <button className="btn small ghost" onClick={() => setWhatsNew(null)}>{t("common.dismiss")}</button>
             </div>
           )}
           {premove && <div className="notice" role="status">{t("premove.hint")}</div>}
           {view.duckDue && view.outcome.type === "ongoing" && <div className="notice" role="status">{t("board.duckDue")}</div>}
-          {view.notice && <div className="notice">{view.notice === catalog.variantNotice ? t("notice.variant") : view.variant.includes("duck") ? t("notice.humansOnly") : view.notice}</div>}
+          {view.notice && <div className="notice">{view.notice.startsWith(catalog.variantNotice) ? `${t("notice.variant")}${view.notice !== catalog.variantNotice ? ` ${t("notice.shallow")}` : ""}` : view.variant.includes("duck") ? t("notice.humansOnly") : view.notice}</div>}
           <div className="board-area" ref={areaRef}>
             {bug && (bug.role !== "off" || bug.boards.length > 0 || bug.reason) ? (
               <BughouseScreen bug={bug} pieces={pieces} art={art} coords={prefs.coords} showLegal={prefs.showLegal} width={area.w}
@@ -874,9 +945,9 @@ export default function App() {
                   </div>
                 )}
                 <div className="board-wrap" data-tour="board" style={{ width: bw, height: bh }}>
-                  {prefs.board3d && !learn ? (
+                  {(prefs.board3d || cinema) && !learn ? (
                     <Suspense fallback={<div className="board3d" />}>
-                      <Board3D view={view} pieces={pieces} interactive={interactive} rot={prefs.rot}
+                      <Board3D view={view} pieces={pieces} interactive={interactive && !cinema} rot={prefs.rot} cinema={cinema}
                         onMove={async (uci) => {
                           const ok = await act(api.play(uci, !humanTurn));
                           if (ok && humanTurn) setPaused(false);
@@ -954,6 +1025,10 @@ export default function App() {
                     }} />
                   )}
                 </div>
+                {splitOn && (
+                  <ExploreBoard view={view} pieces={pieces} art={art} rot={prefs.rot} coords={prefs.coords} width={bw} height={bh}
+                    engine={prefs.analysisEngine} ms={prefs.analysisMs} power={prefs.analysisPower} style={prefs.analysisStyle} onError={fail} />
+                )}
               </div>
               {two && player(1 - topTeam)}
             </div>
@@ -1032,15 +1107,27 @@ export default function App() {
             onTeachCancel={async () => { if (await act(api.teachCancel())) setPaused(false); }} />
           {!view.variant.includes("duck") && <BrainCard view={view} />}
           {!lanLive && <OpeningCard view={view} canPlay={interactive} onPlay={(uci) => act(api.play(uci, !humanTurn)).then((ok) => { if (ok && humanTurn) setPaused(false); })} />}
-          <MovesCard view={view} classes={classes} exporting={exporting} onExport={async (kind) => {
-            const path = await saveDialog({ title: t("export.title"), defaultPath: `chessforge-game.${kind}`, filters: [{ name: kind.toUpperCase(), extensions: [kind] }] });
+          <MovesCard view={view} classes={classes} exporting={exporting}
+            cinema={cinema} onCinema={learn || lanLive ? undefined : async () => {
+              if (cinema) return setCinema(false);
+              setPaused(true);
+              await act(api.stop());
+              if (await act(api.goto(0))) setCinema(true);
+            }}
+            onExport={async (kind) => {
+            const vt = kind === "video" ? await videoType() : null;
+            if (kind === "video" && !vt) return fail(t("export.noVideo"));
+            const ext = vt ? vt.ext : kind;
+            const path = await saveDialog({ title: t("export.title"), defaultPath: `chessforge-game.${ext}`, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
             if (!path) return;
             try {
               setExporting(t("export.working"));
               const frames = await api.gameFrames();
               const bytes = kind === "png"
                 ? await exportPng(frames, view.cursor, art, pieces)
-                : await exportGif(frames, art, pieces, (d, n) => setExporting(t("export.progress", { done: d, total: n })));
+                : kind === "video"
+                  ? await exportVideo(frames, art, pieces, 900, (d, n) => setExporting(t("export.recording", { done: d, total: n })))
+                  : await exportGif(frames, art, pieces, (d, n) => setExporting(t("export.progress", { done: d, total: n })));
               await api.saveBytes(path, bytes);
               toast(t("export.saved", { path }));
             } catch (e) { fail(e); } finally { setExporting(null); }

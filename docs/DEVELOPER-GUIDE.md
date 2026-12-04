@@ -192,7 +192,7 @@ same rules code as the game, so search and real play never disagree.
 |---|---|
 | `id`, `name`, `description` | identity and the text in the board picker |
 | `width`, `height` | size (at most 256 squares, 26 files) |
-| `teams` | 2 to 8 teams: `name`, `color` (hex), `forward` (`north`, `south`, `east`, `west`) |
+| `teams` | 2 to 8 teams: `name`, `color` (hex), `forward` (`north`, `south`, `east`, `west`; default `north`); on hex boards `turn` instead (0–5 steps of 60°, each team's frame is rotated that many times) |
 | `layout` | rows from the TOP row down; tokens `.` empty, `#` hole (no square), `<SYMBOL><team>` a piece (team index from 0) |
 | `legend` | `{"W": "wizard"}` when two pieces share a symbol |
 | `royalRule` | `"checkmate"` (classic, 2 teams) or `"capture"` (royals can be taken; that team is out; last team standing wins; needed for 3+ teams) |
@@ -211,6 +211,8 @@ same rules code as the game, so search and real play never disagree.
 | `fog` | fog of war: each side sees only its own pieces and the squares they reach (use with `royalRule: "capture"`) |
 | `duck` | Duck Chess: after each move the mover places a neutral duck on another empty square; nothing passes through or lands on it; capture the king to win; a side with no move wins. Humans only: engine seats are refused (use with `royalRule: "capture"`) |
 | `bughouse` | Bughouse: a drop board (`drops: true`) whose captures go to the partner on the linked board instead of the capturer. Played only as a 4-player LAN match (two boards, teams of two). Humans only |
+| `hex` | hexagonal board in axial coordinates: cell (x, y) is column q = x, row r = y; use `active` to cut the hexagon out of the grid. Six neighbours per cell; forward for `turn` 0 is +r. Pieces must use `symmetry: "none"` (the eight square symmetries make no sense on hexes) |
+| `cards` | Card Chess: each turn the side to move holds a card drawn from the position (Calm, Double move, Freeze, Pawn rush, King sprint). Internal engine only; not with `drops`, `duck` or `fog` |
 | `drops` | Crazyhouse: captured pieces join the capturer's hand and can be dropped |
 
 A team may have at most one royal piece; a team with none (Horde) loses when all
@@ -259,6 +261,8 @@ teams and are never played by external UCI engines; the internal engine follows 
 | `freeze` | | enemy pieces next to the moving piece skip their next move |
 | `remove` | | the moving piece vanishes |
 | `spawn` | `piece`, `square` | a mover's piece appears on `square` if it is empty |
+| `teleport` | `square` | portal: the moving piece jumps on to `square` if it is empty (use with a `reach` condition) |
+| `slide` | | ice: the moving piece keeps sliding in the direction it moved while it stands on the condition's squares and the next cell is empty (needs a `reach` condition) |
 | `forbid` | `squares` | standing: nobody (or `team`) may move onto those squares |
 | `fog` | `squares` | standing: those squares are hidden from the players (or from `team`); the engine still sees them |
 

@@ -13,6 +13,9 @@ import { DeveloperSettings } from "./guide";
 import { AdsSettings } from "./ads";
 import { tourSignal } from "./Tutorial";
 import { RELEASES_REPO, checkForUpdate, type UpdateInfo } from "./update";
+import { CHANGELOG } from "./changelog";
+import { AutoBackupCard, SyncCard } from "./keeper";
+import { openWidget } from "./widget";
 import { playMoveSound, SOUND_PROFILES, type SoundProfile } from "./sound";
 
 const WHITE = "#f4f1e8";
@@ -154,14 +157,20 @@ export function SettingsPanel({ themes, sets, prefs, setPrefs, license, setLicen
         </div>
         <p className="hint">{t("set.languageHint")}</p>
       </>)}
-      {sec("appearance", t("set.appearance"), <Appearance themes={themes} sets={sets} prefs={prefs} setPrefs={setPrefs} />)}
+      {sec("appearance", t("set.appearance"), <>
+        <Toggle label={t("set.timeTheme")} checked={prefs.timeTheme} onChange={(v) => setPrefs({ timeTheme: v })} hint={t("set.timeThemeHint")} />
+        <Appearance themes={themes} sets={sets} prefs={prefs} setPrefs={setPrefs} />
+      </>)}
       {sec("board", t("set.board"), <>
         <Toggle label={t("set.board3d")} checked={prefs.board3d} onChange={(v) => setPrefs({ board3d: v })} hint={t("set.board3dHint")} />
+        <Toggle label={t("set.split")} checked={prefs.split} onChange={(v) => setPrefs({ split: v })} hint={t("set.splitHint")} />
         <Slider label={t("set.animation")} min={0} max={600} step={20} value={prefs.animMs} onChange={(v) => setPrefs({ animMs: v })} format={(v) => (v ? t("unit.ms", { v }) : t("common.off"))} />
         <Toggle label={t("set.showLegal")} checked={prefs.showLegal} onChange={(v) => setPrefs({ showLegal: v })} />
         <Toggle label={t("set.coords")} checked={prefs.coords} onChange={(v) => setPrefs({ coords: v })} />
         <Toggle label={t("set.colorblind")} checked={prefs.colorblind} onChange={(v) => setPrefs({ colorblind: v })} />
         <p className="hint">{t("set.colorblindHint")}</p>
+        <Toggle label={t("set.speakMoves")} checked={prefs.speakMoves} onChange={(v) => setPrefs({ speakMoves: v })} hint={t("set.speakHint")} />
+        <button className="btn small" onClick={() => setPrefs({ theme: { background: "contrast-max", buttons: prefs.theme.buttons, board: "contrast-max" }, pieceSet: prefs.pieceSet })}>{t("set.maxContrast")}</button>
         <Toggle label={t("set.sounds")} checked={prefs.sound} onChange={(v) => setPrefs({ sound: v })} />
         {prefs.sound && (
           <label>{t("set.soundProfile")}
@@ -188,7 +197,12 @@ export function SettingsPanel({ themes, sets, prefs, setPrefs, license, setLicen
         <Slider label={t("set.reviewTime")} min={100} max={2000} step={50} value={prefs.reviewMs} onChange={(v) => setPrefs({ reviewMs: v })} format={(v) => t("unit.ms", { v })} />
         <p className="hint">{t("set.gameplayHint")}</p>
       </>)}
-      {sec("view", t("set.view"), <ViewSettings mode={prefs.viewMode} setMode={(m) => setPrefs({ viewMode: m })} green={prefs.streamGreen} setGreen={(v) => setPrefs({ streamGreen: v })} onError={onError} />)}
+      {sec("view", t("set.view"), <>
+        <ViewSettings mode={prefs.viewMode} setMode={(m) => setPrefs({ viewMode: m })} green={prefs.streamGreen} setGreen={(v) => setPrefs({ streamGreen: v })} onError={onError} />
+        <p className="eyebrow">{t("widget.title")}</p>
+        <p className="hint">{t("widget.hint")}</p>
+        <button className="btn small" onClick={() => openWidget().catch(onError)}>{t("widget.open")}</button>
+      </>)}
       {sec("profiles", t("set.profiles"), <ProfilesSettings onError={onError} />)}
       {sec("data", t("set.data"), <>
         <p className="hint">{t("set.updatesHint")}</p>
@@ -219,6 +233,8 @@ export function SettingsPanel({ themes, sets, prefs, setPrefs, license, setLicen
             try { await api.backupRestore(path); window.location.reload(); } catch (e) { onError(e); }
           }}><ArchiveRestore size={15} /> {t("backup.restore")}</button>
         </div>
+        <AutoBackupCard onError={onError} />
+        <SyncCard onError={onError} />
       </>)}
       {sec("dev", t("set.dev"), <DeveloperSettings onError={onError} />)}
       {sec("ads", t("set.ads"), <AdsSettings mode={prefs.ads} url={prefs.adsUrl} setMode={(m) => setPrefs({ ads: m })} setUrl={(u) => setPrefs({ adsUrl: u })} onError={onError} />)}
@@ -230,6 +246,15 @@ export function SettingsPanel({ themes, sets, prefs, setPrefs, license, setLicen
       {sec("about", t("set.about"), <>
         <p><b>ChessForge</b> {version && <span className="dim">v{version}</span>}</p>
         <p className="hint">{t("set.aboutText")}</p>
+        <details>
+          <summary>{t("whatsNew.title")}</summary>
+          {CHANGELOG.map((r) => (
+            <div key={r.version}>
+              <span className="hint small">{t("whatsNew.version", { v: r.version })}</span>
+              <ul className="small">{r.notes[prefs.lang].map((n, i) => <li key={i}>{n}</li>)}</ul>
+            </div>
+          ))}
+        </details>
         {license?.admin ? (
           <div className="row">
             <p className="ok small grow">{t("set.adminUnlocked")}</p>

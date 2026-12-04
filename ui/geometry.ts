@@ -83,3 +83,32 @@ export function evalFill(cp: number): number {
   if (Math.abs(cp) >= 29000) return cp > 0 ? 1 : 0;
   return 1 / (1 + Math.exp(-cp / 350));
 }
+
+/**
+ * Hex boards (axial x = q, y = r, pointy-top cells one unit wide): each active
+ * cell's top-left corner in board units, and the board's width and height.
+ * `rot` 2 turns the board around; other turns are ignored on hex boards.
+ */
+export function hexLayout(active: boolean[], w: number, rot: number): { pos: [number, number][]; dims: [number, number] } {
+  const flip = ((rot % 4) + 4) % 4 === 2 ? -1 : 1;
+  const raw: [number, number][] = active.map((_, c) => {
+    const q = c % w, r = Math.floor(c / w);
+    return [flip * (q + r / 2), flip * (-r * Math.sqrt(3) / 2)];
+  });
+  const on = raw.filter((_, c) => active[c]);
+  const minX = Math.min(...on.map((p) => p[0])), minY = Math.min(...on.map((p) => p[1]));
+  const maxX = Math.max(...on.map((p) => p[0])), maxY = Math.max(...on.map((p) => p[1]));
+  // Centre at (x + 0.5, y + 0.5) so square-board drawing code keeps working.
+  const pos = raw.map(([x, y]) => [x - minX, y - minY + 0.08] as [number, number]);
+  return { pos, dims: [maxX - minX + 1, maxY - minY + 1.16] };
+}
+
+/** Polygon points of a pointy-top hex cell drawn in a `size`-wide box at (x, y). */
+export function hexPoints(x: number, y: number, size: number, inset = 0): string {
+  const cx = x + size / 2, cy = y + size / 2;
+  const rad = size / Math.sqrt(3) - inset;
+  return Array.from({ length: 6 }, (_, i) => {
+    const a = Math.PI / 6 + (i * Math.PI) / 3;
+    return `${(cx + rad * Math.cos(a)).toFixed(1)},${(cy + rad * Math.sin(a)).toFixed(1)}`;
+  }).join(" ");
+}

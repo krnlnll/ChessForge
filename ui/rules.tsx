@@ -11,13 +11,23 @@ export type When =
 export type Then =
   | { type: "win" } | { type: "lose" } | { type: "draw" } | { type: "changeSide" } | { type: "cloneCaptured" } | { type: "extraMove" }
   | { type: "forbid"; squares: string[] } | { type: "explode" } | { type: "fog"; squares: string[] } | { type: "transform"; into: string }
-  | { type: "freeze" } | { type: "remove" } | { type: "spawn"; piece: string; square: string };
+  | { type: "freeze" } | { type: "remove" } | { type: "spawn"; piece: string; square: string }
+  | { type: "teleport"; square: string } | { type: "slide" };
 export interface RuleJson { when: When; then: Then; piece?: string | null; team?: number | null }
 
 export const WHENS: When["type"][] = ["reach", "reachRank", "capture", "captured", "checks", "turn", "occupy", "piecesLeft", "promote", "castle", "moves", "always"];
-export const THENS: Then["type"][] = ["win", "lose", "draw", "changeSide", "cloneCaptured", "extraMove", "transform", "explode", "freeze", "remove", "spawn", "forbid", "fog"];
+export const THENS: Then["type"][] = ["win", "lose", "draw", "changeSide", "cloneCaptured", "extraMove", "transform", "explode", "freeze", "remove", "spawn", "teleport", "slide", "forbid", "fog"];
 const STANDING: Then["type"][] = ["forbid", "fog"];
 const CAPTURE_ONLY: Then["type"][] = ["cloneCaptured", "explode"];
+/** Effects the core accepts for a condition. */
+export const thensFor = (w: When["type"]) =>
+  THENS.filter((k) => (w === "always") === STANDING.includes(k) && (!CAPTURE_ONLY.includes(k) || w === "capture" || w === "captured") && (k !== "slide" || w === "reach"));
+/** Special squares: ready-made rules (lava burns a piece, ice makes it slide on, a portal sends it to another square). */
+export const SPECIALS: Record<"lava" | "ice" | "portal", RuleJson> = {
+  lava: { when: { type: "reach", squares: [] }, then: { type: "remove" }, piece: null, team: null },
+  ice: { when: { type: "reach", squares: [] }, then: { type: "slide" }, piece: null, team: null },
+  portal: { when: { type: "reach", squares: [] }, then: { type: "teleport", square: "" }, piece: null, team: null },
+};
 
 function defaultWhen(k: When["type"]): When {
   switch (k) {
@@ -36,12 +46,13 @@ function defaultThen(k: Then["type"], pieces: { id: string; royal: boolean }[]):
     case "forbid": case "fog": return { type: k, squares: [] };
     case "transform": return { type: k, into: plain };
     case "spawn": return { type: k, piece: plain, square: "" };
+    case "teleport": return { type: k, square: "" };
     default: return { type: k } as Then;
   }
 }
 
 /** Which square list of rule `i` the board grid is picking for. */
-export interface Picking { rule: number; field: "when" | "then" | "spawn" }
+export interface Picking { rule: number; field: "when" | "then" | "spawn" | "teleport" }
 
 /** Toggle `sq` in the field being picked (spawn takes a single square). */
 export function pickSquare(rules: RuleJson[], p: Picking, sq: string): RuleJson[] {
@@ -51,6 +62,7 @@ export function pickSquare(rules: RuleJson[], p: Picking, sq: string): RuleJson[
     if (p.field === "when" && "squares" in r.when) return { ...r, when: { ...r.when, squares: toggle(r.when.squares) } };
     if (p.field === "then" && "squares" in r.then) return { ...r, then: { ...r.then, squares: toggle(r.then.squares) } };
     if (p.field === "spawn" && r.then.type === "spawn") return { ...r, then: { ...r.then, square: r.then.square === sq ? "" : sq } };
+    if (p.field === "teleport" && r.then.type === "teleport") return { ...r, then: { ...r.then, square: r.then.square === sq ? "" : sq } };
     return r;
   });
 }
@@ -62,6 +74,7 @@ export function pickedSquares(rules: RuleJson[], p: Picking | null): string[] {
   if (p.field === "when" && "squares" in r.when) return r.when.squares;
   if (p.field === "then" && "squares" in r.then) return r.then.squares;
   if (p.field === "spawn" && r.then.type === "spawn") return r.then.square ? [r.then.square] : [];
+  if (p.field === "teleport" && r.then.type === "teleport") return r.then.square ? [r.then.square] : [];
   return [];
 }
 
@@ -96,14 +109,14 @@ export function RulesEditor({ rules, setRules, pieces, teams, picking, setPickin
       <p className="hint">{t("rules.intro")}</p>
       {rules.map((r, i) => {
         const w = r.when, th = r.then;
-        const thenChoices = THENS.filter((k) => (w.type === "always") === STANDING.includes(k) && (!CAPTURE_ONLY.includes(k) || w.type === "capture" || w.type === "captured"));
+        const thenChoices = thensFor(w.type);
         return (
           <div key={i} className="rule-card" role="group" aria-label={t("rules.ruleN", { n: i + 1 })}>
             <div className="rule-line">
               <b>{t("rules.when")}</b>
               <select value={w.type} aria-label={t("rules.when")} onChange={(e) => {
                 const nw = defaultWhen(e.target.value as When["type"]);
-                const ok = THENS.filter((k) => (nw.type === "always") === STANDING.includes(k) && (!CAPTURE_ONLY.includes(k) || nw.type === "capture" || nw.type === "captured"));
+                const ok = thensFor(nw.type);
                 set(i, { ...r, when: nw, then: ok.includes(th.type) ? th : defaultThen(ok[0], pieces) });
                 setPicking(null);
               }}>
@@ -122,6 +135,7 @@ export function RulesEditor({ rules, setRules, pieces, teams, picking, setPickin
               {(th.type === "forbid" || th.type === "fog") && squaresField(i, "then", th.squares)}
               {th.type === "transform" && pieceSelect(th.into, (v) => set(i, { ...r, then: { ...th, into: v } }), t("rules.into"))}
               {th.type === "spawn" && <>{pieceSelect(th.piece, (v) => set(i, { ...r, then: { ...th, piece: v } }), t("rules.spawnPiece"))}{squaresField(i, "spawn", th.square ? [th.square] : [])}</>}
+              {th.type === "teleport" && <><span className="hint">{t("rules.portalTo")}</span>{squaresField(i, "teleport", th.square ? [th.square] : [])}</>}
             </div>
             <div className="rule-line">
               <span className="hint">{t(w.type === "captured" ? "rules.onlyCaptured" : "rules.onlyPiece")}</span>
@@ -141,9 +155,17 @@ export function RulesEditor({ rules, setRules, pieces, teams, picking, setPickin
           </div>
         );
       })}
-      <button className="btn" disabled={rules.length >= 16} onClick={() => setRules([...rules, { when: { type: "reach", squares: [] }, then: { type: "win" }, piece: null, team: null }])}>
-        <Plus size={15} /> {t("rules.add")}
-      </button>
+      <div className="row wrap">
+        <button className="btn" disabled={rules.length >= 16} onClick={() => setRules([...rules, { when: { type: "reach", squares: [] }, then: { type: "win" }, piece: null, team: null }])}>
+          <Plus size={15} /> {t("rules.add")}
+        </button>
+        {(["lava", "ice", "portal"] as const).map((k) => (
+          <button key={k} className={`btn small special-btn sp-${k}`} disabled={rules.length >= 16} title={t(`rules.sp.${k}Hint`)}
+            onClick={() => { setRules([...rules, SPECIALS[k]]); setPicking({ rule: rules.length, field: "when" }); }}>
+            {t(`rules.sp.${k}`)}
+          </button>
+        ))}
+      </div>
       <p className="hint small">{t("rules.honest")}</p>
     </div>
   );

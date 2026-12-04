@@ -301,8 +301,8 @@ fn prepare(stream: &TcpStream) {
 /// Put a LAN game into the session: this computer plays `link.me`.
 fn install(inner: &Inner, s: &mut Session, rules: Arc<Rules>, link: LanLink) {
     interrupt(inner, s);
-    let mut seats = vec![Seat { human: true, engine: None, remote: None }; 2];
-    seats[1 - link.me as usize] = Seat { human: false, engine: None, remote: Some(link.peer.clone()) };
+    let mut seats = vec![Seat { human: true, engine: None, remote: None, partner: None }; 2];
+    seats[1 - link.me as usize] = Seat { human: false, engine: None, remote: Some(link.peer.clone()), partner: None };
     s.clock = link.tc.map(|tc| Clock::new(tc, 2));
     s.trainer = None;
     s.game = Game::new(rules);
@@ -433,7 +433,7 @@ fn watch_start(inner: &Inner, s: &mut Session, mut link: LanLink, m: Msg) -> Res
     link.board_id = board_id;
     link.tc = time_control;
     link.spectator = true;
-    s.seats = vec![Seat { human: false, engine: None, remote: Some(w) }, Seat { human: false, engine: None, remote: Some(b) }];
+    s.seats = vec![Seat { human: false, engine: None, remote: Some(w), partner: None }, Seat { human: false, engine: None, remote: Some(b), partner: None }];
     s.game = g;
     s.trainer = None;
     s.recorded = true; // spectators do not store other people's games
@@ -929,7 +929,7 @@ fn send(s: &mut Session, m: &Msg) {
 /// local, no clock, and it is not saved as a finished game.
 fn orphan(s: &mut Session) {
     for seat in s.seats.iter_mut().filter(|x| x.remote.is_some()) {
-        *seat = Seat { human: true, engine: None, remote: None };
+        *seat = Seat { human: true, engine: None, remote: None, partner: None };
     }
     s.clock = None;
     s.recorded = true;
@@ -1330,7 +1330,7 @@ mod tests {
             assert!(parse_addr(bad).is_err(), "{}", bad);
         }
         // Remote seats can only come from a LAN game.
-        let seats = vec![Seat { human: true, engine: None, remote: None }, Seat { human: false, engine: None, remote: Some("x".into()) }];
+        let seats = vec![Seat { human: true, engine: None, remote: None, partner: None }, Seat { human: false, engine: None, remote: Some("x".into()), partner: None }];
         let rules = crate::core::standard_rules();
         assert!(crate::app::validate_seats_for_test(&rules, &seats).is_err());
     }

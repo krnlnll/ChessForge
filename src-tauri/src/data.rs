@@ -19,6 +19,22 @@ pub struct Db {
     conn: Connection,
 }
 
+/// A stored game row, as exchanged by folder sync.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncGame {
+    pub ts: i64,
+    pub board_id: Option<String>,
+    pub result: Option<String>,
+    pub seats: Option<String>,
+    pub plies: Option<i64>,
+    pub pgn: Option<String>,
+    pub settings: Option<String>,
+    pub eco: Option<String>,
+    pub opening: Option<String>,
+    pub clocks: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct GameRecord {
     pub board_id: String,
@@ -614,6 +630,38 @@ impl Db {
     }
 
     /// Your games (a seat labelled "Human"), oldest first.
+    /// Every stored game as plain rows (folder sync).
+    pub fn games_export(&self) -> Vec<SyncGame> {
+        let Ok(mut st) = self.conn.prepare("SELECT ts, board_id, result, seats, plies, pgn, settings, eco, opening, clocks FROM games ORDER BY id") else { return vec![] };
+        st.query_map([], |r| {
+            Ok(SyncGame { ts: r.get(0)?, board_id: r.get(1)?, result: r.get(2)?, seats: r.get(3)?, plies: r.get(4)?, pgn: r.get(5)?, settings: r.get(6)?, eco: r.get(7)?, opening: r.get(8)?, clocks: r.get(9)? })
+        })
+        .map(|it| it.filter_map(|x| x.ok()).collect())
+        .unwrap_or_default()
+    }
+
+    /// Add games from another device that are not here yet (same time, board
+    /// and moves = the same game). They are stored as they are: not learned again.
+    pub fn games_import(&mut self, games: &[SyncGame]) -> Result<usize, String> {
+        let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        let mut added = 0;
+        for g in games {
+            let have: bool = tx
+                .query_row("SELECT EXISTS(SELECT 1 FROM games WHERE ts = ?1 AND board_id IS ?2 AND pgn IS ?3)", params![g.ts, g.board_id, g.pgn], |r| r.get(0))
+                .map_err(|e| e.to_string())?;
+            if !have {
+                tx.execute(
+                    "INSERT INTO games(ts,board_id,result,seats,plies,pgn,settings,eco,opening,clocks) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+                    params![g.ts, g.board_id, g.result, g.seats, g.plies, g.pgn, g.settings, g.eco, g.opening, g.clocks],
+                )
+                .map_err(|e| e.to_string())?;
+                added += 1;
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(added)
+    }
+
     pub fn human_games(&self) -> Vec<HumanGame> {
         let Ok(mut st) = self.conn.prepare("SELECT id, ts, board_id, result, settings, pgn, clocks FROM games WHERE seats LIKE '%Human%' ORDER BY id") else { return vec![] };
         st.query_map([], |r| Ok(HumanGame { id: r.get(0)?, ts: r.get(1)?, board_id: r.get(2)?, result: r.get(3)?, settings: r.get::<_, Option<String>>(4)?.unwrap_or_default(), pgn: r.get(5)?, clocks: r.get(6)? }))

@@ -1,0 +1,41 @@
+{
+  "id": "hex-rook",
+  "name": "Hex rook",
+  "symbol": "R",
+  "value": 450,
+  "role": "rook",
+  "looksLike": "rook",
+  "description": "Slides any distance to the six neighbouring directions.",
+  "moves": [
+    {
+      "kind": "rider",
+      "offsets": [
+        [
+          1,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          -1,
+          1
+        ],
+        [
+          -1,
+          0
+        ],
+        [
+          0,
+          -1
+        ],
+        [
+          1,
+          -1
+        ]
+      ]
+    }
+  ],
+  "castlePartner": false
+}

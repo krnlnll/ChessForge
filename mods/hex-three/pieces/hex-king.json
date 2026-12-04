@@ -1,0 +1,65 @@
+{
+  "id": "hex-king",
+  "name": "Hex king",
+  "symbol": "K",
+  "value": 0,
+  "role": "king",
+  "looksLike": "king",
+  "description": "One step to any of the twelve cells around it (six neighbours, six diagonals). Captured = out of the game.",
+  "moves": [
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          1,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          -1,
+          1
+        ],
+        [
+          -1,
+          0
+        ],
+        [
+          0,
+          -1
+        ],
+        [
+          1,
+          -1
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          -1,
+          2
+        ],
+        [
+          -2,
+          1
+        ],
+        [
+          -1,
+          -1
+        ],
+        [
+          1,
+          -2
+        ],
+        [
+          2,
+          -1
+        ]
+      ]
+    }
+  ],
+  "royal": true
+}

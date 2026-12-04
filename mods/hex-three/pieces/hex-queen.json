@@ -1,0 +1,64 @@
+{
+  "id": "hex-queen",
+  "name": "Hex queen",
+  "symbol": "Q",
+  "value": 900,
+  "role": "queen",
+  "looksLike": "queen",
+  "description": "Rook and bishop together: twelve directions.",
+  "moves": [
+    {
+      "kind": "rider",
+      "offsets": [
+        [
+          1,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          -1,
+          1
+        ],
+        [
+          -1,
+          0
+        ],
+        [
+          0,
+          -1
+        ],
+        [
+          1,
+          -1
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          -1,
+          2
+        ],
+        [
+          -2,
+          1
+        ],
+        [
+          -1,
+          -1
+        ],
+        [
+          1,
+          -2
+        ],
+        [
+          2,
+          -1
+        ]
+      ]
+    }
+  ]
+}

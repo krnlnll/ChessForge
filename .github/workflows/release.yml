@@ -1,4 +1,4 @@
-# Desktop release: build the signed Windows installer and publish it, with the
+# Desktop release: build the signed installers (Windows, macOS, Linux) and publish them, with the
 # updater manifest (latest.json), to the Releases of krnlnll/ChessReleases — the one
 # public place the opt-in updater reads. Runs when a version tag (v1.2.3) is pushed.
 #
@@ -16,15 +16,33 @@ permissions:
   contents: read
 
 jobs:
-  windows:
-    runs-on: windows-latest
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            args: ""
+          # macOS: one universal build (Apple Silicon + Intel). Not notarised: no paid Apple account.
+          - os: macos-latest
+            args: "--target universal-apple-darwin"
+          - os: ubuntu-22.04
+            args: ""
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Linux build libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
@@ -45,8 +63,9 @@ jobs:
           # The tag is created in ChessReleases, on its own main branch.
           releaseCommitish: main
           releaseName: ChessForge ${{ github.ref_name }}
-          releaseBody: ChessForge desktop ${{ github.ref_name }}. Windows installer below; the app's opt-in updater installs it after checking its signature.
+          releaseBody: ChessForge desktop ${{ github.ref_name }}. Installers for Windows, macOS and Linux below; the app's opt-in updater installs them after checking their signature.
           releaseDraft: false
           prerelease: false
           uploadUpdaterJson: true
           updaterJsonPreferNsis: true
+          args: ${{ matrix.args }}

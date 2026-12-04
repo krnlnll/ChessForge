@@ -159,9 +159,27 @@ pub struct Rules {
     pub goal_dist: Vec<i32>,
     /// Per team: (kind, pattern) pairs able to capture, for reverse attack lookup.
     attackers: Vec<Vec<(u8, u16)>>,
+    /// Hex boards: each cell's team-frame rank per team (empty on square boards).
+    pub rank_tab: Vec<Vec<i32>>,
     /// Per team: starts with a royal piece. Teams without one (Horde's pawns)
     /// are eliminated when they have no pieces left instead.
     pub royal_team: Vec<bool>,
+}
+
+/// Card chess: the card the side to move holds this turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Card {
+    /// No effect.
+    Calm,
+    /// Move again (not after giving check, never twice in a row).
+    Double,
+    /// Enemy pieces next to the piece you moved skip their next move.
+    Freeze,
+    /// Any of your pawns may step two cells forward (both empty).
+    Rush,
+    /// Your king may move two cells in a straight line (both empty, no capture).
+    Sprint,
 }
 
 const KING_DIRS: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
@@ -213,11 +231,22 @@ impl Rules {
             .teams
             .iter()
             .map(|t| {
-                let (fwd, right) = match t.forward {
-                    Facing::North => ((0, 1), (1, 0)),
-                    Facing::South => ((0, -1), (-1, 0)),
-                    Facing::East => ((1, 0), (0, -1)),
-                    Facing::West => ((-1, 0), (0, 1)),
+                let (fwd, right) = if board.hex {
+                    // Axial coordinates: a 60° turn maps (q, r) to (-r, q + r).
+                    let turn = |mut v: (i32, i32)| {
+                        for _ in 0..t.turn % 6 {
+                            v = (-v.1, v.0 + v.1);
+                        }
+                        v
+                    };
+                    (turn((0, 1)), turn((1, 0)))
+                } else {
+                    match t.forward {
+                        Facing::North => ((0, 1), (1, 0)),
+                        Facing::South => ((0, -1), (-1, 0)),
+                        Facing::East => ((1, 0), (0, -1)),
+                        Facing::West => ((-1, 0), (0, 1)),
+                    }
                 };
                 Team { name: t.name.clone(), color: t.color.clone(), fwd, right }
             })
@@ -231,6 +260,9 @@ impl Rules {
                 return Ok(k);
             }
             let d = *by_id.get(id).ok_or_else(|| format!("board {}: unknown piece '{}'", board.id, id))?;
+            if board.hex && d.moves.iter().any(|p| p.symmetry != Symmetry::None) {
+                return Err(format!("board {}: piece '{}' uses square symmetry; hex boards need explicit offsets", board.id, id));
+            }
             if kinds.len() >= 254 {
                 return Err("too many piece kinds".into());
             }
@@ -335,6 +367,9 @@ impl Rules {
         if board.is_variant_ruleset() && (nt != 2 || !rule_ok) {
             return Err(format!("board {}: variant rules need 2 teams and royalRule \"{}\"", board.id, if capture_variant { "capture" } else { "checkmate" }));
         }
+        if board.cards && (board.drops || board.duck || board.fog) {
+            return Err(format!("board {}: card chess cannot be mixed with drops, the duck or fog", board.id));
+        }
         if board.duck && (ncell > NO_SQ as usize || board.drops) {
             return Err(format!("board {}: duck boards need at most 255 cells and no drops", board.id));
         }
@@ -358,11 +393,29 @@ impl Rules {
             })
             .collect();
 
+        // Hex: rank = the cell's forward coordinate in the team's frame, 0 on its home edge.
+        let rank_tab: Vec<Vec<i32>> = if board.hex {
+            teams
+                .iter()
+                .map(|t| {
+                    let det = t.right.0 * t.fwd.1 - t.right.1 * t.fwd.0;
+                    let b: Vec<i32> = (0..ncell as i32).map(|c| (t.right.0 * (c / w) - t.right.1 * (c % w)) / det).collect();
+                    let min = (0..ncell).filter(|&c| active[c]).map(|c| b[c]).min().unwrap_or(0);
+                    b.iter().map(|v| v - min).collect()
+                })
+                .collect()
+        } else {
+            vec![]
+        };
         let promo_rank = teams
             .iter()
-            .map(|t| {
-                let extent = if t.fwd.0 == 0 { h } else { w };
-                board.promotion_rank.map(|r| r as i32).unwrap_or(extent - 1)
+            .enumerate()
+            .map(|(i, t)| {
+                let far = match rank_tab.get(i) {
+                    Some(tab) => (0..ncell).filter(|&c| active[c]).map(|c| tab[c]).max().unwrap_or(0),
+                    None => (if t.fwd.0 == 0 { h } else { w }) - 1,
+                };
+                board.promotion_rank.map(|r| r as i32).unwrap_or(far)
             })
             .collect();
 
@@ -410,7 +463,7 @@ impl Rules {
             })
             .collect();
         let count_checks = board.checks_to_win.is_some() || custom.iter().any(|r| matches!(r.when, super::custom::CWhen::Checks(_)));
-        let has_freeze = kinds.iter().any(|k| k.desc.on_capture == CaptureEffect::Freeze) || custom.iter().any(|r| matches!(r.then, super::custom::CThen::Freeze));
+        let has_freeze = board.cards || kinds.iter().any(|k| k.desc.on_capture == CaptureEffect::Freeze) || custom.iter().any(|r| matches!(r.then, super::custom::CThen::Freeze));
         let std_ids = ["pawn", "knight", "bishop", "rook", "queen", "king"];
         let standard = w == 8
             && h == 8
@@ -462,6 +515,7 @@ impl Rules {
             goal,
             goal_dist,
             attackers,
+            rank_tab,
             royal_team: vec![],
         };
         let mut pos = rules.start;
@@ -502,6 +556,9 @@ impl Rules {
     /// Team-frame rank of a cell (0 = that team's back edge).
     #[inline]
     pub fn rank(&self, team: usize, idx: usize) -> i32 {
+        if let Some(tab) = self.rank_tab.get(team) {
+            return tab[idx];
+        }
         let (x, y) = self.xy(idx);
         match self.teams[team].fwd {
             (0, 1) => y,
@@ -510,6 +567,23 @@ impl Rules {
             _ => self.w - 1 - x,
         }
     }
+    /// Card chess: the card is drawn from the position itself (its hash), so the
+    /// same position always holds the same card: replays, repetition and the
+    /// engine's search all agree, and nobody can see a future card.
+    pub fn card(&self, pos: &Position) -> Option<Card> {
+        if !self.board.cards || pos.bonus {
+            return None;
+        }
+        let mut st = pos.hash ^ 0xCA4D_5EED;
+        Some(match splitmix(&mut st) % 6 {
+            0 | 1 => Card::Calm,
+            2 => Card::Double,
+            3 => Card::Freeze,
+            4 => Card::Rush,
+            _ => Card::Sprint,
+        })
+    }
+
     pub fn kind(&self, p: Piece) -> &Kind {
         &self.kinds[p.k()]
     }
@@ -889,6 +963,29 @@ impl Rules {
         if kind.desc.castles && p.flags & F_MOVED == 0 {
             self.castle_moves(pos, from, team, out);
         }
+        match self.card(pos) {
+            Some(Card::Rush) if kind.desc.role == Role::Pawn => {
+                let f = self.teams[team].fwd;
+                self.card_step(pos, from, f, promotes, out);
+            }
+            Some(Card::Sprint) if kind.desc.royal => {
+                for d in KING_DIRS {
+                    self.card_step(pos, from, d, false, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Card move: two empty cells in direction `d` (skipped if already generated).
+    fn card_step(&self, pos: &Position, from: usize, d: (i32, i32), promotes: bool, out: &mut Vec<Move>) {
+        let (x, y) = self.xy(from);
+        let free = |c: Option<usize>| c.filter(|&c| pos.cells[c].is_empty() && c != pos.duck as usize);
+        if let (Some(_), Some(c)) = (free(self.cell(x + d.0, y + d.1)), free(self.cell(x + 2 * d.0, y + 2 * d.1))) {
+            if !out.iter().any(|m| m.from as usize == from && m.to as usize == c) {
+                self.push_with_promo(pos.side as usize, from, c, 0, promotes, out);
+            }
+        }
     }
 
     /// Crazyhouse drops: any piece in hand onto any empty cell; promoting pieces
@@ -1099,6 +1196,7 @@ impl Rules {
             }
         };
         let old_ep = pos.ep;
+        let card = self.card(pos);
         let ctx = (!self.custom.is_empty()).then(|| {
             let victim_sq = if mv.flags & M_EP != 0 { old_ep.map(|e| e.1 as usize).unwrap_or(to) } else { to };
             let captured = (mv.is_capture() && mv.flags & M_CASTLE == 0).then(|| (pos.cells[victim_sq], victim_sq)).filter(|(v, _)| !v.is_empty());
@@ -1237,15 +1335,30 @@ impl Rules {
             }
         }
 
-        // Custom rules run after the move itself (they may grant an extra move).
-        let extra = match &ctx {
-            Some(c) => {
-                let e = self.fire_rules(pos, c);
-                self.set_bonus(pos, e);
-                e
+        if card == Some(Card::Freeze) && pos.cells[to].team as usize == team && !pos.cells[to].is_empty() {
+            let (x, y) = self.xy(to);
+            for (dx, dy) in KING_DIRS {
+                if let Some(c) = self.cell(x + dx, y + dy) {
+                    let p = pos.cells[c];
+                    if !p.is_empty() && p.team as usize != team {
+                        self.set(pos, c, Piece { flags: p.flags | F_FROZEN, ..p });
+                    }
+                }
             }
+        }
+
+        // Custom rules run after the move itself (they may grant an extra move).
+        let mut extra = match &ctx {
+            Some(c) => self.fire_rules(pos, c),
             None => false,
         };
+        // Double card: move again, unless that move gave check.
+        if card == Some(Card::Double) && !pos.bonus && self.n_teams() == 2 && !self.in_check(pos, 1 - team) {
+            extra = true;
+        }
+        if ctx.is_some() || self.board.cards {
+            self.set_bonus(pos, extra);
+        }
         self.end_turn(pos, team, extra);
     }
 

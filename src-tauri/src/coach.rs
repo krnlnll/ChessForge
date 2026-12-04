@@ -117,8 +117,8 @@ pub(crate) fn teach_start_in(inner: &Inner) -> Res<GameView> {
         return Err("go to the latest move to teach".into());
     }
     let last = s.game.moves.last().ok_or("no move to correct yet")?.team as usize;
-    if s.seats.get(last).is_none_or(|x| x.human) {
-        return Err("the last move was not an engine's".into());
+    if s.seats.get(last).is_none_or(|x| x.human || x.partner.is_some()) {
+        return Err("the last move was not an engine's (teaching is off in 2 v 2)".into());
     }
     interrupt(inner, &mut s);
     s.game.undo_last();
@@ -177,7 +177,7 @@ pub fn lesson_delete(state: State<'_, AppState>, board_id: String, pos: String) 
 
 /// After a finished game against a rival bot, update its memory of you.
 pub(crate) fn remember_rival(inner: &Inner, s: &Session) {
-    if s.seats.len() != 2 || s.lan.is_some() || s.seats.iter().filter(|x| x.human).count() != 1 {
+    if s.seats.len() != 2 || s.lan.is_some() || s.seats.iter().filter(|x| x.human).count() != 1 || s.seats.iter().any(|x| x.partner.is_some()) {
         return;
     }
     let me = s.seats.iter().position(|x| x.human).expect("one human");
@@ -548,7 +548,7 @@ mod tests {
     fn engine_seat(persona: Option<&str>) -> Seat {
         let mut e = default_engine();
         e.persona = persona.map(String::from);
-        Seat { human: false, engine: Some(e), remote: None }
+        Seat { human: false, engine: Some(e), remote: None, partner: None }
     }
 
     #[test]
@@ -557,7 +557,7 @@ mod tests {
         let inner = crate::app::test_inner(&dir);
         {
             let mut s = lock(&inner.session);
-            *s = Session::fresh(s.game.rules.clone(), vec![Seat { human: true, engine: None, remote: None }, engine_seat(None)]);
+            *s = Session::fresh(s.game.rules.clone(), vec![Seat { human: true, engine: None, remote: None, partner: None }, engine_seat(None)]);
             s.game.play_uci("e2e4").unwrap();
             s.game.play_uci("a7a6").unwrap(); // the engine's move we do not like
         }
@@ -598,7 +598,7 @@ mod tests {
         let id = lock(&inner.catalog).personalities.iter().find(|p| p.elo.is_some()).map(|p| p.id.clone()).expect("a rival bot");
         {
             let mut s = lock(&inner.session);
-            *s = Session::fresh(s.game.rules.clone(), vec![Seat { human: true, engine: None, remote: None }, engine_seat(Some(&id))]);
+            *s = Session::fresh(s.game.rules.clone(), vec![Seat { human: true, engine: None, remote: None, partner: None }, engine_seat(Some(&id))]);
             for m in ["e2e4", "e7e5", "f1c4", "b8c6", "d1h5", "g8f6", "h5f7"] {
                 s.game.play_uci(m).unwrap();
             }

@@ -30,6 +30,34 @@ pub struct Seat {
     /// LAN opponent's name (seats created by LAN games only).
     #[serde(default)]
     pub remote: Option<String>,
+    /// 2 v 2 on one board: this team's second player. The two take turns:
+    /// this seat plays the team's 1st, 3rd, 5th... turn, the partner the others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partner: Option<Box<Seat>>,
+}
+
+/// 2 v 2: which of a team's two players has (or had) the turn at the cursor
+/// (0 = the seat, 1 = its partner). An extra move stays with the same player.
+pub(crate) fn partner_turn(g: &Game, team: usize) -> usize {
+    let mut turns = 0;
+    let mut prev = None;
+    for m in &g.moves[..g.cursor] {
+        if m.team as usize == team && prev != Some(team) {
+            turns += 1;
+        }
+        prev = Some(m.team as usize);
+    }
+    let continuing = prev == Some(team) && g.current().side as usize == team;
+    if continuing { (turns + 1) % 2 } else { turns % 2 }
+}
+
+/// The player who moves for `team` now (the partner on its turns in 2 v 2).
+pub(crate) fn active_seat<'a>(s: &'a Session, team: usize) -> Option<&'a Seat> {
+    let seat = s.seats.get(team)?;
+    match &seat.partner {
+        Some(p) if partner_turn(&s.game, team) == 1 => Some(p),
+        _ => Some(seat),
+    }
 }
 
 pub struct Session {
@@ -261,7 +289,7 @@ impl Inner {
         let rules = Arc::new(crate::core::standard_rules());
         let mut ai = default_engine();
         ai.elo = Some(1500);
-        let session = Session::fresh(rules.clone(), vec![Seat { human: true, engine: None, remote: None }, Seat { human: false, engine: Some(ai), remote: None }]);
+        let session = Session::fresh(rules.clone(), vec![Seat { human: true, engine: None, remote: None, partner: None }, Seat { human: false, engine: Some(ai), remote: None, partner: None }]);
         let mut rc = HashMap::new();
         rc.insert("standard".to_string(), rules);
         Ok(Inner {
@@ -452,6 +480,40 @@ pub struct GameView {
     notes: crate::core::annot::Notes,
     /// Teaching: the team whose move you are correcting (None = not teaching).
     pub(crate) teaching: Option<u8>,
+    /// Hexagonal cells (axial coordinates).
+    hex: bool,
+    /// Card chess: the card the side to move holds.
+    card: Option<crate::core::rules::Card>,
+    /// Special squares made by the rule editor (lava, ice, portals).
+    specials: Vec<SpecialView>,
+    /// 2 v 2: per team, whether the partner (1) or the first player (0) has the turn.
+    partner_turn: Vec<u8>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpecialView {
+    cell: u8,
+    /// "lava", "ice" or "portal".
+    kind: &'static str,
+    /// Portal exit.
+    to: Option<u8>,
+}
+
+fn specials(r: &Rules) -> Vec<SpecialView> {
+    use crate::core::custom::{CThen, CWhen};
+    let mut out = Vec::new();
+    for rule in &r.custom {
+        let CWhen::Reach(m) = &rule.when else { continue };
+        let (kind, to) = match rule.then {
+            CThen::Remove => ("lava", None),
+            CThen::Slide => ("ice", None),
+            CThen::Teleport(c) => ("portal", Some(c as u8)),
+            _ => continue,
+        };
+        out.extend((0..m.len()).filter(|&c| m[c]).map(|c| SpecialView { cell: c as u8, kind, to }));
+    }
+    out
 }
 
 #[derive(Clone, Serialize)]
@@ -463,6 +525,16 @@ pub struct HandView {
 
 pub(crate) fn game_view(s: &Session) -> GameView {
     let mut v = view_of(&s.game, &s.seats, s.god_lock, s.gen, s.clock.as_ref());
+    if s.seats.iter().any(|x| x.partner.is_some()) {
+        // 2 v 2: each team's seat in the view is the player whose turn it is,
+        // with the teammate as its partner (the UI reads whose move it is from it).
+        v.partner_turn = (0..s.seats.len()).map(|t| partner_turn(&s.game, t) as u8).collect();
+        for (t, seat) in s.seats.iter().enumerate() {
+            if let (Some(p), 1) = (&seat.partner, v.partner_turn[t]) {
+                v.seats[t] = Seat { partner: Some(Box::new(Seat { partner: None, ..seat.clone() })), ..(**p).clone() };
+            }
+        }
+    }
     v.notes = s.notes.clone();
     v.teaching = s.teaching;
     // Adaptive engines show the level they are playing at right now.
@@ -569,10 +641,18 @@ pub(crate) fn view_of(g: &Game, seats: &[Seat], god_lock: bool, gen: u64, clock:
         duck_due: pos.duck_due,
         notes: Default::default(),
         teaching: None,
+        hex: r.board.hex,
+        card: r.card(pos),
+        specials: specials(r),
+        partner_turn: vec![],
     }
 }
 
 pub(crate) fn seat_label(seat: &Seat) -> String {
+    if let Some(p) = &seat.partner {
+        let one = Seat { partner: None, ..seat.clone() };
+        return format!("{} & {}", seat_label(&one), seat_label(p));
+    }
     if let Some(name) = &seat.remote {
         return format!("{} (LAN)", name);
     }
@@ -612,6 +692,7 @@ pub(crate) fn maybe_record(inner: &Inner, s: &mut Session) {
     }
     drop(db);
     crate::coach::remember_rival(inner, s);
+    crate::keeper::after_game();
 }
 
 fn validate_seats(r: &Rules, seats: &[Seat]) -> Result<(), String> {
@@ -621,7 +702,14 @@ fn validate_seats(r: &Rules, seats: &[Seat]) -> Result<(), String> {
     if seats.len() != r.n_teams() {
         return Err(format!("this board needs {} seats", r.n_teams()));
     }
-    for s in seats {
+    if seats.iter().any(|s| s.partner.is_some()) && (r.n_teams() != 2 || seats.iter().any(|s| s.partner.is_none())) {
+        return Err("2 v 2 needs a 2-player board and a partner on both sides".into());
+    }
+    let all: Vec<&Seat> = seats.iter().flat_map(|s| std::iter::once(s).chain(s.partner.as_deref())).collect();
+    if all.iter().any(|s| s.partner.as_ref().is_some_and(|p| p.partner.is_some())) {
+        return Err("a partner cannot have a partner".into());
+    }
+    for s in all {
         if s.remote.is_some() {
             return Err("remote seats are created by LAN games only".into());
         }
@@ -959,10 +1047,24 @@ pub fn puzzle_load(state: State<'_, AppState>, id: i64) -> Res<GameView> {
     s.notes.clear();
     s.clock = None;
     s.trainer = None;
-    s.seats = vec![Seat { human: true, engine: None, remote: None }; rules.n_teams()];
+    s.seats = vec![Seat { human: true, engine: None, remote: None, partner: None }; rules.n_teams()];
     s.game = Game::from_position(rules, pos);
     s.recorded = true; // exercises are not learned as games
     Ok(game_view(&s))
+}
+
+/// A puzzle position (plus moves) for the desktop widget, without touching the game.
+#[tauri::command]
+pub fn puzzle_peek(state: State<'_, AppState>, id: i64, moves: Vec<String>) -> Res<GameView> {
+    let inner = &state.0;
+    let p = lock(&inner.db).puzzles().into_iter().find(|p| p.id == id).ok_or("puzzle not found")?;
+    let rules = inner.rules_for(&p.board_id)?;
+    let mut g = Game::from_position(rules.clone(), from_fen(&rules, &p.fen)?);
+    for m in moves.iter().take(40) {
+        g.play_uci(m)?;
+    }
+    let seats = vec![Seat { human: true, engine: None, remote: None, partner: None }; rules.n_teams()];
+    Ok(view_of(&g, &seats, false, 0, None))
 }
 
 #[derive(Serialize)]
@@ -1050,7 +1152,7 @@ pub fn trainer_start(state: State<'_, AppState>, team: u8, source: Option<String
     s.training = Training::default();
     s.notes.clear();
     s.clock = None;
-    s.seats = vec![Seat { human: true, engine: None, remote: None }; 2];
+    s.seats = vec![Seat { human: true, engine: None, remote: None, partner: None }; 2];
     s.game = Game::new(rules);
     s.trainer = Some(team.min(1));
     s.training.repertoire = source.as_deref() == Some("repertoire");
@@ -1199,7 +1301,7 @@ pub fn endgame_start(state: State<'_, AppState>, kind: String, index: usize) -> 
     s.notes.clear();
     s.clock = None;
     s.trainer = None;
-    s.seats = vec![Seat { human: true, engine: None, remote: None }, Seat { human: false, engine: Some(defender), remote: None }];
+    s.seats = vec![Seat { human: true, engine: None, remote: None, partner: None }, Seat { human: false, engine: Some(defender), remote: None, partner: None }];
     s.game = Game::from_position(rules, pos);
     s.training.endgame = true;
     s.recorded = true;
@@ -1394,13 +1496,13 @@ pub(crate) fn play_local(inner: &Inner, uci: &str, god_override: bool) -> Res<Ga
     if crate::lan::is_spectator(&s) {
         return Err("spectators can only watch".into());
     }
-    if s.seats.get(side).is_some_and(|x| x.remote.is_some()) {
+    if active_seat(&s, side).is_some_and(|x| x.remote.is_some()) {
         return Err("it is your opponent's turn".into());
     }
     if s.lan.is_some() && !s.game.at_tip() {
         return Err("go to the latest move to play".into());
     }
-    let human = s.seats.get(side).map(|x| x.human).unwrap_or(true);
+    let human = active_seat(&s, side).map(|x| x.human).unwrap_or(true);
     if !human && s.training.campaign.is_some() {
         return Err("God mode is off during a campaign level".into());
     }
@@ -1538,7 +1640,7 @@ pub async fn engine_move(state: State<'_, AppState>) -> Res<EngineMoveResult> {
             if s.teaching.is_some() {
                 return Err("waiting for your correction (teaching)".to_string());
             }
-            let seat = s.seats.get(side).ok_or("no seat")?;
+            let seat = active_seat(&s, side).ok_or("no seat")?;
             if seat.human {
                 return Err("it is a human's turn".to_string());
             }
@@ -1697,19 +1799,48 @@ pub struct AnalysisView {
     why: Vec<crate::engines::explain::Reason>,
 }
 
+/// The game at the cursor with `moves` played on a copy (the split-screen board).
+/// The session game is never touched; every move is checked by the core.
+pub(crate) fn explored(s: &Session, moves: &[String]) -> Res<Game> {
+    if moves.len() > 300 {
+        return Err("that line is too long".into());
+    }
+    let mut g = s.game.clone();
+    for m in moves {
+        g.play_uci(m)?;
+    }
+    Ok(g)
+}
+
+/// A view of the split-screen board: the game position plus your own line.
 #[tauri::command]
-pub async fn analyze(state: State<'_, AppState>, engine_id: Option<String>, move_time_ms: u64, power: Option<u32>, style: Option<styles::Style>) -> Res<AnalysisView> {
+pub fn explore_view(state: State<'_, AppState>, moves: Vec<String>) -> Res<GameView> {
+    let s = lock(&state.0.session);
+    if lan_live(&s) || s.game.rules.board.fog || !matches!(s.veil, crate::training::Veil::Off) {
+        return Err("the analysis board is off in LAN games, fog of war and blindfold training".into());
+    }
+    let g = explored(&s, &moves)?;
+    let seats = vec![Seat { human: true, engine: None, remote: None, partner: None }; g.rules.n_teams()];
+    let mut v = view_of(&g, &seats, false, 0, None);
+    v.history.drain(..s.game.cursor.min(v.history.len()));
+    Ok(v)
+}
+
+#[tauri::command]
+pub async fn analyze(state: State<'_, AppState>, engine_id: Option<String>, move_time_ms: u64, power: Option<u32>, style: Option<styles::Style>, extra: Option<Vec<String>>) -> Res<AnalysisView> {
     let inner = state.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let input = {
             let s = lock(&inner.session);
-            if s.game.outcome() != Outcome::Ongoing {
-                return Err("game is over".to_string());
-            }
             if lan_live(&s) {
                 return Err(if s.game.rules.board.fog { "analysis is off in fog of war" } else { "analysis is off during a LAN game" }.to_string());
             }
-            search_input(&s.game)
+            // The split-screen board analyses its own line from the game position.
+            let g = explored(&s, extra.as_deref().unwrap_or_default())?;
+            if g.outcome() != Outcome::Ongoing {
+                return Err("game is over".to_string());
+            }
+            search_input(&g)
         };
         let r = input.rules.clone();
         let mut spec = engine_id
@@ -1900,7 +2031,7 @@ pub(crate) fn start_tournament(app: tauri::AppHandle, inner: Arc<Inner>, config:
     let banter_state = Mutex::new(crate::roundtable::Banter::default());
     let llm_inner = inner.clone();
     let on_move = move |g: &Game, round: &str, white: &EngineSpec, black: &EngineSpec, d: &Decision| {
-        let seats = vec![Seat { human: false, engine: None, remote: None }; 2];
+        let seats = vec![Seat { human: false, engine: None, remote: None, partner: None }; 2];
         let banter = if banter_on {
             let mover = g.moves.last().map_or(0, |m| m.team);
             let (ms, os) = if mover == 0 { (white.style, black.style) } else { (black.style, white.style) };
@@ -2234,7 +2365,7 @@ fn load_into_session(inner: &Inner, game: Game) -> GameView {
     s.notes.clear();
     s.clock = None;
     s.trainer = None;
-    s.seats = vec![Seat { human: true, engine: None, remote: None }; game.rules.n_teams()];
+    s.seats = vec![Seat { human: true, engine: None, remote: None, partner: None }; game.rules.n_teams()];
     s.game = game;
     s.recorded = true; // already stored, or someone else's game
     game_view(&s)
@@ -2652,7 +2783,7 @@ fn corr_read(inner: &Inner, path: &str) -> Res<CorrView> {
     s.training = Training::default();
     s.clock = None;
     s.trainer = None;
-    s.seats = vec![Seat { human: true, engine: None, remote: None }; 2];
+    s.seats = vec![Seat { human: true, engine: None, remote: None, partner: None }; 2];
     s.game = game;
     s.recorded = false;
     s.notes = f.notes.into_iter().filter(|(p, a)| *p <= plies && !a.is_empty()).map(|(p, a)| (p, a.cleaned(|sq| rules.parse_sq(sq).is_some()))).collect();
@@ -2858,8 +2989,8 @@ pub fn campaign_start(state: State<'_, AppState>, id: String) -> Res<GameView> {
     bot.name = persona.name_in(&ui_lang(&lock(&inner.db)));
     bot.elo = Some(level.elo);
     bot.persona = Some(persona.id.clone());
-    let mut seats = vec![Seat { human: true, engine: None, remote: None }; 2];
-    seats[1 - level.color as usize] = Seat { human: false, engine: Some(bot), remote: None };
+    let mut seats = vec![Seat { human: true, engine: None, remote: None, partner: None }; 2];
+    seats[1 - level.color as usize] = Seat { human: false, engine: Some(bot), remote: None, partner: None };
     let mut s = lock(&inner.session);
     interrupt(inner, &mut s);
     crate::lan::drop_link(inner, &mut s, "the other player left the game");
@@ -2946,7 +3077,7 @@ pub fn srs_opening_load(state: State<'_, AppState>, item: String) -> Res<GameVie
     s.notes.clear();
     s.clock = None;
     s.trainer = None;
-    s.seats = vec![Seat { human: true, engine: None, remote: None }; 2];
+    s.seats = vec![Seat { human: true, engine: None, remote: None, partner: None }; 2];
     s.game = Game::from_position(rules, pos);
     s.training.drill = Some(item);
     s.recorded = true;
@@ -3058,7 +3189,7 @@ pub fn guess_start(state: State<'_, AppState>, game_id: Option<i64>, side: u8) -
     s.notes.clear();
     s.clock = None;
     s.trainer = None;
-    s.seats = vec![Seat { human: true, engine: None, remote: None }; 2];
+    s.seats = vec![Seat { human: true, engine: None, remote: None, partner: None }; 2];
     s.game = Game::from_position(full.rules.clone(), full.positions[0]);
     s.recorded = true;
     s.training.guess = Some(GuessState { moves: full.moves.iter().map(|m| m.uci.clone()).collect(), side: side.min(1), idx: 0, score: 0, max: 0, white, black });
@@ -3138,7 +3269,7 @@ pub fn calc_start(state: State<'_, AppState>) -> Res<CalcView> {
     s.notes.clear();
         s.clock = None;
         s.trainer = None;
-        s.seats = vec![Seat { human: true, engine: None, remote: None }; 2];
+        s.seats = vec![Seat { human: true, engine: None, remote: None, partner: None }; 2];
         s.game = Game::from_position(full.rules.clone(), full.positions[k]);
         s.recorded = true;
         s.training.calc = Some(CalcState { line: ucis, final_pos, history });
@@ -3271,7 +3402,8 @@ pub(crate) fn rated_games(db: &Db) -> (Vec<crate::profile::RatedGame>, usize) {
     let mut unrated = 0;
     for g in db.human_games() {
         let Ok(seats) = serde_json::from_str::<Vec<Seat>>(&g.settings) else { continue };
-        if g.board_id != "standard" || seats.len() != 2 || seats.iter().filter(|s| s.human).count() != 1 {
+        // 2 v 2 games are not rated (two people share a side).
+        if g.board_id != "standard" || seats.len() != 2 || seats.iter().filter(|s| s.human).count() != 1 || seats.iter().any(|s| s.partner.is_some()) {
             continue;
         }
         let me = seats.iter().position(|s| s.human).expect("one human");
@@ -3300,7 +3432,7 @@ pub(crate) fn my_games(inner: &Inner) -> Res<Vec<(i64, Game, u8, Option<Vec<Opti
         .filter(|g| g.board_id == "standard")
         .filter_map(|g| {
             let seats: Vec<Seat> = serde_json::from_str(&g.settings).ok()?;
-            let me = (seats.iter().filter(|s| s.human).count() == 1).then(|| seats.iter().position(|s| s.human)).flatten()? as u8;
+            let me = (seats.iter().filter(|s| s.human).count() == 1 && seats.iter().all(|s| s.partner.is_none())).then(|| seats.iter().position(|s| s.human)).flatten()? as u8;
             let parsed = crate::core::pgn::parse_pgn(&g.pgn);
             let game = crate::core::pgn::replay(rules.clone(), parsed.first()?).ok()?;
             let clocks = g.clocks.as_deref().and_then(|c| serde_json::from_str(c).ok());
@@ -3616,6 +3748,34 @@ mod campaign_tests {
         assert_eq!(lock(&main.db).daily_get(10).puzzles, 1);
     }
 
+    /// 2 v 2: partners take turns for their side; an extra move stays with the same player.
+    #[test]
+    fn two_versus_two_partners_take_turns() {
+        let inner = instance("2v2");
+        let rules = inner.rules_for("standard").unwrap();
+        let human = Seat { human: true, engine: None, remote: None, partner: None };
+        let bot = Seat { human: false, engine: Some(default_engine()), remote: None, partner: None };
+        let lonely = vec![Seat { partner: Some(Box::new(bot.clone())), ..human.clone() }, human.clone()];
+        assert!(validate_seats(&rules, &lonely).unwrap_err().contains("both sides"));
+        let seats = vec![Seat { partner: Some(Box::new(bot.clone())), ..human.clone() }, Seat { partner: Some(Box::new(human.clone())), ..human.clone() }];
+        validate_seats(&rules, &seats).unwrap();
+        {
+            let mut s = lock(&inner.session);
+            s.game = Game::new(rules.clone());
+            s.seats = seats;
+        }
+        // White's first turn: the first White player (human).
+        play_local(&inner, "e2e4", false).unwrap();
+        // Black's first turn: the first Black player (human).
+        let v = play_local(&inner, "e7e5", false).unwrap();
+        assert_eq!(v.partner_turn, vec![1, 1]);
+        // White's second turn belongs to the partner, an engine.
+        assert!(play_local(&inner, "g1f3", false).err().unwrap().contains("engine"));
+        let s = lock(&inner.session);
+        assert!(!active_seat(&s, 0).unwrap().human);
+        assert_eq!(seat_label(&s.seats[0]), format!("Human & {}", seat_label(&bot)));
+    }
+
     /// A correspondence file carries the game and its notes; a tampered file is refused.
     #[test]
     fn correspondence_files_round_trip_and_are_checked() {
@@ -3660,7 +3820,7 @@ mod campaign_tests {
         let play = |inner: &Inner, level: &'static str, moves: &[&str]| {
             let mut s = lock(&inner.session);
             s.game = Game::new(inner.rules_for("standard").unwrap());
-            s.seats = vec![Seat { human: true, engine: None, remote: None }, Seat { human: false, engine: Some(default_engine()), remote: None }];
+            s.seats = vec![Seat { human: true, engine: None, remote: None, partner: None }, Seat { human: false, engine: Some(default_engine()), remote: None, partner: None }];
             s.training = Training::default();
     s.notes.clear();
             s.training.campaign = Some(level);

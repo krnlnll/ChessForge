@@ -156,7 +156,7 @@ fn host_view(m: &HostMatch, seat: usize, gen: u64) -> BugView {
     let boards = match &m.games {
         Some(gs) => (0..2)
             .map(|b| {
-                let seats: Vec<Seat> = (0..2).map(|c| Seat { human: true, engine: None, remote: m.names[2 * b + c].clone() }).collect();
+                let seats: Vec<Seat> = (0..2).map(|c| Seat { human: true, engine: None, remote: m.names[2 * b + c].clone(), partner: None }).collect();
                 serde_json::to_value(view_of(&gs[b], &seats, false, gen, m.clocks[b].as_ref())).unwrap_or_default()
             })
             .collect(),

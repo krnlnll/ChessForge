@@ -153,9 +153,10 @@ pub struct PieceDesc {
     pub description: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum Facing {
+    #[default]
     North,
     South,
     East,
@@ -167,7 +168,13 @@ pub enum Facing {
 pub struct TeamDesc {
     pub name: String,
     pub color: String,
+    /// Square boards: the direction this team's pawns walk.
+    #[serde(default)]
     pub forward: Facing,
+    /// Hex boards: the team's frame is the base frame turned by this many 60° steps
+    /// (0, 2, 4 for three players facing the centre). Ignored on square boards.
+    #[serde(default)]
+    pub turn: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -189,6 +196,10 @@ pub struct BoardDesc {
     pub description: Option<String>,
     pub width: u32,
     pub height: u32,
+    /// Hexagonal cells in axial coordinates (x = q, y = r): six neighbours
+    /// (1,0) (0,1) (-1,1) (-1,0) (0,-1) (1,-1). Pieces must list explicit offsets.
+    #[serde(default)]
+    pub hex: bool,
     pub teams: Vec<TeamDesc>,
     /// Rows from TOP (y = height-1) to bottom (y = 0). Whitespace separated
     /// tokens: `.` empty, `#` hole (no cell), `<SYMBOL><team>` e.g. `R0`.
@@ -254,6 +265,10 @@ pub struct BoardDesc {
     /// (handled by the 4-player LAN match), not to the capturer. Humans only.
     #[serde(default)]
     pub bughouse: bool,
+    /// Card chess: every turn the side to move holds a card drawn from the
+    /// position (see `Rules::card`): calm, double move, freeze, pawn rush, king sprint.
+    #[serde(default)]
+    pub cards: bool,
     /// Custom "when X, then Y" rules from the visual rule editor (see `custom.rs`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<super::custom::RuleDesc>,
@@ -270,7 +285,7 @@ pub enum CastlingMode {
 impl BoardDesc {
     /// Any rule beyond plain chess (used to keep external engines away).
     pub fn is_variant_ruleset(&self) -> bool {
-        !self.goal_squares.is_empty() || self.checks_to_win.is_some() || self.atomic || self.castling != CastlingMode::Classic || self.random_back_rank || self.drops || self.antichess || self.no_checks || self.fog || self.duck || !self.rules.is_empty()
+        !self.goal_squares.is_empty() || self.checks_to_win.is_some() || self.atomic || self.castling != CastlingMode::Classic || self.random_back_rank || self.drops || self.antichess || self.no_checks || self.fog || self.duck || self.cards || !self.rules.is_empty()
     }
 
     /// Boards no engine may play (internal or external): Duck Chess.

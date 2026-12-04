@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Bot, ChevronLeft, ChevronRight, Copy, Film, Flag, ImageDown, LayoutGrid, Lightbulb, Pause, Play, RotateCw, SkipBack, SkipForward, Sparkles, User } from "lucide-react";
+import { Bot, ChevronLeft, ChevronRight, Clapperboard, Copy, Film, Flag, ImageDown, LayoutGrid, Lightbulb, Pause, Play, RotateCw, SkipBack, SkipForward, Sparkles, User, Video } from "lucide-react";
 import { newSpec, scoreText, TIERS, type AnalysisView, type BoardView, type CatalogView, type Decision, type EngineSpec, type GameView, type MoveClass, type Reason, type Seat, type Style, type TimeControl } from "./api";
 import { ClassBadge } from "./review";
 import { TimeControlPicker } from "./clock";
@@ -146,7 +146,10 @@ export function AnalysisCard({ catalog, view, analysis, analyzing, prefs, setPre
 
 // ---------------- moves ----------------
 
-export function MovesCard({ view, onGoto, onType, classes, onExport, exporting }: { view: GameView; onGoto: (ply: number) => void; onType: (uci: string) => void; classes?: Map<number, MoveClass>; onExport?: (kind: "png" | "gif") => void; exporting?: string | null }) {
+export function MovesCard({ view, onGoto, onType, classes, onExport, exporting, cinema, onCinema }: {
+  view: GameView; onGoto: (ply: number) => void; onType: (uci: string) => void; classes?: Map<number, MoveClass>; onExport?: (kind: "png" | "gif" | "video") => void; exporting?: string | null;
+  /** Cinematic replay is running; toggles it. */ cinema?: boolean; onCinema?: () => void;
+}) {
   const [text, setText] = useState("");
   // Duck Chess: a turn is two plies (the move, then the duck).
   const n = view.teams.length * (view.variant.includes("duck") ? 2 : 1);
@@ -188,6 +191,11 @@ export function MovesCard({ view, onGoto, onType, classes, onExport, exporting }
         <button className="btn icon small" aria-label={t("moves.prev")} onClick={() => onGoto(Math.max(0, view.cursor - 1))} disabled={atStart}><ChevronLeft size={15} /></button>
         <button className="btn icon small" aria-label={t("moves.next")} onClick={() => onGoto(view.cursor + 1)} disabled={atEnd}><ChevronRight size={15} /></button>
         <button className="btn icon small" aria-label={t("moves.last")} onClick={() => onGoto(view.history.length)} disabled={atEnd}><SkipForward size={15} /></button>
+        {onCinema && (
+          <button className="btn small" aria-pressed={!!cinema} onClick={onCinema} disabled={!cinema && view.history.length === 0} title={t("cinema.hint")}>
+            <Video size={14} /> {cinema ? t("cinema.stop") : t("cinema.start")}
+          </button>
+        )}
       </div>
       <form className="row" onSubmit={(e) => { e.preventDefault(); submit(); }}>
         <input className="grow" value={text} onChange={(e) => setText(e.target.value)} placeholder={t("moves.typePlaceholder")} aria-label={t("moves.type")} list="legal-moves" />
@@ -199,6 +207,7 @@ export function MovesCard({ view, onGoto, onType, classes, onExport, exporting }
         <div className="row wrap">
           <button className="btn small" onClick={() => onExport("png")} disabled={!!exporting}><ImageDown size={14} /> {t("export.png")}</button>
           <button className="btn small" onClick={() => onExport("gif")} disabled={!!exporting || view.history.length === 0}><Film size={14} /> {t("export.gif")}</button>
+          <button className="btn small" onClick={() => onExport("video")} disabled={!!exporting || view.history.length === 0} title={t("export.videoHint")}><Clapperboard size={14} /> {t("export.video")}</button>
           {exporting && <span className="hint">{exporting}</span>}
         </div>
       )}
@@ -231,8 +240,9 @@ function EngineGlyph({ e }: { e: EngineSpec | null }) {
   );
 }
 
-function SeatEditor({ catalog, seat, team, color, standard, humansOnly, index, onChange }: {
+function SeatEditor({ catalog, seat, team, color, standard, humansOnly, index, onChange, second }: {
   catalog: CatalogView; seat: Seat; team: string; color: string; standard: boolean; humansOnly: boolean; index: number; onChange: (s: Seat) => void;
+  /** 2 v 2: this is the side's second player. */ second?: boolean;
 }) {
   const all = humansOnly ? [] : [...catalog.engines, ...catalog.presets];
   const usable = all.filter((e) => standard || e.backend.type === "internal");
@@ -257,7 +267,7 @@ function SeatEditor({ catalog, seat, team, color, standard, humansOnly, index, o
     onChange(s);
     tourSignal("seat");
   };
-  const tn = teamName(team);
+  const tn = second ? t("team2.second", { team: teamName(team) }) : teamName(team);
   return (
     <div className="stack">
       <div className="section-title"><h3><span className="swatch" style={{ background: color }} /> {tn}</h3><span className="hint">{seat.human ? t("seat.human") : engineName(e)}</span></div>
@@ -300,11 +310,16 @@ export function PlayPanel({ catalog, view, onApply, onNew, timeControl, setTimeC
 }) {
   const [boardId, setBoardId] = useState(view.boardId);
   const board = catalog.boards.find((b) => b.id === boardId) ?? catalog.boards[0];
-  const [seats, setSeats] = useState<Seat[]>(view.seats);
-  useEffect(() => setSeats(view.seats), [view.boardId, view.seats]);
+  // 2 v 2: the view lists whoever has the turn first; put each side's first player back in front.
+  const unswap = (ss: Seat[]) => ss.map((x, i) => (x.partner && view.partnerTurn?.[i] === 1 ? { ...x.partner, partner: { ...x, partner: null } } : x));
+  const [seats, setSeats] = useState<Seat[]>(unswap(view.seats));
+  useEffect(() => setSeats(unswap(view.seats)), [view.boardId, view.seats]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => setBoardId(view.boardId), [view.boardId]);
+  const canPair = board.teams.length === 2 && !board.humansOnly;
+  const [pairs, setPairs] = useState(() => view.seats.some((x) => !!x.partner));
+  const usable = (s: Seat): Seat => (board.humansOnly ? { human: true, engine: null } : !board.standard && s.engine?.backend.type === "uci" ? { human: false, engine: newSpec() } : s);
   const fit = (n: number) => Array.from({ length: n }, (_, i) => seats[i] ?? { human: false, engine: newSpec() })
-    .map((s) => (board.humansOnly ? { human: true, engine: null } : !board.standard && s.engine?.backend.type === "uci" ? { human: false, engine: newSpec() } : s));
+    .map((s) => ({ ...usable(s), partner: pairs && canPair ? usable(s.partner ?? { human: false, engine: newSpec() }) : null }));
   const shown = fit(board.teams.length);
   return (
     <>
@@ -324,9 +339,21 @@ export function PlayPanel({ catalog, view, onApply, onNew, timeControl, setTimeC
         <div className="section-title"><h3>{t("clock.title")}</h3></div>
         <TimeControlPicker value={timeControl} onChange={setTimeControl} twoTeams={board.teams.length === 2} />
       </div>
+      {canPair && (
+        <div className="stack">
+          <Toggle label={t("team2.toggle")} checked={pairs} onChange={setPairs} />
+          <p className="hint">{t("team2.hint")}</p>
+        </div>
+      )}
       {shown.map((s, i) => (
-        <SeatEditor key={`${board.id}-${i}`} index={i} catalog={catalog} seat={s} team={board.teams[i].name} color={board.teams[i].color} standard={board.standard} humansOnly={!!board.humansOnly}
-          onChange={(ns) => setSeats(shown.map((x, j) => (j === i ? ns : x)))} />
+        <div key={`${board.id}-${i}`} className="stack">
+          <SeatEditor index={i} catalog={catalog} seat={s} team={board.teams[i].name} color={board.teams[i].color} standard={board.standard} humansOnly={!!board.humansOnly}
+            onChange={(ns) => setSeats(shown.map((x, j) => (j === i ? { ...ns, partner: x.partner } : x)))} />
+          {s.partner && (
+            <SeatEditor second index={i + 10} catalog={catalog} seat={s.partner} team={board.teams[i].name} color={board.teams[i].color} standard={board.standard} humansOnly={!!board.humansOnly}
+              onChange={(ns) => setSeats(shown.map((x, j) => (j === i ? { ...x, partner: ns } : x)))} />
+          )}
+        </div>
       ))}
       <div className="row drawer-foot">
         <button className="btn primary grow" onClick={() => onNew(board.id, shown)}>{t("play.start")}</button>

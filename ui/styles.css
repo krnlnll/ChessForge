@@ -714,3 +714,29 @@ svg.brain3d:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 .ana-power { gap: var(--sp-2); align-items: flex-end; }
 .ana-power label { min-width: 0; }
 .ana-why { margin: 0; }
+
+/* Wave 6: hex boards, special squares, cards, split screen, widget, what's new */
+.sq.mid { fill: color-mix(in srgb, var(--sq-light) 50%, var(--sq-dark)); stroke: var(--sq-line); stroke-width: 1; }
+.special { pointer-events: none; }
+.special .sp-fill { opacity: .38; }
+.special .sp-mark { font: 700 26px var(--font); text-anchor: middle; dominant-baseline: central; opacity: .8; }
+.special .sp-ring { fill: none; stroke-width: 4; stroke-dasharray: 8 6; }
+.sp-lava .sp-fill { fill: #e8571e; } .sp-lava .sp-mark { fill: #8a2a05; } .sp-lava .sp-ring { stroke: #e8571e; }
+.sp-ice .sp-fill { fill: #8fd3f4; } .sp-ice .sp-mark { stroke: #1d5f80; stroke-width: 3; stroke-linecap: round; } .sp-ice .sp-ring { stroke: #4aa9d6; }
+.sp-portal .sp-fill { fill: #9b5de5; } .sp-portal .sp-mark { fill: #4b1c82; } .sp-portal .sp-ring { stroke: #9b5de5; }
+.special-btn.sp-lava { border-color: #e8571e; } .special-btn.sp-ice { border-color: #4aa9d6; } .special-btn.sp-portal { border-color: #9b5de5; }
+.card-chip { display: inline-block; padding: 2px var(--sp-2); border-radius: var(--r-sm); border: 1px solid var(--panel-border); font-size: 12px; font-weight: 700; background: var(--panel-bg); cursor: help; }
+.card-chip.card-double { border-color: var(--accent); }
+.card-chip.card-freeze { border-color: #4aa9d6; }
+.card-chip.card-rush, .card-chip.card-sprint { border-color: var(--success); }
+.explore { display: flex; flex-direction: column; gap: var(--sp-2); flex: none; }
+.explore-head { display: flex; gap: var(--sp-2); align-items: baseline; min-width: 0; }
+.explore-head .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.explore-bar { align-items: center; }
+.is-widget body { min-width: 0; overflow: auto; }
+.widget { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); }
+.widget-head { display: flex; justify-content: space-between; align-items: center; }
+.widget-board { width: 100%; aspect-ratio: 1; }
+.whats-new ul { margin: var(--sp-1) 0 0; padding-left: var(--sp-5); }
+.update-notes summary { cursor: pointer; }
+.update-notes p { white-space: pre-wrap; }

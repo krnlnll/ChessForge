@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evalFill, outlineFor, pieceKeys, screenDims, sqName, svgInner, toScreen } from "./geometry";
+import { evalFill, hexLayout, hexPoints, outlineFor, pieceKeys, screenDims, sqName, svgInner, toScreen } from "./geometry";
 import type { GameView } from "./api";
 
 function view(cells: GameView["cells"], cursor: number, last: GameView["last"] = null): GameView {
@@ -36,5 +36,17 @@ describe("geometry", () => {
     expect(svgInner('<svg viewBox="0 0 1 1"><path/></svg>')).toBe("<path/>");
     expect(evalFill(0)).toBeCloseTo(0.5);
     expect(evalFill(29990)).toBe(1);
+  });
+  it("lays hex cells out with all six neighbours one cell apart", () => {
+    // A radius-1 hexagon in a 3x3 axial grid: corners (0,0) and (2,2) are holes.
+    const active = [false, true, true, true, true, true, true, true, false];
+    const { pos, dims } = hexLayout(active, 3, 0);
+    const d = (a: number, b: number) => Math.hypot(pos[a][0] - pos[b][0], pos[a][1] - pos[b][1]);
+    for (const n of [1, 2, 3, 5, 6, 7]) expect(d(4, n)).toBeCloseTo(1, 5);
+    expect(dims[0]).toBeCloseTo(3, 5);
+    // Turning the board around keeps the same distances.
+    const flipped = hexLayout(active, 3, 2).pos;
+    expect(Math.hypot(flipped[4][0] - flipped[1][0], flipped[4][1] - flipped[1][1])).toBeCloseTo(1, 5);
+    expect(hexPoints(0, 0, 100).split(" ")).toHaveLength(6);
   });
 });

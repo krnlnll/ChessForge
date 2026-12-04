@@ -1,0 +1,40 @@
+{
+  "id": "hex-bishop",
+  "name": "Hex bishop",
+  "symbol": "B",
+  "value": 350,
+  "role": "bishop",
+  "looksLike": "bishop",
+  "description": "Slides any distance along the six hex diagonals (between two cells, never blocked by them).",
+  "moves": [
+    {
+      "kind": "rider",
+      "offsets": [
+        [
+          1,
+          1
+        ],
+        [
+          -1,
+          2
+        ],
+        [
+          -2,
+          1
+        ],
+        [
+          -1,
+          -1
+        ],
+        [
+          1,
+          -2
+        ],
+        [
+          2,
+          -1
+        ]
+      ]
+    }
+  ]
+}

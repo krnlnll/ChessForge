@@ -89,6 +89,11 @@ pub enum Then {
     Remove,
     /// A piece of the mover's team appears on this square (if it is empty).
     Spawn { piece: String, square: String },
+    /// Portal: the moving piece jumps on to this square (if it is empty).
+    Teleport { square: String },
+    /// Ice: the moving piece slides on in the direction it moved while it stands
+    /// on one of the "reach" squares and the next cell is empty.
+    Slide,
 }
 
 #[derive(Debug, Clone)]
@@ -122,6 +127,8 @@ pub enum CThen {
     Freeze,
     Remove,
     Spawn(u8, usize),
+    Teleport(usize),
+    Slide,
 }
 
 #[derive(Debug, Clone)]
@@ -242,6 +249,11 @@ pub fn compile(board: &BoardDesc, kinds: &[Kind], w: i32, h: i32, active: &[bool
                 let m = squares(board, std::slice::from_ref(square), w, h, active)?;
                 CThen::Spawn(k, m.iter().position(|&x| x).unwrap_or(0))
             }
+            Then::Teleport { square } => {
+                let m = squares(board, std::slice::from_ref(square), w, h, active)?;
+                CThen::Teleport(m.iter().position(|&x| x).unwrap_or(0))
+            }
+            Then::Slide => CThen::Slide,
         };
         let standing = matches!(then, CThen::Forbid | CThen::Fog);
         if standing != matches!(when, CWhen::Always) {
@@ -250,9 +262,20 @@ pub fn compile(board: &BoardDesc, kinds: &[Kind], w: i32, h: i32, active: &[bool
         if matches!(then, CThen::CloneCaptured | CThen::Explode) && !matches!(when, CWhen::Capture | CWhen::Captured) {
             return bad("\"clone the captured piece\" and \"explode\" need a capture condition");
         }
+        if matches!(then, CThen::Slide) && !matches!(when, CWhen::Reach(_)) {
+            return bad("\"slide\" (ice) needs a \"reach these squares\" condition");
+        }
         out.push(CRule { when, then, piece, team, mask });
     }
     Ok(out)
+}
+
+fn gcd_i(a: i32, b: i32) -> i32 {
+    if b == 0 {
+        a
+    } else {
+        gcd_i(b, a % b)
+    }
 }
 
 const AROUND: [(i32, i32); 8] = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)];
@@ -374,6 +397,34 @@ impl Rules {
                 CThen::Spawn(k, c) => {
                     if pos.cells[c].is_empty() && c != pos.duck as usize {
                         self.set(pos, c, Piece { kind: k + 1, team: subj as u8, flags: F_MOVED });
+                    }
+                }
+                CThen::Teleport(c) => {
+                    if still_here && c != ctx.to && pos.cells[c].is_empty() && c != pos.duck as usize {
+                        self.set(pos, ctx.to, Piece::EMPTY);
+                        self.set(pos, c, landed);
+                    }
+                }
+                CThen::Slide => {
+                    let CWhen::Reach(ice) = &r.when else { continue };
+                    if !still_here || ctx.castle || ctx.from >= self.n_cells() {
+                        continue;
+                    }
+                    let ((fx, fy), (tx, ty)) = (self.xy(ctx.from), self.xy(ctx.to));
+                    let (dx, dy) = (tx - fx, ty - fy);
+                    let g = gcd_i(dx.abs(), dy.abs()).max(1);
+                    let (sx, sy) = (dx / g, dy / g);
+                    let mut at = ctx.to;
+                    while ice[at] {
+                        let (x, y) = self.xy(at);
+                        match self.cell(x + sx, y + sy) {
+                            Some(n) if pos.cells[n].is_empty() && n != pos.duck as usize => {
+                                self.set(pos, at, Piece::EMPTY);
+                                self.set(pos, n, landed);
+                                at = n;
+                            }
+                            _ => break,
+                        }
                     }
                 }
             }
@@ -500,5 +551,21 @@ mod tests {
         let g = play(&r, &["e2e4", "a7a6", "e4e5", "a6a5", "e5e6"]);
         assert!(g.current().cells[r.parse_sq("d7").unwrap()].flags & F_FROZEN != 0);
         assert!(!g.legal().iter().any(|&m| r.uci(m) == "d7d6"), "frozen pawn skips a move");
+    }
+
+    #[test]
+    fn portals_and_ice_move_the_piece_on() {
+        let r = board_with(serde_json::json!([{ "when": { "type": "reach", "squares": ["e4"] }, "then": { "type": "teleport", "square": "e5" } }])).unwrap();
+        let g = play(&r, &["e2e4"]);
+        assert!(g.current().cells[r.parse_sq("e4").unwrap()].is_empty());
+        assert!(!g.current().cells[r.parse_sq("e5").unwrap()].is_empty(), "the pawn came out of the portal on e5");
+        let r = board_with(serde_json::json!([{ "when": { "type": "reach", "squares": ["e3", "e4", "e5"] }, "then": { "type": "slide" } }])).unwrap();
+        let g = play(&r, &["e2e3"]);
+        assert!(!g.current().cells[r.parse_sq("e6").unwrap()].is_empty(), "the pawn slid over the ice to e6");
+        // Sliding stops in front of a piece.
+        let g = play(&r, &["a2a3", "e7e6", "e2e3"]);
+        assert!(!g.current().cells[r.parse_sq("e5").unwrap()].is_empty());
+        let e = board_with(serde_json::json!([{ "when": { "type": "moves" }, "then": { "type": "slide" } }])).unwrap_err();
+        assert!(e.contains("slide"), "{e}");
     }
 }

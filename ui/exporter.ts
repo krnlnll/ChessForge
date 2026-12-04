@@ -93,3 +93,72 @@ export async function exportGif(f: Frames, art: (p: PieceView | undefined) => st
   gif.finish();
   return gif.bytes();
 }
+
+/** The video format this computer can record: MP4 when the system has an encoder, else WebM. */
+const VIDEO_SIZE = 720;
+let probed: Promise<{ mime: string; ext: "mp4" | "webm" } | null> | null = null;
+
+/** Record a short test clip: some encoders accept a format and then give no data (seen with MP4 above ~600 px in WebView2). */
+async function records(mime: string): Promise<boolean> {
+  const c = document.createElement("canvas");
+  c.width = c.height = VIDEO_SIZE;
+  const x = c.getContext("2d")!;
+  const stream = c.captureStream(30);
+  const rec = new MediaRecorder(stream, { mimeType: mime });
+  let bytes = 0;
+  rec.ondataavailable = (e) => { bytes += e.data.size; };
+  const stopped = new Promise<void>((res) => { rec.onstop = () => res(); });
+  rec.start(100);
+  for (let i = 0; i < 4; i++) {
+    x.fillStyle = i % 2 ? "#222" : "#ddd";
+    x.fillRect(0, 0, VIDEO_SIZE, VIDEO_SIZE);
+    await new Promise((res) => setTimeout(res, 80));
+  }
+  rec.stop();
+  await stopped;
+  stream.getTracks().forEach((tr) => tr.stop());
+  return bytes > 0;
+}
+
+/** The first video format this computer really records (MP4 first, then WebM); probed once. */
+export function videoType(): Promise<{ mime: string; ext: "mp4" | "webm" } | null> {
+  probed ??= (async () => {
+    if (typeof MediaRecorder === "undefined") return null;
+    for (const [mime, ext] of [["video/mp4;codecs=avc1.42E01E", "mp4"], ["video/mp4", "mp4"], ["video/webm;codecs=vp9", "webm"], ["video/webm", "webm"]] as const) {
+      if (MediaRecorder.isTypeSupported(mime) && (await records(mime).catch(() => false))) return { mime, ext };
+    }
+    return null;
+  })();
+  return probed;
+}
+
+/**
+ * Record the game as a video, in real time (about `msPerMove` per move), with
+ * the browser engine's own encoder (no download, nothing bundled).
+ */
+export async function exportVideo(f: Frames, art: (p: PieceView | undefined) => string | null, pieces: Map<string, PieceView>, msPerMove = 900, onProgress?: (done: number, total: number) => void): Promise<Uint8Array> {
+  const type = await videoType();
+  if (!type) throw new Error("this system cannot record video");
+  const size = VIDEO_SIZE;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext("2d")!;
+  await draw(ctx, f, 0, size, art, pieces);
+  const stream = canvas.captureStream(30);
+  const rec = new MediaRecorder(stream, { mimeType: type.mime, videoBitsPerSecond: 2_500_000 });
+  const chunks: Blob[] = [];
+  rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  const stopped = new Promise<void>((res) => { rec.onstop = () => res(); });
+  const wait = (ms: number) => new Promise((res) => setTimeout(res, ms));
+  rec.start(1000);
+  for (let k = 0; k < f.frames.length; k++) {
+    await draw(ctx, f, k, size, art, pieces);
+    onProgress?.(k + 1, f.frames.length);
+    await wait(k === 0 || k === f.frames.length - 1 ? msPerMove * 2 : msPerMove);
+  }
+  rec.stop();
+  await stopped;
+  stream.getTracks().forEach((tr) => tr.stop());
+  if (!chunks.length) throw new Error("the video encoder produced no data");
+  return new Uint8Array(await new Blob(chunks, { type: type.mime }).arrayBuffer());
+}

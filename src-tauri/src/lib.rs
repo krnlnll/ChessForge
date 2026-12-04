@@ -1,6 +1,7 @@
 pub mod app;
 pub mod ads;
 pub mod backup;
+pub mod keeper;
 pub mod bughouse;
 pub mod book;
 pub mod boards;
@@ -56,6 +57,7 @@ pub fn run() {
             let inner = std::sync::Arc::new(inner);
             coach::load_net(&inner);
             coach::start_scheduler(app.handle().clone(), inner.clone());
+            keeper::start(app.handle().clone(), inner.clone());
             app.manage(app::AppState(inner));
             Ok(())
         })
@@ -79,6 +81,14 @@ pub fn run() {
             coach::net_stop,
             coach::net_delete,
             coach::detect_engines,
+            app::explore_view,
+            app::puzzle_peek,
+            keeper::auto_backup_get,
+            keeper::auto_backup_set,
+            keeper::auto_backup_now,
+            keeper::sync_get,
+            keeper::sync_set,
+            keeper::sync_now,
             coach::comment_last,
             app::get_state,
             app::set_clock_running,

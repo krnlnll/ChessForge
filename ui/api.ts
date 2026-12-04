@@ -48,7 +48,17 @@ export interface FoundEngine { path: string; name: string }
 
 export const TIERS = ["random", "stupid", "beginner", "casual", "club", "strong", "max"];
 
-export interface Seat { human: boolean; engine?: EngineSpec | null; /** LAN opponent's name (set by the core only). */ remote?: string | null }
+export interface Seat {
+  human: boolean; engine?: EngineSpec | null; /** LAN opponent's name (set by the core only). */ remote?: string | null;
+  /** 2 v 2: this side's second player (they take turns). */ partner?: Seat | null;
+}
+export type CardKind = "calm" | "double" | "freeze" | "rush" | "sprint";
+export interface SpecialView { cell: number; kind: "lava" | "ice" | "portal"; to: number | null }
+export interface BackupConfig { enabled: boolean; everyDays: number; folder: string; keep: number }
+export interface BackupState { config: BackupConfig; last: number | null }
+export interface SyncConfig { folder: string; auto: boolean }
+export interface SyncReport { at: number; exported: number; imported: number; devices: number; skipped: number }
+export interface SyncState { config: SyncConfig; device: string; last: SyncReport | null }
 
 export type Veil = "off" | "ghost" | "blind";
 export interface ProfilesView { active: string; list: { id: string; name: string }[]; portable: boolean; dataDir: string }
@@ -127,6 +137,14 @@ export interface GameView {
   notes?: Record<number, Annotation>;
   /** Teaching: the engine team whose move you are correcting. */
   teaching?: number | null;
+  /** Hexagonal cells (axial coordinates: x = q, y = r). */
+  hex?: boolean;
+  /** Card chess: the card the side to move holds. */
+  card?: CardKind | null;
+  /** Lava, ice and portal squares (rule editor). */
+  specials?: SpecialView[];
+  /** 2 v 2: per team, 1 when the partner has the turn. */
+  partnerTurn?: number[];
 }
 
 /** `LegalView.from` of a drop from the hand (Crazyhouse). */
@@ -323,7 +341,15 @@ export const api = {
   resign: (team: number) => invoke<GameView>("resign", { team }),
   setGodLock: (locked: boolean) => invoke<GameView>("set_god_lock", { locked }),
   /** `power` = ELO cap (null = full strength), `style` = evaluation style (null = neutral). */
-  analyze: (engineId: string | null, moveTimeMs: number, power: number | null = null, style: string | null = null) => invoke<AnalysisView>("analyze", { engineId, moveTimeMs, power, style }),
+  analyze: (engineId: string | null, moveTimeMs: number, power: number | null = null, style: string | null = null, extra: string[] | null = null) => invoke<AnalysisView>("analyze", { engineId, moveTimeMs, power, style, extra }),
+  exploreView: (moves: string[]) => invoke<GameView>("explore_view", { moves }),
+  puzzlePeek: (id: number, moves: string[]) => invoke<GameView>("puzzle_peek", { id, moves }),
+  autoBackupGet: () => invoke<BackupState>("auto_backup_get"),
+  autoBackupSet: (config: BackupConfig) => invoke<BackupState>("auto_backup_set", { config }),
+  autoBackupNow: () => invoke<string>("auto_backup_now"),
+  syncGet: () => invoke<SyncState>("sync_get"),
+  syncSet: (config: SyncConfig) => invoke<SyncState>("sync_set", { config }),
+  syncNow: () => invoke<SyncReport>("sync_now"),
   mirrorBuild: () => invoke<MirrorView>("mirror_build"),
   mirrorGet: () => invoke<MirrorView | null>("mirror_get"),
   mirrorSpec: () => invoke<EngineSpec>("mirror_spec"),

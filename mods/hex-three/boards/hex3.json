@@ -1,0 +1,57 @@
+{
+  "id": "hex3",
+  "name": "Hex Three (3 players)",
+  "description": "Three armies on a hexagon of 169 cells, each facing the centre. Every cell has six neighbours. Kings can be captured: that player is out and its pieces vanish; the last player standing wins. Pawns step to either forward cell and promote on the far edge. Original rules; internal engine only (its three-player search is shallow).",
+  "width": 15,
+  "height": 15,
+  "hex": true,
+  "teams": [
+    {
+      "name": "Ember",
+      "color": "#d9553f",
+      "turn": 0
+    },
+    {
+      "name": "Tide",
+      "color": "#3f7fd9",
+      "turn": 2
+    },
+    {
+      "name": "Moss",
+      "color": "#4fae62",
+      "turn": 4
+    }
+  ],
+  "royalRule": "capture",
+  "promotionTo": [
+    "hex-queen",
+    "hex-rook",
+    "hex-bishop",
+    "hex-knight"
+  ],
+  "legend": {
+    "P": "hex-pawn",
+    "N": "hex-knight",
+    "B": "hex-bishop",
+    "R": "hex-rook",
+    "Q": "hex-queen",
+    "K": "hex-king"
+  },
+  "layout": [
+    "R2 P2 . . . . P1 R1 # # # # # # #",
+    "N2 P2 . . . . . P1 N1 # # # # # #",
+    "B2 P2 . . . . . . P1 B1 # # # # #",
+    "Q2 P2 . . . . . . . P1 K1 # # # #",
+    "K2 P2 . . . . . . . . P1 Q1 # # #",
+    "B2 P2 . . . . . . . . . P1 B1 # #",
+    "N2 P2 . . . . . . . . . . P1 N1 #",
+    "R2 P2 . . . . . . . . . . . P1 R1",
+    "# P2 . . . . . . . . . . . . P1",
+    "# # . . . . . . . . . . . . .",
+    "# # # . . . . . . . . . . . .",
+    "# # # # . . . . . . . . . . .",
+    "# # # # # . . . . . . . . . .",
+    "# # # # # # P0 P0 P0 P0 P0 P0 P0 P0 P0",
+    "# # # # # # # R0 N0 B0 Q0 K0 B0 N0 R0"
+  ]
+}

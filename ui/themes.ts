@@ -73,6 +73,55 @@ const bg: ThemePreset[] = [
   },
 ];
 
+
+/** Backgrounds that follow the time of day (Settings → Appearance → "Follow the time of day"). */
+const sky: ThemePreset[] = [
+  {
+    id: "sky-dawn", name: "Dawn", layer: "background", vars: {
+      "--bg": "linear-gradient(180deg, #ffe3c7 0%, #fbd3d9 55%, #e9dcf5 100%)", "--panel-bg": "rgba(255,255,255,.86)", "--surface-2": "#fbf1ea", "--panel-border": "#f0d6c8", "--panel-blur": "8px",
+      "--panel-shadow": "0 6px 24px rgba(160,90,60,.14)", "--text": "#2a1d18", "--text-dim": "#6c5249", "--text-inverse": "#ffffff", "--accent": "#b4532e", "--accent-2": "#8e3a9d",
+      "--field-bg": "#ffffff", "--field-border": "#e2c4b5", "--font": SANS, "--font-display": DISPLAY, "--radius": "12px", "--sound-profile": "soft", "--scrim": "rgba(42,29,24,.3)",
+    },
+  },
+  {
+    id: "sky-day", name: "Day", layer: "background", vars: {
+      "--bg": "linear-gradient(180deg, #d8ecff 0%, #f4f9ff 70%)", "--panel-bg": "#ffffff", "--surface-2": "#eef5fc", "--panel-border": "#d3e2f1", "--panel-blur": "0px",
+      "--panel-shadow": "0 1px 3px rgba(20,60,100,.1)", "--text": "#0f1c2b", "--text-dim": "#4a5b6e", "--text-inverse": "#ffffff", "--accent": "#1f63b8", "--accent-2": "#b3261e",
+      "--field-bg": "#ffffff", "--field-border": "#c3d3e4", "--font": SANS, "--font-display": DISPLAY, "--radius": "10px", "--sound-profile": "soft", "--scrim": "rgba(15,28,43,.3)",
+    },
+  },
+  {
+    id: "sky-dusk", name: "Dusk", layer: "background", dark: true, vars: {
+      "--bg": "linear-gradient(180deg, #3a2350 0%, #7a3b52 55%, #c4683f 100%)", "--panel-bg": "rgba(32,20,40,.9)", "--surface-2": "#3a2a45", "--panel-border": "#5b3d5e", "--panel-blur": "8px",
+      "--panel-shadow": "0 6px 24px rgba(0,0,0,.35)", "--text": "#fff1e6", "--text-dim": "#e0c3b6", "--text-inverse": "#20142a", "--accent": "#ffb26b", "--accent-2": "#ff8fa3",
+      "--field-bg": "#24172e", "--field-border": "#6a4a6b", "--font": SANS, "--font-display": DISPLAY, "--radius": "12px", "--sound-profile": "soft", "--scrim": "rgba(0,0,0,.5)",
+    },
+  },
+  {
+    id: "sky-night", name: "Night", layer: "background", dark: true, vars: {
+      "--bg": "radial-gradient(2px 2px at 20% 30%, #ffffff 50%, transparent 51%) 0 0/180px 140px, radial-gradient(1.5px 1.5px at 70% 60%, #cfd8ff 50%, transparent 51%) 0 0/230px 170px, linear-gradient(180deg, #070b1a 0%, #111a36 100%)",
+      "--panel-bg": "rgba(12,17,34,.92)", "--surface-2": "#1a2344", "--panel-border": "#26315a", "--panel-blur": "6px",
+      "--panel-shadow": "0 6px 24px rgba(0,0,0,.5)", "--text": "#e8ecff", "--text-dim": "#a3acd0", "--text-inverse": "#070b1a", "--accent": "#8fb0ff", "--accent-2": "#ff9b8f",
+      "--field-bg": "#0c1226", "--field-border": "#33407a", "--font": SANS, "--font-display": DISPLAY, "--radius": "12px", "--sound-profile": "soft", "--scrim": "rgba(0,0,0,.55)",
+    },
+  },
+  {
+    id: "contrast-max", name: "Maximum contrast", layer: "background", dark: true, vars: {
+      "--bg": "#000000", "--panel-bg": "#000000", "--surface-2": "#000000", "--panel-border": "#ffffff", "--panel-blur": "0px", "--panel-shadow": "none",
+      "--text": "#ffffff", "--text-dim": "#ffffff", "--text-inverse": "#000000", "--accent": "#ffff00", "--accent-2": "#00ffff",
+      "--field-bg": "#000000", "--field-border": "#ffffff", "--font": SANS, "--font-display": SANS, "--radius": "0px", "--sound-profile": "soft", "--scrim": "rgba(0,0,0,.8)",
+    },
+  },
+];
+
+/** The time-of-day background for a local hour (0–23). */
+export function timeBackground(hour: number): string {
+  if (hour >= 5 && hour < 9) return "sky-dawn";
+  if (hour >= 9 && hour < 17) return "sky-day";
+  if (hour >= 17 && hour < 20) return "sky-dusk";
+  return "sky-night";
+}
+
 const buttons: ThemePreset[] = [
   {
     id: "mono", name: "Pill", layer: "buttons", vars: {
@@ -131,9 +180,10 @@ const board: ThemePreset[] = [
   { id: "neon", name: "Neon grid", layer: "board", vars: { "--sq-light": "#122136", "--sq-dark": "#0a1220", "--sq-border": "#050b14", "--coord": "#39ff88", "--sq-line": "rgba(57,255,136,.25)" } },
   { id: "aero", name: "Aqua & leaf", layer: "board", vars: { "--sq-light": "#e6f7ff", "--sq-dark": "#58b9e8", "--sq-border": "#2a7fb0", "--coord": "#0b3b5e" } },
   { id: "meadow", name: "Meadow", layer: "board", vars: { "--sq-light": "#eef5d8", "--sq-dark": "#6fa25a", "--sq-border": "#365a2a", "--coord": "#234018" } },
+  { id: "contrast-max", name: "Maximum contrast", layer: "board", vars: { "--sq-light": "#ffffff", "--sq-dark": "#5c5c5c", "--sq-border": "#ffff00", "--coord": "#ffff00", "--sq-line": "#000000", "--hl-last": "rgba(0,200,255,.55)" } },
 ];
 
-export const builtins: ThemePreset[] = [...bg, ...buttons, ...board];
+export const builtins: ThemePreset[] = [...bg, ...sky, ...buttons, ...board];
 
 export interface ThemeChoice { background: string; buttons: string; board: string }
 export const defaultChoice: ThemeChoice = { background: "mono", buttons: "mono", board: "gray" };

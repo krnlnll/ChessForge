@@ -1,0 +1,18 @@
+{
+  "id": "hex-three",
+  "name": "Hex Three",
+  "version": "1.0.0",
+  "author": "ChessForge",
+  "description": "An original three-player chess on a hexagonal board, with six hex pieces (all moves written out as data).",
+  "boards": [
+    "boards/hex3.json"
+  ],
+  "pieces": [
+    "pieces/hex-pawn.json",
+    "pieces/hex-knight.json",
+    "pieces/hex-bishop.json",
+    "pieces/hex-rook.json",
+    "pieces/hex-queen.json",
+    "pieces/hex-king.json"
+  ]
+}

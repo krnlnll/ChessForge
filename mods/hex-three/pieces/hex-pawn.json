@@ -1,0 +1,42 @@
+{
+  "id": "hex-pawn",
+  "name": "Hex pawn",
+  "symbol": "P",
+  "value": 100,
+  "role": "pawn",
+  "looksLike": "pawn",
+  "description": "Steps to one of its two forward cells and captures the same way; two steps on its first move. Promotes on the far edge.",
+  "moves": [
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          0,
+          1
+        ],
+        [
+          -1,
+          1
+        ]
+      ]
+    },
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          0,
+          2
+        ],
+        [
+          -2,
+          2
+        ]
+      ],
+      "mode": "move",
+      "jumps": false,
+      "firstMoveOnly": true
+    }
+  ],
+  "promotes": true,
+  "resetsFifty": true
+}
