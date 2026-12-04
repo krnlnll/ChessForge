@@ -3,6 +3,8 @@
 pub mod explain;
 pub mod internal;
 pub mod styles;
+pub mod tablebase;
+pub mod xboard;
 pub mod uci;
 
 use crate::core::rules::{Position, Rules};
@@ -17,8 +19,33 @@ use styles::{Candidate, Policy, Rng, Style};
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Backend {
     Internal,
-    /// External UCI binary installed by the user (standard chess only).
+    /// External UCI binary installed by the user (standard chess, or the
+    /// variants Fairy-Stockfish knows when the user installed it).
     Uci { path: String },
+    /// External XBoard / WinBoard (CECP) binary installed by the user (standard chess only).
+    Xboard { path: String },
+}
+
+/// The Fairy-Stockfish name of a variant board (sent as UCI_Variant), if it has one.
+pub fn external_variant(board_id: &str) -> Option<&'static str> {
+    Some(match board_id {
+        "antichess" => "antichess",
+        "atomic" => "atomic",
+        "horde" => "horde",
+        "king-of-the-hill" => "kingofthehill",
+        "racing-kings" => "racingkings",
+        "three-check" => "3check",
+        _ => return None,
+    })
+}
+
+/// Can an external engine with this backend be asked to play this board?
+pub fn external_ok(backend: &Backend, r: &Rules) -> bool {
+    match backend {
+        Backend::Internal => true,
+        Backend::Uci { .. } => r.standard || external_variant(&r.board.id).is_some(),
+        Backend::Xboard { .. } => r.standard,
+    }
 }
 
 fn default_time() -> u64 {
@@ -77,6 +104,18 @@ pub struct EngineSpec {
     /// Blend the trained Forge Net into the internal engine's evaluation.
     #[serde(default)]
     pub net: bool,
+    /// Human-like under time pressure: with little time left it thinks less and errs more.
+    #[serde(default)]
+    pub human_clock: bool,
+    /// Changes style with the score: attacks when worse, plays safe when better.
+    #[serde(default)]
+    pub style_shift: bool,
+    /// Keeps thinking on your time about the reply it expects (internal engine).
+    #[serde(default)]
+    pub ponder: bool,
+    /// Time pressure for this move, 0..1 (set by the game from the clock, never saved).
+    #[serde(skip)]
+    pub pressure: f32,
 }
 
 /// The ladder from weakest to strongest (presets carry one of these in `tier`).
@@ -159,6 +198,9 @@ pub struct Decision {
     pub resign: bool,
     pub engine: String,
     pub note: String,
+    /// What the internal search did (Engine Lab); None for external engines.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stats: Option<internal::SearchStats>,
 }
 
 /// Material balance for `team` (own minus others), kings excluded.
@@ -179,6 +221,9 @@ pub const VARIANT_NOTICE: &str = "External UCI engines only play standard chess.
 pub struct EngineHost {
     internal: HashMap<String, (usize, InternalEngine)>,
     uci: HashMap<String, uci::UciEngine>,
+    xboard: HashMap<String, xboard::XboardEngine>,
+    /// Last best score per engine and board (the style-shifting engines read it).
+    last_score: HashMap<String, i32>,
     rng: Option<Rng>,
     /// Analysis that keeps the spec's style (roundtable voices).
     keep_style: bool,
@@ -221,6 +266,7 @@ impl EngineHost {
 
     pub fn drop_engine(&mut self, path: &str) {
         self.uci.remove(path);
+        self.xboard.remove(path);
     }
 
     /// Ask an engine for a move (`analyze` = score every legal move, no style).
@@ -228,8 +274,28 @@ impl EngineHost {
         if input.rules.board.humans_only() {
             return Err(HUMANS_ONLY.into());
         }
-        let st = strength_for_elo(if analyze { None } else { spec.elo });
-        let policy = Policy { style: if analyze { Style::Default } else { spec.style }, chaos: spec.chaos, blunder_rate: st.blunder_rate, temperature: st.temperature };
+        let mut st = strength_for_elo(if analyze { None } else { spec.elo });
+        let shift_key = format!("{}@{}", spec.id, input.rules.board.id);
+        let style = if analyze {
+            Style::Default
+        } else if spec.style_shift {
+            // Worse: attack and complicate. Clearly better: keep it safe and simple.
+            match self.last_score.get(&shift_key).copied().unwrap_or(0) {
+                s if s < -150 => Style::Aggressive,
+                s if s > 250 => Style::Defensive,
+                _ => spec.style,
+            }
+        } else {
+            spec.style
+        };
+        if !analyze && spec.human_clock && spec.pressure > 0.0 {
+            // Under time pressure: shallower, noisier, more slips (like a person).
+            let p = spec.pressure.clamp(0.0, 1.0);
+            st.depth = st.depth.min((12.0 - p * 9.0) as u32).max(2);
+            st.noise += (p * 90.0) as i32;
+            st.blunder_rate = (st.blunder_rate + p * 0.2).min(0.5);
+        }
+        let policy = Policy { style, chaos: spec.chaos, blunder_rate: st.blunder_rate, temperature: st.temperature };
         let ranked_needed = analyze || policy.needs_ranked();
         let depth = spec.depth.unwrap_or(64).min(st.depth);
         let nodes = spec.nodes.unwrap_or(u64::MAX).min(st.nodes);
@@ -239,6 +305,16 @@ impl EngineHost {
             return Err("no legal moves".into());
         }
 
+        // Small endgames are looked up, not searched (full-strength internal engine only).
+        if matches!(spec.backend, Backend::Internal) && st.blunder_rate == 0.0 && st.noise == 0 {
+            if let Some((m, dtm, strong)) = tablebase::best_move(&r, &input.pos) {
+                let uci = r.uci(m);
+                let score = if dtm == tablebase::DRAW { 0 } else if strong { MATE - dtm as i32 } else { dtm as i32 - MATE };
+                let note = if dtm == tablebase::DRAW { "Endgame tablebase: drawn".to_string() } else { format!("Endgame tablebase: mate in {} moves", (dtm as u32).div_ceil(2)) };
+                return Ok(Decision { uci: uci.clone(), score, best_score: score, mate: dtm != tablebase::DRAW, ranked: vec![RankedMove { uci: uci.clone(), score }], pv: vec![uci], depth: dtm as u32, nodes: 0, millis: 0, resign: false, engine: "ChessForge tablebase".into(), note, stats: None });
+            }
+        }
+        let mut stats = None;
         let (mut ranked, pv, d, n, ms, name) = match &spec.backend {
             Backend::Internal => {
                 let key = format!("{}@{}", spec.id, r.board.id);
@@ -246,7 +322,8 @@ impl EngineHost {
                 let neutral = analyze && !self.keep_style;
                 let tracer = self.brain.clone().map(|(sink, cap)| internal::brain::Tracer::new(r.clone(), input.pos, sink, spec.name.clone(), cap));
                 let eng = self.internal_for(&key, &r);
-                eng.params = if neutral { Default::default() } else { spec.params.unwrap_or_else(|| styles::eval_params(spec.style)) };
+                eng.configure(internal::tune::current());
+                eng.params = if neutral { Default::default() } else if !analyze && style != spec.style { styles::eval_params(style) } else { spec.params.or_else(|| internal::tune::texel().filter(|_| spec.style == Style::Default)).unwrap_or_else(|| styles::eval_params(spec.style)) };
                 eng.set_net(if spec.net { internal::net::current() } else { None });
                 eng.noise = st.noise;
                 eng.set_seed(seed);
@@ -254,16 +331,22 @@ impl EngineHost {
                 eng.brain = tracer;
                 let res = eng.search(&input.pos, &input.history, limits, ranked_needed, stop);
                 eng.brain = None;
+                stats = Some(res.stats);
+                internal::tune::record_last(internal::tune::LastSearch { engine: spec.name.clone(), board: r.board.id.clone(), depth: res.depth, nodes: res.nodes, millis: res.millis, stats: res.stats, tt_fill_permille: eng.tt_fill_permille(), seq: 0 });
                 let pv = res.moves.first().map(|s| s.pv.iter().map(|m| r.uci(*m)).collect()).unwrap_or_default();
                 let ranked: Vec<RankedMove> = res.moves.iter().map(|s| RankedMove { uci: r.uci(s.mv), score: s.score }).collect();
                 (ranked, pv, res.depth, res.nodes, res.millis, "ChessForge Internal".to_string())
             }
             Backend::Uci { path } => {
-                if !r.standard {
-                    return Err(VARIANT_NOTICE.into());
-                }
+                let variant = if r.standard { None } else { Some(external_variant(&r.board.id).ok_or(VARIANT_NOTICE)?) };
                 let stop = stop.unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
                 let e = self.uci_for(path)?;
+                // Fairy-Stockfish (installed by the user, never bundled) plays the variants it knows.
+                match variant {
+                    Some(v) if e.has_option("UCI_Variant").is_some() => e.set_option("UCI_Variant", v)?,
+                    Some(_) => return Err(VARIANT_NOTICE.into()),
+                    None => e.set_option("UCI_Variant", "chess")?,
+                }
                 e.limit_strength(if analyze { None } else { spec.elo })?;
                 let multipv = if ranked_needed { legal.len().min(if analyze || spec.style == Style::Endgame { 64 } else { 8 }) } else { 1 } as u32;
                 let t0 = std::time::Instant::now();
@@ -281,6 +364,29 @@ impl EngineHost {
                     sink(internal::brain::from_lines(&r, &input.pos, &lines, name.clone(), depth, res.nodes, *cap));
                 }
                 (ranked, pv, depth, res.nodes, t0.elapsed().as_millis() as u64, name)
+            }
+            Backend::Xboard { path } => {
+                if !r.standard {
+                    return Err(VARIANT_NOTICE.into());
+                }
+                let fen = crate::core::notation::to_fen(&r, &input.pos).ok_or("position has no FEN")?;
+                let stop = stop.unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
+                if !self.xboard.get_mut(path.as_str()).map(|e| e.alive()).unwrap_or(false) {
+                    self.xboard.remove(path.as_str());
+                    self.xboard.insert(path.clone(), xboard::XboardEngine::start(path)?);
+                }
+                let e = self.xboard.get_mut(path.as_str()).expect("inserted");
+                let t0 = std::time::Instant::now();
+                let res = e.go(&fen, spec.move_time_ms, &stop)?;
+                // XBoard engines may answer in SAN: map it to a legal move.
+                let uci = if legal.iter().any(|&m| r.uci(m) == res.bestmove) {
+                    res.bestmove.clone()
+                } else {
+                    legal.iter().copied().find(|&m| crate::core::notation::san(&r, &input.pos, m, &legal).trim_end_matches(['+', '#']) == res.bestmove.trim_end_matches(['+', '#'])).map(|m| r.uci(m)).ok_or_else(|| format!("engine played an unknown move '{}'", res.bestmove))?
+                };
+                let line = res.lines.first().cloned().unwrap_or_default();
+                let ranked = vec![RankedMove { uci: uci.clone(), score: line.score }];
+                (ranked, vec![uci], line.depth, res.nodes, t0.elapsed().as_millis() as u64, e.name.clone())
             }
         };
         // Only legal moves survive (defends against a misbehaving engine).
@@ -300,13 +406,18 @@ impl EngineHost {
             .collect();
         let idx = if analyze { 0 } else { styles::choose(&policy, &cands, self.rng()) };
         let best_score = ranked[0].score;
+        if !analyze {
+            self.last_score.insert(shift_key, best_score);
+        }
         let chosen = ranked[idx].clone();
         let resign = !analyze && spec.resign && spec.style == Style::Endgame && best_score < spec.resign_below_cp;
         let note = match (analyze, spec.style) {
             (true, _) => String::new(),
             (_, Style::Endgame) => "Throwing on purpose (joke/trainer mode).".into(),
             (_, Style::Unpredictable) => format!("Chaos {:.0}% — for fun, not strength.", spec.chaos * 100.0),
-            _ if r.n_teams() > 2 => "Multi-player board: shallow paranoid search, limited strength.".into(),
+            _ if style != spec.style => format!("Style shift: {:?} for now (score {}).", style, best_score),
+            _ if spec.human_clock && spec.pressure > 0.5 => "Short of time: thinking less.".into(),
+            _ if r.n_teams() > 2 => "Multi-player board: best-reply search, limited strength.".into(),
             _ => String::new(),
         };
         Ok(Decision {
@@ -322,6 +433,7 @@ impl EngineHost {
             resign,
             engine: name,
             note,
+            stats,
         })
     }
 }

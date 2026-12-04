@@ -17,7 +17,8 @@ export function EnginesPanel({ catalog, onChange, onError }: { catalog: CatalogV
   const [draft, setDraft] = useState<EngineSpec>(newSpec({ id: "", name: "" }));
   const [probe, setProbe] = useState<EngineProbe | null>(null);
   const [testing, setTesting] = useState(false);
-  const uci = draft.backend.type === "uci";
+  // External engine (UCI or XBoard): the path is the user's own binary.
+  const uci = draft.backend.type !== "internal";
   const set = (x: Partial<EngineSpec>) => setDraft({ ...draft, ...x });
   const label = (id: string) => {
     const s = catalog.styles.find((x) => x.id === id);
@@ -27,16 +28,18 @@ export function EnginesPanel({ catalog, onChange, onError }: { catalog: CatalogV
   async function browse() {
     const p = await open({ multiple: false, directory: false, title: t("engines.chooseBinary") });
     if (typeof p === "string") {
-      set({ backend: { type: "uci", path: p } });
+      set({ backend: { type: draft.backend.type === "xboard" ? "xboard" : "uci", path: p } });
       setProbe(null);
     }
   }
   async function test() {
-    if (draft.backend.type !== "uci") return;
+    if (draft.backend.type === "internal") return;
     setTesting(true);
     try {
       const r = await api.testEngine(draft.backend.path);
       setProbe(r);
+      // The probe found the protocol: keep the path, switch the backend if needed.
+      if (r.protocol !== draft.backend.type) set({ backend: { type: r.protocol, path: draft.backend.path } });
       if (!draft.name) set({ name: r.name, id: slug(r.name) });
     } catch (e) {
       onError(e);
@@ -83,19 +86,24 @@ export function EnginesPanel({ catalog, onChange, onError }: { catalog: CatalogV
       <label>{t("engines.name")} <input value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder={t("engines.namePlaceholder")} /></label>
       <label>{t("engines.description")} <input value={draft.description ?? ""} maxLength={160} onChange={(e) => set({ description: e.target.value || null })} placeholder={t("engines.descriptionPlaceholder")} /></label>
       <label>{t("engines.backend")}
-        <select value={draft.backend.type} onChange={(e) => set({ backend: e.target.value === "uci" ? { type: "uci", path: "" } : { type: "internal" } })}>
+        <select value={draft.backend.type} onChange={(e) => {
+          const v = e.target.value;
+          const path = draft.backend.type === "internal" ? "" : draft.backend.path;
+          set({ backend: v === "uci" ? { type: "uci", path } : v === "xboard" ? { type: "xboard", path } : { type: "internal" } });
+        }}>
           <option value="internal">{t("engines.backendInternal")}</option>
           <option value="uci">{t("engines.backendUci")}</option>
+          <option value="xboard">{t("engines.backendXboard")}</option>
         </select>
       </label>
-      {draft.backend.type === "uci" && (
+      {draft.backend.type !== "internal" && (
         <>
           <div className="row">
-            <input className="grow mono" value={draft.backend.path} onChange={(e) => set({ backend: { type: "uci", path: e.target.value } })} placeholder={t("engines.pathPlaceholder")} aria-label={t("engines.path")} />
+            <input className="grow mono" value={draft.backend.path} onChange={(e) => set({ backend: { type: draft.backend.type === "xboard" ? "xboard" : "uci", path: e.target.value } })} placeholder={t("engines.pathPlaceholder")} aria-label={t("engines.path")} />
             <button className="btn icon" data-tip={t("engines.browse")} aria-label={t("engines.browse")} onClick={browse}><FolderOpen size={16} /></button>
             <button className="btn" onClick={test} disabled={testing || !draft.backend.path}><FlaskConical size={16} /> {testing ? t("engines.testing") : t("engines.test")}</button>
           </div>
-          <p className="hint">{t("engines.neverBundled")}</p>
+          <p className="hint">{t("engines.neverBundled")} {t(draft.backend.type === "xboard" ? "engines.xboardNote" : "engines.fairyNote")}</p>
           {probe && <p className="ok small">✔ {t("engines.probe", { name: probe.name, n: probe.options.length, limit })}</p>}
         </>
       )}
@@ -113,7 +121,10 @@ export function EnginesPanel({ catalog, onChange, onError }: { catalog: CatalogV
       <Toggle label={t("engines.useBook")} checked={draft.useBook} onChange={(v) => set({ useBook: v })} />
       <Toggle label={t("seat.adaptive")} checked={!!draft.adaptive} onChange={(v) => set({ adaptive: v, elo: v ? draft.elo ?? 1200 : draft.elo })} />
       {!uci && <Toggle label={t("engines.useNet")} checked={!!draft.net} onChange={(v) => set({ net: v })} />}
-      <button className="btn primary" onClick={save} disabled={!draft.name || (uci && draft.backend.type === "uci" && !draft.backend.path)}>{t("engines.save")}</button>
+      {!uci && <Toggle label={t("engines.humanClock")} hint={t("engines.humanClockHint")} checked={!!draft.humanClock} onChange={(v) => set({ humanClock: v })} />}
+      <Toggle label={t("engines.styleShift")} hint={t("engines.styleShiftHint")} checked={!!draft.styleShift} onChange={(v) => set({ styleShift: v })} />
+      {!uci && <Toggle label={t("engines.ponder")} hint={t("engines.ponderHint")} checked={!!draft.ponder} onChange={(v) => set({ ponder: v })} />}
+      <button className="btn primary" onClick={save} disabled={!draft.name || (draft.backend.type !== "internal" && !draft.backend.path)}>{t("engines.save")}</button>
       <hr className="divider" />
       <DetectEngines onChange={onChange} onError={onError} />
       <hr className="divider" />

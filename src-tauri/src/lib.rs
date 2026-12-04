@@ -2,10 +2,12 @@ pub mod app;
 pub mod ads;
 pub mod backup;
 pub mod keeper;
+pub mod lab;
 pub mod bughouse;
 pub mod book;
 pub mod boards;
 pub mod campaign;
+pub mod challenges;
 pub mod chat;
 pub mod clock;
 pub mod coach;
@@ -15,6 +17,7 @@ pub mod detect;
 pub mod engines;
 pub mod guide;
 pub mod lan;
+pub mod lanswiss;
 pub mod learn;
 pub mod modkit;
 pub mod mods;
@@ -26,12 +29,17 @@ pub mod mirror;
 pub mod nightly;
 pub mod rivalmem;
 pub mod roundtable;
+pub mod studio;
 pub mod tournament;
 pub mod training;
 
 use tauri::Manager;
 
+/// When the process started (startup time is measured from here).
+pub static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
 pub fn run() {
+    STARTED.get_or_init(std::time::Instant::now);
     let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_opener::init());
     // Opt-in updates from the signed manifest in krnlnll/ChessReleases Releases (desktop; see update.ts).
     #[cfg(desktop)]
@@ -58,11 +66,34 @@ pub fn run() {
             coach::load_net(&inner);
             coach::start_scheduler(app.handle().clone(), inner.clone());
             keeper::start(app.handle().clone(), inner.clone());
+            lab::load(&inner);
             app.manage(app::AppState(inner));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             app::get_catalog,
+            lab::lab_get,
+            lab::lab_set,
+            lab::lab_bench,
+            lab::lab_autotune,
+            lab::lab_texel,
+            lab::lab_texel_apply,
+            studio::classics_list,
+            studio::classics_open,
+            studio::exam_start,
+            studio::exam_move,
+            studio::studio_balance,
+            studio::studio_selfbook_clear,
+            studio::studio_compare,
+            studio::hoe_pick,
+            studio::hoe_answer,
+            studio::studio_clock_stats,
+            studio::studio_plan,
+            studio::studio_plan_mark,
+            studio::perf_ready,
+            studio::perf_now,
+            challenges::challenges_list,
+            challenges::challenge_used,
             coach::mirror_build,
             coach::mirror_get,
             coach::mirror_spec,
@@ -186,6 +217,16 @@ pub fn run() {
             app::lan_leave,
             app::lan_offer,
             app::lan_answer,
+            app::lan_emote,
+            lanswiss::swiss_lan_open,
+            lanswiss::swiss_lan_pair,
+            lanswiss::swiss_lan_result,
+            lanswiss::swiss_lan_view,
+            lanswiss::swiss_lan_close,
+            lanswiss::swiss_lan_join,
+            lanswiss::swiss_lan_report,
+            lanswiss::swiss_lan_leave,
+            app::lan_signal,
             app::new_game,
             app::set_seats,
             app::play_move,

@@ -62,6 +62,40 @@ pub enum Msg {
     /// Host → spectators: an agreed takeback (now `ply` moves) / an agreed draw.
     Undo { ply: usize },
     Agreed { ply: usize },
+    /// A reaction shown over the board (one of `EMOTES`).
+    Emote { code: String },
+    /// Voice chat set-up between the two players (WebRTC offer / answer / ice / hangup).
+    /// The audio itself flows directly between the two computers, never through here.
+    Signal { kind: String, data: String },
+}
+
+/// The reactions a player can send (anything else is dropped).
+pub const EMOTES: [&str; 10] = ["gg", "wow", "oops", "think", "laugh", "fire", "clap", "hello", "thanks", "sad"];
+const SIGNAL_KINDS: [&str; 4] = ["offer", "answer", "ice", "hangup"];
+const MAX_SIGNAL: usize = 16 * 1024;
+
+/// Send a reaction to the other player.
+pub fn local_emote(s: &mut Session, code: &str) -> Result<(), String> {
+    if !EMOTES.contains(&code) {
+        return Err("unknown reaction".into());
+    }
+    if s.lan.as_ref().is_none_or(|l| l.spectator) {
+        return Err("reactions are for the two players of a LAN game".into());
+    }
+    send(s, &Msg::Emote { code: code.into() });
+    Ok(())
+}
+
+/// Send one voice set-up message to the other player.
+pub fn local_signal(s: &mut Session, kind: &str, data: &str) -> Result<(), String> {
+    if !SIGNAL_KINDS.contains(&kind) || data.len() > MAX_SIGNAL {
+        return Err("bad voice message".into());
+    }
+    if s.lan.as_ref().is_none_or(|l| l.spectator) {
+        return Err("voice is for the two players of a LAN game".into());
+    }
+    send(s, &Msg::Signal { kind: kind.into(), data: data.into() });
+    Ok(())
 }
 
 /// An offer waiting for an answer; `mine` = this computer asked.
@@ -223,7 +257,7 @@ fn clean_name(s: &str) -> String {
     if n.is_empty() { "?".into() } else { n }
 }
 
-fn ensure_enabled(inner: &Inner) -> Result<(), String> {
+pub(crate) fn ensure_enabled(inner: &Inner) -> Result<(), String> {
     if lock(&inner.db).get("lanEnabled").as_deref() == Some("true") { Ok(()) } else { Err("LAN play is turned off".into()) }
 }
 
@@ -622,6 +656,8 @@ pub fn join(inner: &Arc<Inner>, address: &str, name: &str, watch: bool, emit: Em
 /// Until the link closes: apply the peer's messages, and (host) adjudicate flags
 /// on time, by sleeping in `read` exactly until the running clock would fall.
 fn reader(inner: Arc<Inner>, mut lines: Lines, id: u64, emit: Emit) {
+    // At most one reaction every half second reaches the screen.
+    let mut last_emote = 0u64;
     loop {
         let wait = {
             let s = lock(&inner.session);
@@ -660,6 +696,26 @@ fn reader(inner: Arc<Inner>, mut lines: Lines, id: u64, emit: Emit) {
                     let log = s.chat.clone();
                     drop(s);
                     emit("chat", serde_json::to_value(&log).unwrap_or_default());
+                }
+            }
+            Incoming::Msg(Msg::Emote { code }) => {
+                let s = lock(&inner.session);
+                let Some(l) = s.lan.as_ref().filter(|l| l.id == id && !l.spectator) else { continue };
+                let peer = l.peer.clone();
+                drop(s);
+                if EMOTES.contains(&code.as_str()) && now_ms() >= last_emote + 500 {
+                    last_emote = now_ms();
+                    emit("lan-emote", serde_json::json!({ "code": code, "from": peer }));
+                }
+            }
+            Incoming::Msg(Msg::Signal { kind, data }) => {
+                let s = lock(&inner.session);
+                if s.lan.as_ref().filter(|l| l.id == id && !l.spectator).is_none() {
+                    continue;
+                }
+                drop(s);
+                if SIGNAL_KINDS.contains(&kind.as_str()) && data.len() <= MAX_SIGNAL {
+                    emit("lan-signal", serde_json::json!({ "kind": kind, "data": data }));
                 }
             }
             Incoming::Msg(m) => {

@@ -307,6 +307,9 @@ make one in the app: **Engines → Clone** on any engine, change it, **Save engi
 | `description` | one line shown under the name |
 | `adaptive` | `true` = its ELO follows the game (eases off when winning easily, tries harder when losing); starts at `elo` (1200 if unset) |
 | `net` | `true` = the internal engine blends the Forge Net trained on this computer into its evaluation (plain 8x8 chess only; ignored if no network is trained) |
+| `humanClock` | `true` = under clock pressure the engine plays shallower and slips more, like a person (internal engine) |
+| `styleShift` | `true` = the engine attacks when it is worse and plays safe when clearly better (internal engine) |
+| `ponder` | `true` = the engine keeps thinking on your time (UCI engines that support pondering) |
 | `params` | evaluation weights that replace the style's (set by the app for "your double"; mods normally leave it out) |
 | `imitate` | `true` = "your double": plays the moves you chose in positions from your own games (set by the app) |
 

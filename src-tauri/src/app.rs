@@ -115,6 +115,8 @@ pub struct Training {
     pub calc: Option<CalcState>,
     /// A campaign level being played.
     pub campaign: Option<&'static str>,
+    /// The level exam being taken.
+    pub exam: Option<crate::studio::ExamState>,
 }
 
 pub struct GuessState {
@@ -250,6 +252,8 @@ pub struct Inner {
     pub play_host: Mutex<EngineHost>,
     pub ana_host: Mutex<EngineHost>,
     pub play_stop: Mutex<Arc<AtomicBool>>,
+    /// Stops the engine thinking on your time (pondering).
+    pub ponder_stop: Mutex<Arc<AtomicBool>>,
     pub ana_stop: Mutex<Arc<AtomicBool>>,
     pub council_stop: Mutex<Arc<AtomicBool>>,
     pub review_stop: Mutex<Arc<AtomicBool>>,
@@ -301,6 +305,7 @@ impl Inner {
             play_host: Default::default(),
             ana_host: Default::default(),
             play_stop: Default::default(),
+            ponder_stop: Default::default(),
             ana_stop: Default::default(),
             council_stop: Default::default(),
             review_stop: Default::default(),
@@ -313,7 +318,7 @@ impl Inner {
         })
     }
 
-    fn rules_for(&self, board_id: &str) -> Result<Arc<Rules>, String> {
+    pub(crate) fn rules_for(&self, board_id: &str) -> Result<Arc<Rules>, String> {
         if let Some(r) = lock(&self.rules).get(board_id) {
             return Ok(r.clone());
         }
@@ -692,6 +697,7 @@ pub(crate) fn maybe_record(inner: &Inner, s: &mut Session) {
     }
     drop(db);
     crate::coach::remember_rival(inner, s);
+    crate::challenges::on_game(inner, s);
     crate::keeper::after_game();
 }
 
@@ -718,7 +724,7 @@ fn validate_seats(r: &Rules, seats: &[Seat]) -> Result<(), String> {
                 return Err(HUMANS_ONLY.into());
             }
             let e = s.engine.as_ref().ok_or("engine seat without an engine")?;
-            if !r.standard && matches!(e.backend, Backend::Uci { .. }) {
+            if !crate::engines::external_ok(&e.backend, r) {
                 return Err(VARIANT_NOTICE.into());
             }
         }
@@ -1082,6 +1088,9 @@ pub async fn puzzle_attempt(state: State<'_, AppState>, id: i64, uci: String) ->
         let p = lock(&inner.db).puzzles().into_iter().find(|p| p.id == id).ok_or("puzzle not found")?;
         let rules = inner.rules_for(&p.board_id)?;
         let attempt = crate::learn::check_attempt(&rules, &p, &uci, &mut EngineHost::default())?;
+        if attempt.correct {
+            crate::challenges::on_puzzle(&inner);
+        }
         {
             let db = lock(&inner.db);
             db.puzzle_result(id, attempt.correct)?;
@@ -1442,6 +1451,7 @@ fn banter_lines(inner: &Inner, s: &mut Session, side: usize, d: &Decision) -> Ve
 pub(crate) fn interrupt(inner: &Inner, s: &mut Session) {
     s.gen += 1;
     lock(&inner.play_stop).store(true, Ordering::Relaxed);
+    lock(&inner.ponder_stop).store(true, Ordering::Relaxed);
 }
 
 #[tauri::command]
@@ -1578,12 +1588,13 @@ fn default_book_pick(inner: &Inner, input: &SearchInput) -> Option<Decision> {
         resign: false,
         engine: "Opening book".into(),
         note: format!("Book: {} {}", lines[i].eco, lines[i].name),
+        stats: None,
     })
 }
 
 /// Named default-book lines first; once the game leaves them, your personal book.
 pub(crate) fn book_pick(inner: &Inner, input: &SearchInput) -> Option<Decision> {
-    default_book_pick(inner, input).or_else(|| personal_book_pick(inner, input))
+    default_book_pick(inner, input).or_else(|| personal_book_pick(inner, input)).or_else(|| crate::studio::selfbook_pick(inner, input))
 }
 
 /// A move from the book learned from your own games (weighted by results).
@@ -1622,6 +1633,7 @@ fn personal_book_pick(inner: &Inner, input: &SearchInput) -> Option<Decision> {
         resign: false,
         engine: "Personal opening book".into(),
         note: format!("Book move: {} games, {}W {}D {}L for the mover", pick.games, pick.wins, pick.draws, pick.losses),
+        stats: None,
     })
 }
 
@@ -1653,6 +1665,10 @@ pub async fn engine_move(state: State<'_, AppState>) -> Res<EngineMoveResult> {
                 // Engines respect the clock: think within a budget that cannot overrun it.
                 c.resume(now_ms());
                 spec.move_time_ms = spec.move_time_ms.min(c.engine_budget(side, now_ms(), ply));
+                // Time pressure starts below a quarter of the starting time.
+                let left = c.remaining_at(side, now_ms()).max(0) as f32;
+                let quarter = (c.tc.initial_ms as f32 / 4.0).max(1.0);
+                spec.pressure = (1.0 - left / quarter).clamp(0.0, 1.0);
             }
             (spec, search_input(&s.game), s.gen, side)
         };
@@ -1664,6 +1680,7 @@ pub async fn engine_move(state: State<'_, AppState>) -> Res<EngineMoveResult> {
             (Some(d), _, _) => d,
             (None, true, Some(d)) => d,
             _ => {
+                lock(&inner.ponder_stop).store(true, Ordering::Relaxed);
                 let mut host = lock(&inner.play_host);
                 host.brain = brain_sink(&side.to_string());
                 let d = host.think(&spec, &input, false, Some(stop));
@@ -1698,10 +1715,39 @@ pub async fn engine_move(state: State<'_, AppState>) -> Res<EngineMoveResult> {
         persist_last(&inner, &s);
         let banter = if decision.resign { vec![] } else { banter_lines(&inner, &mut s, side, &decision) };
         let why = why_of(&input, &decision);
+        if spec.ponder && !decision.resign {
+            ponder(&inner, &s, &spec, &decision);
+        }
         Ok(EngineMoveResult { view: game_view(&s), decision: Some(decision), applied: true, banter, why })
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Pondering: while you think, the engine searches the position after the reply
+/// it expects. Its transposition table keeps what it found, so its next search
+/// starts ahead when you play that reply (and loses nothing when you do not).
+fn ponder(inner: &Arc<Inner>, s: &Session, spec: &EngineSpec, d: &Decision) {
+    let (Backend::Internal, Some(reply)) = (&spec.backend, d.pv.get(1)) else { return };
+    let mut g = s.game.clone();
+    if !g.at_tip() || g.play_uci(reply).is_err() || g.outcome() != Outcome::Ongoing {
+        return;
+    }
+    let input = search_input(&g);
+    let stop = Arc::new(AtomicBool::new(false));
+    *lock(&inner.ponder_stop) = stop.clone();
+    // Full depth until stopped (the next engine turn or any interruption stops it).
+    let spec = EngineSpec { move_time_ms: 120_000, depth: None, nodes: None, ..spec.clone() };
+    let inner = inner.clone();
+    std::thread::spawn(move || {
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut host = lock(&inner.play_host);
+        if !stop.load(Ordering::Relaxed) {
+            let _ = host.think(&spec, &input, false, Some(stop));
+        }
+    });
 }
 
 #[tauri::command]
@@ -1797,6 +1843,8 @@ pub struct AnalysisView {
     engine: String,
     /// Why the best move: facts about the position (captures, threats, ...).
     why: Vec<crate::engines::explain::Reason>,
+    /// The plan: the side to move's next moves in the engine's line.
+    plan: Vec<crate::engines::explain::Reason>,
 }
 
 /// The game at the cursor with `moves` played on a copy (the split-screen board).
@@ -1846,7 +1894,7 @@ pub async fn analyze(state: State<'_, AppState>, engine_id: Option<String>, move
         let mut spec = engine_id
             .and_then(|id| inner.saved_engines().into_iter().chain(lock(&inner.catalog).engines.clone()).find(|e| e.id == id))
             .unwrap_or_else(default_engine);
-        if !r.standard && matches!(spec.backend, Backend::Uci { .. }) {
+        if !crate::engines::external_ok(&spec.backend, &r) {
             spec = default_engine();
         }
         spec.move_time_ms = move_time_ms.clamp(100, 30_000);
@@ -1903,6 +1951,7 @@ pub async fn analyze(state: State<'_, AppState>, engine_id: Option<String>, move
             millis: d.millis,
             engine: d.engine,
             why,
+            plan: crate::engines::explain::plan(&r, &input.pos, &d.pv),
         })
     })
     .await
@@ -1929,7 +1978,7 @@ pub fn save_engine(state: State<'_, AppState>, spec: EngineSpec) -> Res<Vec<Engi
     if spec.id.trim().is_empty() || spec.name.trim().is_empty() {
         return Err("engine needs an id and a name".into());
     }
-    if let Backend::Uci { path } = &spec.backend {
+    if let Backend::Uci { path } | Backend::Xboard { path } = &spec.backend {
         if !std::path::Path::new(path).is_file() {
             return Err(format!("no file at '{}'", path));
         }
@@ -1955,6 +2004,8 @@ pub fn delete_engine(state: State<'_, AppState>, id: String) -> Res<Vec<EngineSp
 #[serde(rename_all = "camelCase")]
 pub struct EngineProbe {
     name: String,
+    /// "uci" or "xboard".
+    protocol: &'static str,
     options: Vec<String>,
     supports_elo: bool,
     supports_skill: bool,
@@ -1964,8 +2015,16 @@ pub struct EngineProbe {
 #[tauri::command]
 pub async fn test_engine(path: String) -> Res<EngineProbe> {
     tauri::async_runtime::spawn_blocking(move || {
-        let e = UciEngine::start(&path)?;
+        let e = match UciEngine::start(&path) {
+            Ok(e) => e,
+            Err(uci_err) => {
+                // Not UCI: try XBoard / WinBoard.
+                let x = crate::engines::xboard::XboardEngine::start(&path).map_err(|x_err| format!("{}; {}", uci_err, x_err))?;
+                return Ok(EngineProbe { name: x.name.clone(), protocol: "xboard", options: vec![], supports_elo: false, supports_skill: false });
+            }
+        };
         Ok(EngineProbe {
+            protocol: "uci",
             name: e.name.clone(),
             options: e.options.iter().map(|o| format!("{} ({})", o.name, o.kind)).collect(),
             supports_elo: e.has_option("UCI_Elo").is_some(),
@@ -2349,14 +2408,14 @@ pub fn pgn_read(state: State<'_, AppState>, path: String) -> Res<Vec<PgnSummary>
 }
 
 /// Keep the annotations read from a PGN with the game just loaded.
-fn with_notes(inner: &Inner, notes: crate::core::annot::Notes, _v: GameView) -> GameView {
+pub(crate) fn with_notes(inner: &Inner, notes: crate::core::annot::Notes, _v: GameView) -> GameView {
     let mut s = lock(&inner.session);
     let n = s.game.moves.len();
     s.notes = notes.into_iter().filter(|(p, a)| *p <= n && !a.is_empty()).collect();
     game_view(&s)
 }
 
-fn load_into_session(inner: &Inner, game: Game) -> GameView {
+pub(crate) fn load_into_session(inner: &Inner, game: Game) -> GameView {
     let mut s = lock(&inner.session);
     interrupt(inner, &mut s);
     crate::lan::drop_link(inner, &mut s, "the other player left the game");
@@ -3178,9 +3237,12 @@ fn guess_view(s: &Session, last: Option<GuessLast>) -> GuessView {
 
 /// Guess the move: replay a stored game; at each of `side`'s turns you guess.
 #[tauri::command]
-pub fn guess_start(state: State<'_, AppState>, game_id: Option<i64>, side: u8) -> Res<GuessView> {
+pub fn guess_start(state: State<'_, AppState>, game_id: Option<i64>, side: u8, classic: Option<String>) -> Res<GuessView> {
     let inner = &state.0;
-    let (full, white, black) = pick_game(inner, game_id, 20)?;
+    let (full, white, black) = match classic {
+        Some(nick) => crate::studio::classic_game(inner, &nick)?,
+        None => pick_game(inner, game_id, 20)?,
+    };
     let mut s = lock(&inner.session);
     interrupt(inner, &mut s);
     crate::lan::drop_link(inner, &mut s, "the other player left the game");
@@ -3441,7 +3503,7 @@ pub(crate) fn my_games(inner: &Inner) -> Res<Vec<(i64, Game, u8, Option<Vec<Opti
         .collect())
 }
 
-fn weakness_now(inner: &Inner) -> Res<crate::profile::Weakness> {
+pub(crate) fn profile_weakness_now(inner: &Inner) -> Res<crate::profile::Weakness> {
     let mut done = Vec::new();
     let mut pending = 0;
     for (id, game, me, clocks) in my_games(inner)? {
@@ -3456,7 +3518,7 @@ fn weakness_now(inner: &Inner) -> Res<crate::profile::Weakness> {
 
 #[tauri::command]
 pub fn profile_weakness(state: State<'_, AppState>) -> Res<crate::profile::Weakness> {
-    weakness_now(&state.0)
+    profile_weakness_now(&state.0)
 }
 
 /// Review up to `max_games` of your games that have no review yet (progress in
@@ -3482,7 +3544,7 @@ pub async fn profile_analyze(app: tauri::AppHandle, state: State<'_, AppState>, 
             }
         }
         let _ = app.emit("profile-progress", ReviewProgress { done: total, total });
-        weakness_now(&inner)
+        profile_weakness_now(&inner)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -3671,6 +3733,23 @@ pub fn lan_offer(state: State<'_, AppState>, kind: String) -> Res<GameView> {
     let mut s = lock(&state.0.session);
     crate::lan::offer(&state.0, &mut s, &kind)?;
     Ok(game_view(&s))
+}
+
+/// A reaction to the other LAN player.
+#[tauri::command]
+pub fn lan_emote(state: State<'_, AppState>, code: String) -> Res<()> {
+    let mut s = lock(&state.0.session);
+    crate::lan::local_emote(&mut s, &code)?;
+    drop(s);
+    crate::challenges::used(&state.0, "emote");
+    Ok(())
+}
+
+/// Voice chat set-up message to the other LAN player.
+#[tauri::command]
+pub fn lan_signal(state: State<'_, AppState>, kind: String, data: String) -> Res<()> {
+    let mut s = lock(&state.0.session);
+    crate::lan::local_signal(&mut s, &kind, &data)
 }
 
 #[tauri::command]

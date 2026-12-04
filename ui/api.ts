@@ -5,7 +5,7 @@ export type Style =
   | "default" | "aggressive" | "defensive" | "human" | "unpredictable"
   | "endgame" | "magnus" | "fischer" | "kasparov" | "capablanca" | "romantic" | "positional";
 
-export type Backend = { type: "internal" } | { type: "uci"; path: string };
+export type Backend = { type: "internal" } | { type: "uci"; path: string } | { type: "xboard"; path: string };
 
 export interface EngineSpec {
   id: string;
@@ -33,6 +33,12 @@ export interface EngineSpec {
   adaptive?: boolean;
   /** Blend the trained Forge Net into the internal engine's evaluation. */
   net?: boolean;
+  /** Human-like under time pressure (thinks less and errs more when short of time). */
+  humanClock?: boolean;
+  /** Changes style with the score: attacks when worse, plays safe when better. */
+  styleShift?: boolean;
+  /** Keeps thinking on your time about the reply it expects. */
+  ponder?: boolean;
 }
 
 /** Why a move: a checked fact about the position (translated in the UI). */
@@ -203,6 +209,8 @@ export interface AnalysisView {
   mate: boolean; depth: number; nodes: number; millis: number; engine: string;
   /** Why the best move. */
   why: Reason[];
+  /** The plan: the side to move's next moves in the engine's line. */
+  plan: Reason[];
 }
 
 export type MoveClass = "brilliant" | "good" | "inaccuracy" | "mistake" | "blunder" | "miss";
@@ -270,7 +278,7 @@ export interface TournamentConfig {
   concurrency?: number;
 }
 export interface BoardsView { active: number; tiles: { id: number; active: boolean; view: GameView }[] }
-export interface EngineProbe { name: string; options: string[]; supportsElo: boolean; supportsSkill: boolean }
+export interface EngineProbe { name: string; protocol: "uci" | "xboard"; options: string[]; supportsElo: boolean; supportsSkill: boolean }
 export interface LicenseStatus { admin: boolean }
 export interface BugResult { team: number | null; reason: string; board: number }
 /** Bughouse over LAN: seats 0/1 = board A White/Black, 2/3 = board B White/Black. */
@@ -286,6 +294,22 @@ export interface BugView {
 }
 export interface AdsView { dir: string; ads: { src: string; alt: string; link: string | null }[]; errors: [string, string][] }
 export interface GodState { paused: boolean; locked: boolean; forced: Record<string, string> }
+
+
+/** Engine Lab: switches of the internal engine's search. */
+export interface SearchFeatures {
+  pvs: boolean; aspiration: boolean; lmr: boolean; nullMove: boolean; futility: boolean; losingCaptures: boolean;
+  checkExtension: boolean; smartTime: boolean; threads: number; hashMb: number; multi: "paranoid" | "brs";
+}
+export interface SearchStats {
+  ttProbes: number; ttHits: number; ttCutoffs: number; betaCutoffs: number; firstMoveCutoffs: number;
+  nullTries: number; nullCutoffs: number; lmrReductions: number; lmrResearches: number; pvsResearches: number;
+  futilityPrunes: number; losingCapturePrunes: number; aspirationFails: number; qnodes: number; helperNodes: number;
+}
+export interface LastSearch { engine: string; board: string; depth: number; nodes: number; millis: number; stats: SearchStats; ttFillPermille: number; seq: number }
+export interface LabView { features: SearchFeatures; defaults: SearchFeatures; classic: SearchFeatures; cores: number; last: LastSearch }
+export interface BenchRow { features: SearchFeatures; nodes: number; millis: number; nps: number; depths: number[]; moves: string[]; stats: SearchStats }
+export interface TuneResult { best: SearchFeatures; tried: BenchRow[] }
 
 export const api = {
   catalog: () => invoke<CatalogView>("get_catalog"),
@@ -399,6 +423,38 @@ export const api = {
   bugState: () => invoke<BugView>("bug_state"),
   /** Brain map: watch "off", a seat number ("0", "1") or "analysis"; `cap` = drawn nodes. */
   brainSet: (watch: string, cap: number) => invoke<number>("brain_set", { watch, cap }),
+  labGet: () => invoke<LabView>("lab_get"),
+  labSet: (features: SearchFeatures) => invoke<LabView>("lab_set", { features }),
+  labBench: (configs: SearchFeatures[], depth: number) => invoke<BenchRow[]>("lab_bench", { configs, depth }),
+  labAutotune: () => invoke<TuneResult>("lab_autotune"),
+  labTexel: () => invoke<TexelView>("lab_texel"),
+  labTexelApply: (params: EvalParams | null) => invoke<void>("lab_texel_apply", { params }),
+  classicsList: () => invoke<ClassicInfo[]>("classics_list"),
+  classicsOpen: (nick: string) => invoke<GameView>("classics_open", { nick }),
+  examStart: () => invoke<ExamView>("exam_start"),
+  examMove: (uci: string) => invoke<ExamView>("exam_move", { uci }),
+  balance: (boardId: string, games: number, ms: number) => invoke<BalanceView>("studio_balance", { boardId, games, ms }),
+  selfbookClear: (boardId: string) => invoke<void>("studio_selfbook_clear", { boardId }),
+  compare: (a: string, b: string, ms: number) => invoke<[CompareSide, CompareSide]>("studio_compare", { a, b, ms }),
+  hoePick: () => invoke<HoeGame>("hoe_pick"),
+  hoeAnswer: (id: number, whiteHuman: boolean, blackHuman: boolean) => invoke<HoeResult>("hoe_answer", { id, whiteHuman, blackHuman }),
+  clockStats: () => invoke<ClockStats>("studio_clock_stats"),
+  studyPlan: () => invoke<StudyPlan>("studio_plan"),
+  studyPlanMark: (day: number, done: boolean) => invoke<StudyPlan>("studio_plan_mark", { day, done }),
+  perfReady: () => invoke<PerfRow[]>("perf_ready"),
+  perfNow: () => invoke<number>("perf_now"),
+  challenges: () => invoke<ChallengesView>("challenges_list"),
+  challengeUsed: (id: string) => invoke<void>("challenge_used", { id }),
+  lanEmote: (code: string) => invoke<void>("lan_emote", { code }),
+  lanSignal: (kind: string, data: string) => invoke<void>("lan_signal", { kind, data }),
+  swissOpen: (rounds: number) => invoke<SwissDirector>("swiss_lan_open", { rounds }),
+  swissPair: () => invoke<SwissDirector>("swiss_lan_pair"),
+  swissResult: (pair: number, white: number) => invoke<SwissDirector>("swiss_lan_result", { pair, white }),
+  swissView: () => invoke<SwissDirector>("swiss_lan_view"),
+  swissClose: () => invoke<SwissDirector>("swiss_lan_close"),
+  swissJoin: (address: string, name: string) => invoke<void>("swiss_lan_join", { address, name }),
+  swissReport: (round: number, score: number) => invoke<void>("swiss_lan_report", { round, score }),
+  swissLeave: () => invoke<void>("swiss_lan_leave"),
   developerGuideSave: (path: string) => invoke<void>("developer_guide_save", { path }),
   adminResetLearning: () => invoke<Stats>("admin_reset_learning"),
   reloadMods: () => invoke<CatalogView>("reload_mods"),
@@ -420,7 +476,7 @@ export const api = {
   srsDueList: () => invoke<SrsCard[]>("srs_due_list"),
   srsOpeningLoad: (item: string) => invoke<GameView>("srs_opening_load", { item }),
   srsOpeningAttempt: (uci: string) => invoke<DrillResult>("srs_opening_attempt", { uci }),
-  guessStart: (gameId: number | null, side: number) => invoke<GuessView>("guess_start", { gameId, side }),
+  guessStart: (gameId: number | null, side: number, classic?: string) => invoke<GuessView>("guess_start", { gameId, side, classic: classic ?? null }),
   guessMove: (uci: string) => invoke<GuessView>("guess_move", { uci }),
   calcStart: () => invoke<CalcView>("calc_start"),
   calcAnswer: (answer: string) => invoke<CalcResult>("calc_answer", { answer }),
@@ -463,3 +519,27 @@ export function scoreText(cp: number, mate: boolean): string {
   const v = cp / 100;
   return `${v > 0 ? "+" : ""}${v.toFixed(2)}`;
 }
+
+// ---- Wave 7: study, challenges, LAN Swiss ----
+export interface EvalParams { material: number; pst: number; mobility: number; kingShield: number; kingDanger: number; kingAttack: number; pawns: number; checkBonus: number; simplify: number; hanging: number; contempt: number }
+export interface TexelView { positions: number; games: number; k: number; errorBefore: number; errorAfter: number; params: EvalParams; active: EvalParams | null }
+export interface ClassicInfo { nick: string; white: string; black: string; date: string; site: string; result: string; moves: number }
+export interface ExamLast { played: string; best: string; fromGame: string; credit: number; level: number }
+export interface ExamView { view: GameView; idx: number; total: number; side: number; last: ExamLast | null; done: boolean; estimate: number | null }
+export interface BalanceView { board: string; games: number; wins: [number, number]; draws: number; avgMoves: number; firstScore: number; bookPositions: number }
+export interface CompareSide { name: string; best: string; score: number; mate: boolean; depth: number; nodes: number; millis: number; line: string[]; error: string | null }
+export interface HoeGame { id: number; sans: string[]; result: string }
+export interface HoeResult { correct: number; white: string; black: string; whiteHuman: boolean; blackHuman: boolean }
+export interface ClockStats { games: number; moves: number; avgSecs: [number, number, number]; lowMoves: number; longest: [number, number, number, string] | null; flagged: number }
+export interface StudyPlan { week: number; focus: string | null; days: { kind: string; done: boolean }[] }
+export interface PerfRow { version: string; startupMs: number; coreMb: number; ts: number }
+export interface Challenge { id: string; group: string; have: number; target: number; done: boolean }
+export interface WeeklyChallenge { week: number; kind: string; param: string; have: number; target: number; done: boolean; daysLeft: number }
+export interface ChallengesView { items: Challenge[]; weekly: WeeklyChallenge; weeksDone: number }
+export interface SwissRow { name: string; score: number; games: number }
+export interface SwissDirector { open: boolean; rounds: number; round: number; port: number; players: SwissRow[]; pairs: { white: string; black: string; result: number | null; disputed: boolean }[]; bye: string | null; roundDone: boolean }
+export type SwissPlayerMsg =
+  | { t: "pairing"; round: number; color: number; opponent: string; hostIp: string }
+  | { t: "bye"; round: number }
+  | { t: "standings"; round: number; rounds: number; rows: SwissRow[] }
+  | { t: "closed"; reason: string };

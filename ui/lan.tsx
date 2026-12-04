@@ -1,12 +1,13 @@
 // Optional LAN multiplayer panel. Off by default; the core enforces the opt-in,
 // accepts only local-network addresses and checks every move on both computers.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Eye, Handshake, LogIn, Server, Undo2, Unplug } from "lucide-react";
+import { Eye, Handshake, LogIn, Mic, MicOff, PhoneOff, Server, Undo2, Unplug } from "lucide-react";
 import { api, type CatalogView, type GameView, type LanStatus, type TimeControl } from "./api";
 import { TimeControlPicker } from "./clock";
 import { boardName, errorText, t, teamName } from "./i18n";
 import { Toggle } from "./ui";
+import { EMOTES, VoiceLink, type VoiceState } from "./voice";
 
 export function LanPanel({ catalog, view, timeControl, setTimeControl, name, setName, onError }: {
   catalog: CatalogView; view: GameView; timeControl: TimeControl | null; setTimeControl: (tc: TimeControl | null) => void;
@@ -131,6 +132,7 @@ export function LanBar({ st, view, onView, onError }: { st: LanStatus; view: Gam
   const offer = st.offer;
   return (
     <section className="card lan-bar" aria-label={t("lan.barTitle")}>
+      <LanExtras peer={peer} onError={onError} />
       {offer && !offer.mine && ongoing && (
         <div className="notice lan-offer" role="alert">
           <span className="grow">{offer.kind === "draw" ? t("lan.theyOfferDraw", { name: peer }) : t("lan.theyAskTakeback", { name: peer })}</span>
@@ -145,5 +147,48 @@ export function LanBar({ st, view, onView, onError }: { st: LanStatus; view: Gam
         {st.host && <span className="hint"><Eye size={13} /> {t("lan.watchers", { n: st.watchers })}</span>}
       </div>
     </section>
+  );
+}
+
+/** Reactions and voice chat for the two players of a LAN game. */
+function LanExtras({ peer, onError }: { peer: string; onError: (e: unknown) => void }) {
+  const [shown, setShown] = useState<{ code: string; mine: boolean; key: number } | null>(null);
+  const [voice, setVoice] = useState<VoiceState>("off");
+  const [muted, setMuted] = useState(false);
+  const link = useRef<VoiceLink | null>(null);
+  useEffect(() => {
+    link.current = new VoiceLink(setVoice, onError);
+    const un = listen<{ code: string }>("lan-emote", (e) => setShown({ code: e.payload.code, mine: false, key: Date.now() }));
+    return () => { link.current?.dispose(); void un.then((f) => f()); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!shown) return;
+    const id = setTimeout(() => setShown(null), 2200);
+    return () => clearTimeout(id);
+  }, [shown]);
+  return (
+    <>
+      {shown && <div key={shown.key} className={`emote-pop${shown.mine ? " mine" : ""}`} role="status" aria-label={t(`emote.${shown.code}`)}>{EMOTES[shown.code]}<span>{shown.mine ? t("emote.you") : peer}</span></div>}
+      <div className="row wrap emote-row" role="group" aria-label={t("emote.title")}>
+        {Object.entries(EMOTES).map(([code, ch]) => (
+          <button key={code} className="btn icon small ghost emote-btn" aria-label={t(`emote.${code}`)} data-tip={t(`emote.${code}`)}
+            onClick={async () => { try { await api.lanEmote(code); setShown({ code, mine: true, key: Date.now() }); } catch (e) { onError(e); } }}>{ch}</button>
+        ))}
+      </div>
+      <div className="row wrap voice-row">
+        {voice === "off" && <button className="btn small" data-tip={t("voice.tip")} onClick={() => { void link.current?.call(); void api.challengeUsed("voice").catch(() => undefined); }}><Mic size={14} /> {t("voice.call")}</button>}
+        {voice === "incoming" && <>
+          <span className="grow">{t("voice.incoming", { name: peer })}</span>
+          <button className="btn small primary" onClick={() => void link.current?.accept()}>{t("voice.accept")}</button>
+          <button className="btn small" onClick={() => link.current?.close()}>{t("voice.decline")}</button>
+        </>}
+        {voice === "calling" && <span className="hint grow">{t("voice.connecting")}</span>}
+        {voice === "on" && <span className="ok grow"><Mic size={14} /> {t("voice.on", { name: peer })}</span>}
+        {(voice === "on" || voice === "calling") && <>
+          <button className="btn small" aria-pressed={muted} onClick={() => { link.current?.setMuted(!muted); setMuted(!muted); }}>{muted ? <MicOff size={14} /> : <Mic size={14} />} {muted ? t("voice.unmute") : t("voice.mute")}</button>
+          <button className="btn small" onClick={() => link.current?.close()}><PhoneOff size={14} /> {t("voice.hangup")}</button>
+        </>}
+      </div>
+    </>
   );
 }

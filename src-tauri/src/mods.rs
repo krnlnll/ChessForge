@@ -101,20 +101,33 @@ pub struct Catalog {
 /// Strip anything executable from mod SVG (trust boundary: mods are third-party
 /// files). The page CSP also blocks inline scripts; this is defence in depth.
 pub fn sanitize_svg(svg: &str) -> String {
-    static RE: OnceLock<[Regex; 5]> = OnceLock::new();
+    static RE: OnceLock<[Regex; 8]> = OnceLock::new();
     let re = RE.get_or_init(|| {
         [
-            Regex::new(r"(?is)<\s*(?:script|foreignObject|iframe|object|embed)\b.*?(?:</\s*(?:script|foreignObject|iframe|object|embed)\s*>|/>)").expect("re"),
+            // Elements that run code or pull in other documents and styles.
+            Regex::new(r"(?is)<\s*(?:script|foreignObject|iframe|object|embed|style)\b.*?(?:</\s*(?:script|foreignObject|iframe|object|embed|style)\s*>|/>)").expect("re"),
+            // Event handlers, quoted or not.
             Regex::new(r#"(?i)\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)"#).expect("re"),
-            Regex::new(r#"(?i)(href|src)\s*=\s*("\s*(javascript|data|https?):[^"]*"|'\s*(javascript|data|https?):[^']*')"#).expect("re"),
+            // Links that leave the drawing (only "#id" references stay), quoted or not, so
+            // javascript:, data:, http(s): and entity-encoded tricks all go.
+            Regex::new(r##"(?i)\s+(?:xlink:)?(?:href|src)\s*=\s*(?:"\s*[^"#][^"]*"|'\s*[^'#][^']*'|[^\s"'#>][^\s>]*)"##).expect("re"),
+            // Any attribute (style, fill, ...) with url(...) that is not "#id": no network fetches.
+            Regex::new(r##"(?i)\s+[a-z:-]+\s*=\s*(?:"[^"]*url\(\s*'?\s*[^'#\s)][^"]*"|'[^']*url\(\s*"?\s*[^"#\s)][^']*')"##).expect("re"),
+            // Animations that rewrite links.
+            Regex::new(r#"(?is)<\s*(?:set|animate)\b[^>]*attributeName\s*=\s*["']?\s*(?:xlink:)?href[^>]*>"#).expect("re"),
             Regex::new(r"(?is)<\?xml.*?\?>|<!DOCTYPE.*?>").expect("re"),
             // Unclosed leftovers of dangerous tags.
-            Regex::new(r"(?i)</?\s*(?:script|foreignObject|iframe|object|embed)\b[^>]*>").expect("re"),
+            Regex::new(r"(?i)</?\s*(?:script|foreignObject|iframe|object|embed|style)\b[^>]*>").expect("re"),
+            // HTML comments can hide markup from the rules above.
+            Regex::new(r"(?s)<!--.*?-->").expect("re"),
         ]
     });
     let mut s = svg.to_string();
-    for r in re.iter() {
-        s = r.replace_all(&s, "").to_string();
+    // Twice: a removal could join pieces into a new match.
+    for _ in 0..2 {
+        for r in re.iter() {
+            s = r.replace_all(&s, "").to_string();
+        }
     }
     s
 }
@@ -173,7 +186,7 @@ impl Catalog {
                         continue;
                     }
                     if let Some(art) = &p.art {
-                        if art.contains("..") {
+                        if art.contains("..") || Path::new(art).is_absolute() || art.contains(':') {
                             info.errors.push(format!("piece '{}': art path escapes mod folder", p.id));
                         } else {
                             match std::fs::read_to_string(dir.join(art)) {
@@ -240,7 +253,7 @@ impl Catalog {
                 Ok(f) => {
                     let mut svgs = HashMap::new();
                     for (piece, art) in &f.art {
-                        if art.contains("..") || Path::new(art).is_absolute() {
+                        if art.contains("..") || Path::new(art).is_absolute() || art.contains(':') {
                             info.errors.push(format!("piece set '{}': art path escapes mod folder", f.id));
                             continue;
                         }
@@ -260,7 +273,7 @@ impl Catalog {
         for rel in &m.personalities {
             match read_json::<crate::roundtable::PersonaFile>(dir, rel).and_then(|f| crate::roundtable::validate(&f).map(|_| f)) {
                 Ok(f) => {
-                    if f.avatar.contains("..") || Path::new(&f.avatar).is_absolute() {
+                    if f.avatar.contains("..") || Path::new(&f.avatar).is_absolute() || f.avatar.contains(':') {
                         info.errors.push(format!("personality '{}': avatar path escapes mod folder", f.id));
                         continue;
                     }
@@ -470,6 +483,14 @@ pub(crate) mod tests {
         let s = sanitize_svg(bad);
         assert!(!s.contains("script") && !s.contains("onload") && !s.contains("onclick") && !s.contains("javascript"), "{}", s);
         assert!(s.contains("<path"));
+        let sneaky = r##"<svg><a href=javascript:x()><circle r="2"/></a><image href = "https://example.com/beacon.png"/><a xlink:href="&#106;avascript:y()">t</a>
+<style>@import url(https://example.com/x.css);</style><rect style="fill:url(https://example.com/p)" fill="url(#grad)"/><set attributeName="href" to="javascript:z()"/>
+<use href="#body"/><!-- <script>q()</script> --></svg>"##;
+        let s = sanitize_svg(sneaky);
+        for bad in ["javascript", "&#106;", "example.com", "<style", "<set", "<!--"] {
+            assert!(!s.contains(bad), "{} left in {}", bad, s);
+        }
+        assert!(s.contains(r##"href="#body""##) && s.contains(r##"fill="url(#grad)""##), "internal references stay: {}", s);
     }
 
     fn rules(c: &Catalog, id: &str) -> Arc<Rules> {

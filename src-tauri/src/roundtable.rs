@@ -478,7 +478,7 @@ mod tests {
     fn dec(uci: &str, score: i32, pv: &[&str]) -> Decision {
         Decision {
             uci: uci.into(), score, best_score: score, mate: false, ranked: vec![], pv: pv.iter().map(|s| s.to_string()).collect(),
-            depth: 1, nodes: 1, millis: 1, resign: false, engine: "t".into(), note: String::new(),
+            depth: 1, nodes: 1, millis: 1, resign: false, engine: "t".into(), note: String::new(), stats: None,
         }
     }
 

@@ -143,3 +143,83 @@ fn brain_map_records_without_changing_or_slowing_the_search() {
     assert_eq!(pv.first().copied(), Some(b1.as_str()), "the highlighted line starts with the chosen move: {pv:?}");
     assert!(pv.len() >= 2);
 }
+
+/// Every Lab switch keeps the engine sound: each one alone still finds a mate in
+/// one and a free queen, and a 2-thread search returns a legal move.
+#[test]
+fn every_lab_switch_keeps_tactics() {
+    let r = Arc::new(standard_rules());
+    let base = SearchFeatures::classic();
+    let mut variants = vec![base, SearchFeatures::default(), SearchFeatures { threads: 2, ..SearchFeatures::default() }];
+    for k in 0..8 {
+        let mut f = base;
+        match k {
+            0 => f.pvs = true,
+            1 => f.aspiration = true,
+            2 => f.lmr = true,
+            3 => f.null_move = true,
+            4 => f.futility = true,
+            5 => f.losing_captures = true,
+            6 => f.smart_time = true,
+            _ => f.check_extension = false,
+        }
+        variants.push(f);
+    }
+    for f in variants {
+        let mut e = InternalEngine::with_features(r.clone(), f);
+        assert_eq!(best(&mut e, "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", 3), "d1d8", "{f:?}");
+        assert_eq!(best(&mut e, "4k3/8/8/3q4/8/8/3R4/4K3 w - - 0 1", 4), "d2d5", "{f:?}");
+    }
+}
+
+/// The 3+ player searches (paranoid and best-reply) deepen with time and stay legal.
+#[test]
+fn multi_player_searches_deepen_and_stay_legal() {
+    let c = crate::mods::tests::repo_mods();
+    let rules = Arc::new(Rules::compile(c.board("hex3").unwrap(), &c.pieces).unwrap());
+    for multi in [MultiAlgo::Paranoid, MultiAlgo::Brs] {
+        let mut e = InternalEngine::with_features(rules.clone(), SearchFeatures { multi, ..SearchFeatures::default() });
+        let res = e.search(&rules.start, &[], Limits { max_depth: 8, max_nodes: u64::MAX, move_time_ms: 600 }, false, None);
+        assert!(rules.legal_moves(&rules.start).contains(&res.moves[0].mv));
+        assert!(res.depth >= 2, "{multi:?} reached depth {}", res.depth);
+    }
+}
+
+/// Strength check: `cargo test --release lab_vs_classic -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn lab_vs_classic() {
+    use crate::core::game::{Game, Outcome};
+    let r = Arc::new(standard_rules());
+    let openings = ["e2e4 e7e5", "d2d4 d7d5", "c2c4 e7e5", "e2e4 c7c5", "d2d4 g8f6", "g1f3 d7d5", "e2e4 e7e6", "e2e4 c7c6"];
+    let (mut new_pts, mut games) = (0.0, 0);
+    for (i, o) in openings.iter().enumerate() {
+        for new_white in [true, false] {
+            let mut g = Game::new(r.clone());
+            for m in o.split(' ') {
+                g.play_uci(m).unwrap();
+            }
+            let mut a = InternalEngine::with_features(r.clone(), SearchFeatures::default());
+            let mut b = InternalEngine::with_features(r.clone(), SearchFeatures::classic());
+            for _ in 0..160 {
+                if g.outcome() != Outcome::Ongoing {
+                    break;
+                }
+                let white = g.current().side == 0;
+                let e = if white == new_white { &mut a } else { &mut b };
+                let res = e.search(g.current(), &g.history_hashes(), Limits { max_depth: 64, max_nodes: u64::MAX, move_time_ms: 80 }, false, None);
+                let u = r.uci(res.moves[0].mv);
+                g.play_uci(&u).unwrap();
+            }
+            let pts = match g.outcome() {
+                Outcome::Win { team, .. } => if (team == 0) == new_white { 1.0 } else { 0.0 },
+                _ => 0.5,
+            };
+            new_pts += pts;
+            games += 1;
+            println!("opening {i} new as {}: {pts}", if new_white { "white" } else { "black" });
+        }
+    }
+    println!("Lab search scored {new_pts}/{games} against the classic search");
+    assert!(new_pts * 2.0 >= games as f64, "the new search must not be weaker");
+}

@@ -18,7 +18,7 @@ use tauri::{Emitter, State};
 type Res<T> = Result<T, String>;
 
 fn book_decision(uci: String, engine: &str, note: String) -> Decision {
-    Decision { uci: uci.clone(), score: 0, best_score: 0, mate: false, ranked: vec![RankedMove { uci: uci.clone(), score: 0 }], pv: vec![uci], depth: 0, nodes: 0, millis: 0, resign: false, engine: engine.into(), note }
+    Decision { uci: uci.clone(), score: 0, best_score: 0, mate: false, ranked: vec![RankedMove { uci: uci.clone(), score: 0 }], pv: vec![uci], depth: 0, nodes: 0, millis: 0, resign: false, engine: engine.into(), note, stats: None }
 }
 
 // ---------------- your double ----------------

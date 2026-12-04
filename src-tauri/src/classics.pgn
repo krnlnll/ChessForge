@@ -1,0 +1,59 @@
+[Event "Casual game"]
+[Site "London"]
+[Date "1851.06.21"]
+[White "Adolf Anderssen"]
+[Black "Lionel Kieseritzky"]
+[Result "1-0"]
+[Nick "immortal"]
+
+1. e4 e5 2. f4 {The King's Gambit: White gives a pawn to open the f-file and rush development.} exf4 3. Bc4 Qh4+ 4. Kf1 b5 {Black returns the pawn to drag the bishop away, a fashion of the time.} 5. Bxb5 Nf6 6. Nf3 Qh6 7. d3 Nh5 8. Nh4 Qg5 9. Nf5 c6 10. g4 Nf6 11. Rg1 {White already offers material to keep the initiative.} cxb5 12. h4 Qg6 13. h5 Qg5 14. Qf3 Ng8 15. Bxf4 Qf6 16. Nc3 Bc5 17. Nd5 Qxb2 18. Bd6 {Both rooks are left hanging: the bishop shuts the black king in.} Bxg1 19. e5 Qxa1+ 20. Ke2 Na6 21. Nxg7+ Kd8 22. Qf6+ {The queen goes too: every black piece is far from its king.} Nxf6 23. Be7# {Three minor pieces mate against a full army.} 1-0
+
+[Event "Casual game"]
+[Site "Berlin"]
+[Date "1852"]
+[White "Adolf Anderssen"]
+[Black "Jean Dufresne"]
+[Result "1-0"]
+[Nick "evergreen"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. b4 {The Evans Gambit: a pawn for speed and the centre.} Bxb4 5. c3 Ba5 6. d4 exd4 7. O-O d3 8. Qb3 Qf6 9. e5 Qg6 10. Re1 Nge7 11. Ba3 b5 12. Qxb5 Rb8 13. Qa4 Bb6 14. Nbd2 Bb7 15. Ne4 Qf5 16. Bxd3 Qh5 17. Nf6+ {Opening the g-file costs Black time while the e-file opens for White.} gxf6 18. exf6 Rg8 19. Rad1 Qxf3 20. Rxe7+ Nxe7 21. Qxd7+ {A queen sacrifice that pulls the king onto the d-file.} Kxd7 22. Bf5+ Ke8 23. Bd7+ Kf8 24. Bxe7# 1-0
+
+[Event "Opera house game"]
+[Site "Paris"]
+[Date "1858"]
+[White "Paul Morphy"]
+[Black "Duke Karl of Brunswick and Count Isouard"]
+[Result "1-0"]
+[Nick "opera"]
+
+1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5 6. Bc4 {Two threats on f7 at once: development with tempo.} Nf6 7. Qb3 Qe7 8. Nc3 c6 9. Bg5 b5 10. Nxb5 {Morphy prefers open lines to a slow retreat.} cxb5 11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 {The pinned knight is attacked again and again.} Rxd7 14. Rd1 Qe6 15. Bxd7+ Nxd7 16. Qb8+ {The last defender of d8 is pulled away.} Nxb8 17. Rd8# {A model of quick development against a lagging king.} 1-0
+
+[Event "Casual game"]
+[Site "New York"]
+[Date "1857"]
+[White "John Schulten"]
+[Black "Paul Morphy"]
+[Result "0-1"]
+[Nick "schulten"]
+
+1. e4 e5 2. f4 d5 {The Falkbeer Counter-Gambit: Black answers a gambit with one of his own.} 3. exd5 e4 4. Nc3 Nf6 5. d3 Bb4 6. Bd2 e3 7. Bxe3 O-O 8. Bd2 Bxc3 9. bxc3 Re8+ 10. Be2 Bg4 11. c4 c6 12. dxc6 Nxc6 13. Kf1 Rxe2 {The rook gives itself up to keep the white king in the middle.} 14. Nxe2 Nd4 15. Qb1 Bxe2+ 16. Kf2 Ng4+ 17. Kg1 Nf3+ {A knight check that opens the g-file.} 18. gxf3 Qd4+ 19. Kg2 Qf2+ 20. Kh3 Qxf3+ 21. Kh4 Nh6 22. Qg1 Nf5+ 23. Kg5 Qh5# 0-1
+
+[Event "First American Chess Congress"]
+[Site "New York"]
+[Date "1857.11.08"]
+[White "Louis Paulsen"]
+[Black "Paul Morphy"]
+[Result "0-1"]
+[Nick "paulsen"]
+
+1. e4 e5 2. Nf3 Nc6 3. Nc3 Nf6 4. Bb5 Bc5 5. O-O O-O 6. Nxe5 Re8 7. Nxc6 dxc6 8. Bc4 b5 9. Be2 Nxe4 10. Nxe4 Rxe4 11. Bf3 Re6 12. c3 Qd3 {The queen sits on d3 and ties White's queenside down.} 13. b4 Bb6 14. a4 bxa4 15. Qxa4 Bd7 16. Ra2 Rae8 17. Qa6 Qxf3 {The famous queen sacrifice: the g-file and the light squares are worth more.} 18. gxf3 Rg6+ 19. Kh1 Bh3 20. Rd1 Bg2+ 21. Kg1 Bxf3+ 22. Kf1 Bg2+ 23. Kg1 Bh3+ 24. Kh1 Bxf2 25. Qf1 Bxf1 26. Rxf1 Re2 27. Ra1 Rh6 28. d4 Be3 {Mate on h2 cannot be stopped for long.} 0-1
+
+[Event "Hastings"]
+[Site "Hastings"]
+[Date "1895.08.17"]
+[White "Wilhelm Steinitz"]
+[Black "Curt von Bardeleben"]
+[Result "1-0"]
+[Nick "hastings"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. c3 Nf6 5. d4 exd4 6. cxd4 Bb4+ 7. Nc3 d5 8. exd5 Nxd5 9. O-O Be6 10. Bg5 Be7 11. Bxd5 Bxd5 12. Nxd5 Qxd5 13. Bxe7 Nxe7 14. Re1 {Black cannot castle: the e-file pins the knight to the king.} f6 15. Qe2 Qd7 16. Rac1 c6 17. d5 {A pawn sacrifice to open the d4 square for the knight.} cxd5 18. Nd4 Kf7 19. Ne6 Rhc8 20. Qg4 g6 21. Ng5+ Ke8 22. Rxe7+ {The rook cannot be taken: every capture loses at once.} Kf8 23. Rf7+ Kg8 24. Rg7+ Kh8 25. Rxh7+ {The rook keeps checking; mate follows in a few moves, and Black left the hall.} 1-0

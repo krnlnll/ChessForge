@@ -7,7 +7,7 @@ import type { Prefs } from "./App";
 import { boardDesc, boardName, engineDesc, engineName, styleDesc, styleLabel, t, teamName } from "./i18n";
 import { Pick, Slider, Toggle } from "./ui";
 import { tourSignal } from "./Tutorial";
-import { reasonsText } from "./why";
+import { reasonText, reasonsText } from "./why";
 
 /** Analysis power levels: an ELO cap for the search (null = full strength). */
 const POWERS: (number | null)[] = [null, 2200, 1800, 1400, 1000, 600];
@@ -99,6 +99,7 @@ export function AnalysisCard({ catalog, view, analysis, analyzing, prefs, setPre
         <div className="stack tight">
           <div className="ana-line"><span className="tag good">{t("ana.best")}</span> <b>{best.san}</b> <span className="eval-num">{scoreText(best.score, analysis.mate)}</span></div>
           {analysis.why.length > 0 && <p className="small ana-why"><b>{t("ana.why")}</b> {reasonsText(analysis.why)}</p>}
+          {analysis.plan?.length > 1 && <p className="small ana-why"><b>{t("ana.plan")}</b> {analysis.plan.map((r, i) => `${i + 1}) ${reasonText(r)}`).join(" · ")}</p>}
           {worst && <div className="ana-line"><span className="tag bad">{t("ana.worst")}</span> <b>{worst.san}</b> <span className="eval-num">{scoreText(worst.score, false)}</span></div>}
           <div className="ana-line pv"><span className="tag info">{t("ana.line")}</span> <span>{analysis.pv.map((m) => m.san).join(" ")}</span></div>
           <p className="hint">{t("ana.stats", { engine: analysis.engine, depth: analysis.depth, nodes: analysis.nodes.toLocaleString(), ms: analysis.millis })}</p>

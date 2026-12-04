@@ -3,23 +3,24 @@
 // repertoire. Scheduling, scoring and visibility are decided in the core.
 import { useEffect, useMemo, useState } from "react";
 import { BookMarked, Brain, CalendarCheck, Eye, Flame, Grid3x3, RotateCcw, Target, Trash, X } from "lucide-react";
-import { api, type CalcResult, type CalcView, type DailyStatus, type DrillResult, type GameView, type GuessView, type RepView, type SrsCard, type Veil } from "./api";
+import { api, type CalcResult, type CalcView, type DailyStatus, type DrillResult, type ExamView, type GameView, type GuessView, type RepView, type SrsCard, type Veil } from "./api";
 import { t, teamName } from "./i18n";
 
 /** Training modes shown in the side panel (the older ones live in learn.tsx). */
 export type TrainMode =
   | { kind: "drill"; item: string; result: DrillResult | null }
   | { kind: "guess"; g: GuessView }
-  | { kind: "calc"; c: CalcView; result: CalcResult | null };
+  | { kind: "calc"; c: CalcView; result: CalcResult | null }
+  | { kind: "exam"; e: ExamView };
 
-export const isTrain = (m: { kind: string } | null): m is TrainMode => !!m && (m.kind === "drill" || m.kind === "guess" || m.kind === "calc");
+export const isTrain = (m: { kind: string } | null): m is TrainMode => !!m && (m.kind === "drill" || m.kind === "guess" || m.kind === "calc" || m.kind === "exam");
 
 export interface TrainActions {
   puzzleById: (id: number) => void;
   drill: (item: string) => void;
   endgame: (kind: string) => void;
   trainer: (team: number, repertoire: boolean) => void;
-  guess: (side: number) => void;
+  guess: (side: number, classic?: string) => void;
   calc: () => void;
   veil: (v: Veil) => void;
 }
@@ -217,6 +218,25 @@ export function TrainCard({ mode, onClose, onAgain, onAnswer }: {
         )}
         {g.done ? <p><b>{t("train.guessDone", { score: g.score, max: g.max })}</b></p> : <p className="hint">{t("train.guessYourTurn")}</p>}
         {g.done && <button className="btn" onClick={onAgain}>{t("train.again")}</button>}
+      </section>
+    );
+  }
+  if (mode.kind === "exam") {
+    const e = mode.e;
+    const l = e.last;
+    return (
+      <section className="card learn-card" aria-live="polite">
+        {head(t("exam.title"))}
+        <p className="hint">{t("exam.hint")}</p>
+        <p><b>{t("exam.progress", { n: Math.min(e.idx + 1, e.total), total: e.total })}</b>{!e.done && <span className="hint"> · {t("exam.toMove", { side: teamName(e.side === 0 ? "White" : "Black") })}</span>}</p>
+        {l && (
+          <p className={l.credit === 1 ? "ok" : l.credit > 0 ? "" : "error"}>
+            {l.credit === 1 ? t("exam.right", { san: l.played }) : l.credit > 0 ? t("exam.half", { san: l.played, best: l.best }) : t("exam.miss", { san: l.played, best: l.best, game: l.fromGame })}
+          </p>
+        )}
+        {e.estimate != null && <p>{e.done ? <b>{t("exam.final", { n: e.estimate })}</b> : t("exam.sofar", { n: e.estimate })}</p>}
+        {e.done && <p className="hint">{t("exam.rough")}</p>}
+        {e.done && <button className="btn" onClick={onAgain}>{t("train.again")}</button>}
       </section>
     );
   }

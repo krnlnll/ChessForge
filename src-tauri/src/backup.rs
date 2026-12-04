@@ -84,7 +84,12 @@ pub fn restore(db: &mut Db, user_mods: &Path, src: &Path) -> Result<(), String> 
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         let mut bytes = Vec::new();
-        f.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        // The size in the zip header can lie: cap what is really read.
+        (&mut f).take(MAX_BYTES + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        if bytes.len() as u64 > MAX_BYTES {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err("the backup is too large".into());
+        }
         std::fs::write(&dest, bytes).map_err(|e| e.to_string())?;
     }
     let restored_db = staging.join(DB_FILE);

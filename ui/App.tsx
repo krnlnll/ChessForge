@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Activity, Cpu, Database, GraduationCap, Grid2x2, Minimize2, Moon, Network, PanelLeftClose, PanelLeftOpen, Palette, Puzzle, Settings, ShieldCheck, Sun, Swords, Trophy } from "lucide-react";
+import { Activity, BrainCircuit, Cpu, Database, GraduationCap, Medal, Grid2x2, Minimize2, Moon, Network, PanelLeftClose, PanelLeftOpen, Palette, Puzzle, Settings, ShieldCheck, Sun, Swords, Trophy } from "lucide-react";
 import { api, errText, newSpec, scoreText, type AnalysisView, type CatalogView, type Decision, type GameView, type LanStatus, type RtLine, type Reason, type Veil, type LegalView, type LicenseStatus, type MoveClass, type Note, type PieceView, type Puzzle as PuzzleData, type Review, type Seat, type TimeControl, type TournamentState, type BoardsView, type BugView } from "./api";
 import { ClockFace } from "./clock";
 import { PositionEditor } from "./editor";
@@ -24,7 +24,8 @@ const Board3D = lazy(() => import("./Board3D"));
 import { AnnotCard, ANN_COLORS, CorrCard, emptyNote, VisualStatsCard } from "./annot";
 import { LanBar, LanPanel } from "./lan";
 import { BughousePanel, BughouseScreen } from "./bughouse";
-import { BrainCard } from "./brain";
+import { EngineLab } from "./lab";
+import { BalanceCard, ChallengesPanel, ClassicsCard, ClockStatsCard, CompareCard, ExamStartCard, HoeCard, StudyPlanCard, SwissLanCard } from "./studio";
 import { Welcome } from "./welcome";
 import { commentText } from "./why";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
@@ -98,16 +99,33 @@ export interface Prefs {
   timeTheme: boolean;
   /** Say every move aloud (local system voices only). */
   speakMoves: boolean;
+  /** Table mode: two people at one screen, the top player's name and clock face them. */
+  tableMode: boolean;
+  /** Capture particles (off by default). */
+  particles: boolean;
+  /** Pieces breathe gently while idle (respects reduced motion). */
+  animatedPieces: boolean;
+  /** Interface zoom, percent (75-200). */
+  zoom: number;
+  /** Keyboard shortcuts: action -> key (empty = defaults). */
+  keys: Record<string, string>;
+  /** Side panel order and pins (card ids). */
+  panelOrder: string[];
+  panelPinned: string[];
+  /** Focus mode: only the board, the clocks and the moves. */
+  focus: boolean;
+  /** 3D environment: "studio" (default), "garden", "space", "library". */
+  env3d: string;
 }
 
 const defaultPrefs: Prefs = {
   v: PREFS_VERSION, lang: "en", theme: defaultChoice, custom: {}, pieceSet: "minimal", arrows: true, blocks: false, chat: true, showBest: true, showWorst: true,
   showPv: true, trail: true, live: false, analysisEngine: null, analysisMs: 700, analysisPower: null, analysisStyle: "default", commentator: false, delay: 500, rot: 0, coords: true, showLegal: true, animMs: 200,
   sound: true, railOpen: false, sideOpen: true, timeControl: null, reviewMs: 250, randomColors: false, teacher: false, soundProfile: "theme", colorblind: false, welcome: true, lanName: "", viewMode: "normal", streamGreen: false, board3d: false, ads: "house", adsUrl: "",
-  split: false, timeTheme: false, speakMoves: false,
+  split: false, timeTheme: false, speakMoves: false, tableMode: false, particles: false, animatedPieces: false, zoom: 100, keys: {}, panelOrder: [], panelPinned: [], focus: false, env3d: "studio",
 };
 
-type DrawerKind = "play" | "engines" | "tournaments" | "learn" | "mods" | "themes" | "database" | "lan" | "settings";
+type DrawerKind = "play" | "engines" | "tournaments" | "learn" | "challenges" | "mods" | "themes" | "database" | "lan" | "settings";
 type SettingsSection = "appearance" | "about" | "ads";
 
 export function parseSq(name: string, w: number): number {
@@ -161,6 +179,7 @@ export default function App() {
   const [live, setLive] = useState<LiveGame | null>(null);
   // Multi-board: tiles of every game, and live tournament games by round.
   const [multi, setMulti] = useState(false);
+  const [lab, setLab] = useState(false);
   const [boards, setBoards] = useState<BoardsView | null>(null);
   const [liveTiles, setLiveTiles] = useState<Record<string, LiveGame>>({});
   const watchRound = useRef<string | null>(null);
@@ -550,10 +569,14 @@ export default function App() {
     },
     endgame: (kind) => startEndgame(kind, Math.floor(Math.random() * 3)),
     trainer: (team, rep) => startTrainer(team, rep),
-    guess: async (side) => {
+    guess: async (side, classic?: string) => {
       setDrawer(null);
       setPaused(true);
-      try { const g = await api.guessStart(null, side); setView(g.view); setLearn({ kind: "guess", g }); } catch (e) { fail(e); }
+      try {
+        const g = await api.guessStart(null, side, classic);
+        setView(g.view); setLearn({ kind: "guess", g });
+        if (classic) void api.challengeUsed("guessClassic").catch(() => undefined);
+      } catch (e) { fail(e); }
     },
     calc: async () => {
       setDrawer(null);
@@ -563,6 +586,23 @@ export default function App() {
     veil: async (v) => {
       try { setView(await api.setVeil(v)); setVeil(v); } catch (e) { fail(e); }
     },
+  };
+  // Startup time of this version (recorded once per run, after the first render).
+  useEffect(() => { void api.perfReady().catch(() => undefined); }, []);
+  const startExam = async () => {
+    setDrawer(null); setPaused(true); setAnalysis(null); setReview(null);
+    try { const e = await api.examStart(); setView(e.view); setLearn({ kind: "exam", e }); } catch (e) { fail(e); }
+  };
+  const openClassic = async (nick: string) => {
+    try { setView(await api.classicsOpen(nick)); setAnalysis(null); setReview(null); setLearn(null); setPaused(true); setDrawer(null); } catch (e) { fail(e); }
+  };
+  const planDo = (kind: string) => {
+    if (kind === "exam") return void startExam();
+    if (kind === "guess") return trainAct.guess(0);
+    if (kind === "calc") return trainAct.calc();
+    if (kind === "classic") return void openClassic(["opera", "immortal", "evergreen", "schulten", "paulsen", "hastings"][Math.floor(Math.random() * 6)]);
+    if (kind === "review") return openDrawer("database");
+    openDrawer("learn");
   };
   useEffect(() => {
     const lanLive = !!view && view.outcome.type === "ongoing" && view.seats.some((s) => s.remote);
@@ -728,6 +768,7 @@ export default function App() {
   const stageView = watching && live ? live.view : view;
 
   const two = view.teams.length === 2;
+  const humanSeats = view.seats.filter((x) => x.human && !x.remote).length;
   const fill = fresh && two ? evalFill(fresh.team0Score) : 0.5;
   const swh = prefs.rot % 2 === 0 ? [view.width, view.height] : [view.height, view.width];
   const ratio = (swh[0] * 100 + 20) / (swh[1] * 100 + 20);
@@ -787,12 +828,14 @@ export default function App() {
     );
   };
 
-  const rail: { k: DrawerKind | "analysis"; label: string; icon: typeof Swords }[] = [
+  const rail: { k: DrawerKind | "analysis" | "lab"; label: string; icon: typeof Swords }[] = [
     { k: "play", label: t("rail.play"), icon: Swords },
     { k: "engines", label: t("rail.engines"), icon: Cpu },
     { k: "tournaments", label: t("rail.tournaments"), icon: Trophy },
     { k: "learn", label: t("rail.learn"), icon: GraduationCap },
     { k: "analysis", label: t("rail.analysis"), icon: Activity },
+    { k: "lab", label: t("rail.lab"), icon: BrainCircuit },
+    { k: "challenges", label: t("rail.challenges"), icon: Medal },
     { k: "mods", label: t("rail.mods"), icon: Puzzle },
     { k: "themes", label: t("rail.themes"), icon: Palette },
     { k: "database", label: t("rail.database"), icon: Database },
@@ -806,6 +849,7 @@ export default function App() {
     engines: { title: t("drawer.engines.title"), eyebrow: t("drawer.engines.eyebrow") },
     tournaments: { title: t("drawer.tournaments.title"), eyebrow: t("drawer.tournaments.eyebrow"), wide: true },
     learn: { title: t("drawer.learn.title"), eyebrow: t("drawer.learn.eyebrow") },
+    challenges: { title: t("drawer.challenges.title"), eyebrow: t("drawer.challenges.eyebrow") },
     mods: { title: t("drawer.mods.title"), eyebrow: t("drawer.mods.eyebrow"), wide: true },
     themes: { title: t("drawer.themes.title"), eyebrow: t("drawer.themes.eyebrow") },
     database: { title: t("drawer.database.title"), eyebrow: t("drawer.database.eyebrow"), wide: true },
@@ -814,7 +858,7 @@ export default function App() {
   };
 
   return (
-    <div className={`app${prefs.railOpen ? " rail-open" : ""}${prefs.viewMode !== "normal" ? ` mode-${prefs.viewMode}` : ""}${prefs.viewMode === "stream" && prefs.streamGreen ? " chroma" : ""}`}
+    <div className={`app${prefs.railOpen ? " rail-open" : ""}${prefs.viewMode !== "normal" ? ` mode-${prefs.viewMode}` : ""}${prefs.viewMode === "stream" && prefs.streamGreen ? " chroma" : ""}${prefs.tableMode && humanSeats >= 2 ? " table-mode" : ""}${prefs.focus ? " focus-mode" : ""}${prefs.animatedPieces ? " pieces-alive" : ""}`}
       style={{ "--rail-w": prefs.viewMode !== "normal" ? "0px" : prefs.railOpen ? "var(--rail-expanded)" : "var(--rail-collapsed)" } as CSSProperties}>
       {prefs.viewMode !== "normal" && (
         <button className="btn small mode-exit" onClick={() => setPrefs({ viewMode: "normal" })}>{t("view.exit")}</button>
@@ -856,10 +900,10 @@ export default function App() {
       <div className="rail-slot">
         <nav className="rail" aria-label={t("rail.main")}>
           {rail.map(({ k, label, icon: Icon }) => {
-            const current = k === "analysis" ? prefs.sideOpen : drawer === k;
+            const current = k === "analysis" ? prefs.sideOpen : k === "lab" ? lab : drawer === k;
             return (
               <button key={k} className="rail-item" data-tour={`rail-${k}`} aria-current={current} aria-label={label}
-                onClick={() => (k === "analysis" ? setPrefs({ sideOpen: !prefs.sideOpen }) : openDrawer(k))}>
+                onClick={() => (k === "analysis" ? setPrefs({ sideOpen: !prefs.sideOpen }) : k === "lab" ? setLab(!lab) : openDrawer(k))}>
                 <Icon size={20} strokeWidth={1.8} /><span className="rail-label">{label}</span>
               </button>
             );
@@ -872,8 +916,10 @@ export default function App() {
         </nav>
       </div>
 
-      <main className="main">
-        {editing ? (
+      <main className={lab ? "main lab-host" : "main"}>
+        {lab ? (
+          <EngineLab view={view} onClose={() => setLab(false)} onError={fail} />
+        ) : editing ? (
           <PositionEditor catalog={catalog} view={view} pieces={pieces} art={art} rot={prefs.rot} timeControl={prefs.timeControl}
             onClose={() => setEditing(false)}
             onStarted={(v) => { setView(v); setAnalysis(null); setDecision(null); setPaused(true); setEditing(false); }} />
@@ -994,6 +1040,14 @@ export default function App() {
                           return r.correct;
                         } catch (e) { fail(e); return false; }
                       }
+                      if (learn?.kind === "exam") {
+                        try {
+                          const e = await api.examMove(uci);
+                          setView(e.view);
+                          setLearn({ kind: "exam", e });
+                          return true;
+                        } catch (e) { fail(e); return false; }
+                      }
                       if (learn?.kind === "guess") {
                         try {
                           const g = await api.guessMove(uci);
@@ -1042,9 +1096,10 @@ export default function App() {
           {learn && isTrain(learn) && (
             <TrainCard mode={learn} onClose={() => setLearn(null)}
               onAgain={async () => {
-                if (learn.kind === "guess") trainAct.guess(learn.g.side);
+                if (learn.kind === "exam") void startExam();
+                else if (learn.kind === "guess") trainAct.guess(learn.g.side);
                 else if (learn.kind === "calc") trainAct.calc();
-                else {
+                else if (learn.kind === "drill") {
                   const next = (await api.srsDueList().catch(() => [])).find((c) => c.kind === "opening" && c.item !== learn.item);
                   if (next) trainAct.drill(next.item); else setLearn(null);
                 }
@@ -1105,7 +1160,6 @@ export default function App() {
           <AnalysisCard catalog={catalog} view={view} analysis={fresh} analyzing={analyzing} prefs={prefs} setPrefs={setPrefs} chat={chatLog} decision={decision} decisionWhy={decisionWhy} onAnalyze={() => runAnalysis(view)}
             onTeach={lanLive || learn ? undefined : async () => { setPaused(true); await act(api.stop()); if (await act(api.teachStart())) toast(t("lesson.how")); }}
             onTeachCancel={async () => { if (await act(api.teachCancel())) setPaused(false); }} />
-          {!view.variant.includes("duck") && <BrainCard view={view} />}
           {!lanLive && <OpeningCard view={view} canPlay={interactive} onPlay={(uci) => act(api.play(uci, !humanTurn)).then((ok) => { if (ok && humanTurn) setPaused(false); })} />}
           <MovesCard view={view} classes={classes} exporting={exporting}
             cinema={cinema} onCinema={learn || lanLive ? undefined : async () => {
@@ -1160,7 +1214,14 @@ export default function App() {
               if (await act(api.campaignStart(id))) { setCampaign(id); setDrawer(null); setPaused(false); }
             }} />
         </>}
-        {shown === "engines" && <EnginesPanel catalog={catalog} onChange={(engines) => setCatalog({ ...catalog, engines })} onError={fail} />}
+        {shown === "engines" && <>
+          <EnginesPanel catalog={catalog} onChange={(engines) => setCatalog({ ...catalog, engines })} onError={fail} />
+          <hr className="divider" />
+          <CompareCard catalog={catalog} onError={fail} />
+          <hr className="divider" />
+          <BalanceCard catalog={catalog} onError={fail} />
+        </>}
+        {shown === "challenges" && <ChallengesPanel onError={fail} />}
         {shown === "tournaments" && <TournamentPanel catalog={catalog} onError={fail} onWatch={() => { setWatching(true); setDrawer(null); }} />}
         {shown === "learn" && <LearnPanel onPuzzle={startPuzzle} onTrainer={(team) => startTrainer(team)} onEndgame={startEndgame} teacher={prefs.teacher} setTeacher={(v) => setPrefs({ teacher: v })} onError={fail}
           act={trainAct} veil={veil} view={view}
@@ -1171,10 +1232,22 @@ export default function App() {
               setAnalysis(null); setReview(null); setLearn(null); setPaused(true); setDrawer(null);
             } catch (e) { fail(e); }
           }} />}
+        {shown === "learn" && <>
+          <hr className="divider" />
+          <StudyPlanCard onDo={planDo} onError={fail} />
+          <hr className="divider" />
+          <ExamStartCard onStart={() => void startExam()} />
+          <hr className="divider" />
+          <ClassicsCard onOpen={(n) => void openClassic(n)} onGuess={(n, side) => trainAct.guess(side, n)} onError={fail} />
+          <hr className="divider" />
+          <HoeCard onError={fail} />
+        </>}
         {shown === "database" && <>
           <GamesBrowser boards={catalog.boards} onError={fail} onOpened={(v) => { setView(v); setAnalysis(null); setReview(null); setLearn(null); setPaused(true); setDrawer(null); }} />
           <hr className="divider" />
           <VisualStatsCard onError={fail} />
+          <hr className="divider" />
+          <ClockStatsCard onError={fail} />
           <hr className="divider" />
           <CorrCard toast={toast} onError={fail} onOpened={(v) => { setView(v); setAnalysis(null); setReview(null); setLearn(null); setPaused(true); setDrawer(null); }} />
           <hr className="divider" />
@@ -1184,6 +1257,7 @@ export default function App() {
           name={prefs.lanName} setName={(n) => setPrefs({ lanName: n })} onError={fail} />}
         {shown === "lan" && <><hr className="divider" /><BughousePanel bug={bug} name={prefs.lanName} timeControl={prefs.timeControl}
           setTimeControl={(tc) => setPrefs({ timeControl: tc })} onBug={(v) => { setBug(v); if (v.role !== "off") setDrawer(null); }} onError={fail} /></>}
+        {shown === "lan" && <><hr className="divider" /><SwissLanCard name={prefs.lanName} onError={fail} /></>}
         {shown === "mods" && <ModsHub catalog={catalog} setCatalog={setCatalog} onError={fail} toast={toast} />}
         {shown === "themes" && <Appearance themes={themes} sets={sets} prefs={prefs} setPrefs={setPrefs} />}
         {shown === "settings" && (

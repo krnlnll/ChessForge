@@ -1,0 +1,30 @@
+# Engine benchmark on every push: the Lab search against the classic search on
+# fixed positions, plus the Rust tests. Results go to the job summary.
+name: Engine benchmark
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Front-end placeholder for the Tauri build script
+        shell: bash
+        run: mkdir -p dist && touch dist/index.html
+      - name: Rust tests
+        working-directory: src-tauri
+        run: cargo test --release --lib
+      - name: Benchmark
+        working-directory: src-tauri
+        run: cargo test --release --lib bench_report -- --ignored --nocapture

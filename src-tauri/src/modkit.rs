@@ -148,6 +148,43 @@ pub struct ModDraft {
     pub pieces: Vec<DraftPiece>,
     #[serde(default)]
     pub boards: Vec<BoardDesc>,
+    /// Themes from the visual theme editor.
+    #[serde(default)]
+    pub themes: Vec<DraftTheme>,
+    /// Piece sets from the piece-set generator (piece id -> SVG).
+    #[serde(default)]
+    pub piece_sets: Vec<DraftSet>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftTheme {
+    pub id: String,
+    pub name: String,
+    pub layer: String,
+    pub vars: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftSet {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub svgs: std::collections::BTreeMap<String, String>,
+}
+
+/// A theme value is a plain colour or length: no way to break out of the CSS rule.
+fn css_value_ok(v: &str) -> bool {
+    v.len() <= 64 && v.chars().all(|c| c.is_ascii_alphanumeric() || " #%.,()-".contains(c)) && !v.to_ascii_lowercase().contains("url")
+}
+
+fn theme_ok(t: &DraftTheme) -> bool {
+    slug_ok(&t.id)
+        && ["background", "buttons", "board"].contains(&t.layer.as_str())
+        && t.vars.len() <= 64
+        && t.vars.iter().all(|(k, v)| k.starts_with("--") && k.len() <= 40 && k[2..].chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') && css_value_ok(v))
 }
 
 fn slug_ok(s: &str) -> bool {
@@ -161,14 +198,17 @@ fn write_json<T: Serialize>(path: &Path, v: &T) -> Result<(), String> {
 
 /// Write editor output as a data mod in `dir/<id>` (replacing an earlier save of the same id).
 pub fn save_mod(dir: &Path, draft: &ModDraft) -> Result<PathBuf, String> {
-    if !slug_ok(&draft.id) || draft.pieces.iter().any(|p| !slug_ok(&p.desc.id)) || draft.boards.iter().any(|b| !slug_ok(&b.id)) {
+    if !slug_ok(&draft.id) || draft.pieces.iter().any(|p| !slug_ok(&p.desc.id)) || draft.boards.iter().any(|b| !slug_ok(&b.id)) || draft.piece_sets.iter().any(|p| !slug_ok(&p.id) || p.svgs.keys().any(|k| !slug_ok(k))) {
         return Err("ids may only use a-z, 0-9 and '-'".into());
+    }
+    if draft.themes.iter().any(|t| !theme_ok(t)) {
+        return Err("a theme has an unknown layer or a value that is not a plain colour".into());
     }
     let root = dir.join(&draft.id);
     if root.exists() {
         std::fs::remove_dir_all(&root).map_err(|e| e.to_string())?;
     }
-    for sub in ["pieces", "art", "boards"] {
+    for sub in ["pieces", "art", "boards", "themes", "piecesets"] {
         std::fs::create_dir_all(root.join(sub)).map_err(|e| e.to_string())?;
     }
     let mut piece_files = vec![];
@@ -190,9 +230,27 @@ pub fn save_mod(dir: &Path, draft: &ModDraft) -> Result<PathBuf, String> {
         write_json(&root.join(&rel), b)?;
         board_files.push(rel);
     }
+    let mut theme_files = vec![];
+    for t in &draft.themes {
+        let rel = format!("themes/{}.json", t.id);
+        write_json(&root.join(&rel), t)?;
+        theme_files.push(rel);
+    }
+    let mut set_files = vec![];
+    for set in &draft.piece_sets {
+        let mut art = serde_json::Map::new();
+        for (piece, svg) in &set.svgs {
+            let rel = format!("art/{}-{}.svg", set.id, piece);
+            std::fs::write(root.join(&rel), sanitize_svg(svg)).map_err(|e| e.to_string())?;
+            art.insert(piece.clone(), rel.into());
+        }
+        let rel = format!("piecesets/{}.json", set.id);
+        write_json(&root.join(&rel), &serde_json::json!({ "id": set.id, "name": set.name, "description": set.description, "art": art }))?;
+        set_files.push(rel);
+    }
     let manifest = serde_json::json!({
         "id": draft.id, "name": draft.name, "version": "1.0.0", "author": draft.author, "description": draft.description,
-        "pieces": piece_files, "boards": board_files,
+        "pieces": piece_files, "boards": board_files, "themes": theme_files, "pieceSets": set_files,
     });
     write_json(&root.join("mod.json"), &manifest)?;
     Ok(root)
@@ -273,7 +331,12 @@ pub fn import_zip(zip_path: &Path, user_mods: &Path, catalog_dirs: &[PathBuf], o
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         let mut bytes = Vec::new();
-        f.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        // The size in the zip header can lie: cap what is really read.
+        (&mut f).take(MAX_BYTES + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        if bytes.len() as u64 > MAX_BYTES {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err("the mod is too large".into());
+        }
         std::fs::write(&dest, bytes).map_err(|e| e.to_string())?;
     }
     // Validate against the installed catalog (pieces from other mods may be used).
@@ -301,6 +364,21 @@ pub fn import_zip(zip_path: &Path, user_mods: &Path, catalog_dirs: &[PathBuf], o
     std::fs::rename(&folder, &target).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_dir_all(&staging);
     Ok(target)
+}
+
+#[cfg(test)]
+mod theme_tests {
+    use super::*;
+
+    #[test]
+    fn theme_values_cannot_inject_css() {
+        let t = |k: &str, v: &str| DraftTheme { id: "x".into(), name: "x".into(), layer: "board".into(), vars: [(k.to_string(), v.to_string())].into_iter().collect() };
+        assert!(theme_ok(&t("--sq-light", "#eeeed2")));
+        assert!(theme_ok(&t("--accent", "rgb(10, 20, 30)")));
+        assert!(!theme_ok(&t("--sq-light", "red; } body { display: none")));
+        assert!(!theme_ok(&t("--sq-light", "url(http://x)")));
+        assert!(!theme_ok(&t("color", "red")));
+    }
 }
 
 #[cfg(test)]
@@ -368,7 +446,7 @@ mod tests {
         let mut all = c.pieces.clone();
         all.push(piece.clone());
         validate_board(&board, &all).unwrap();
-        let draft = ModDraft { id: "camels".into(), name: "Camels".into(), author: "me".into(), description: String::new(), pieces: vec![DraftPiece { desc: piece, svg: Some("<svg viewBox=\"0 0 100 100\"><script>x()</script><circle cx=\"50\" cy=\"50\" r=\"30\"/></svg>".into()) }], boards: vec![board] };
+        let draft = ModDraft { id: "camels".into(), name: "Camels".into(), author: "me".into(), description: String::new(), themes: vec![], piece_sets: vec![], pieces: vec![DraftPiece { desc: piece, svg: Some("<svg viewBox=\"0 0 100 100\"><script>x()</script><circle cx=\"50\" cy=\"50\" r=\"30\"/></svg>".into()) }], boards: vec![board] };
         let dir = save_mod(&mine, &draft).unwrap();
         assert!(!std::fs::read_to_string(dir.join("art/camel.svg")).unwrap().contains("script"));
         let zip_path = base.join("camels.zip");

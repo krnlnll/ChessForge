@@ -195,7 +195,7 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{:02x}", x)).collect()
 }
 
-fn now() -> i64 {
+pub fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
@@ -207,7 +207,71 @@ impl Db {
 
     /// Consistent copy of the whole database into a new file.
     pub fn backup_to(&self, path: &Path) -> Result<(), String> {
-        self.conn.backup(rusqlite::MAIN_DB, path, None::<fn(rusqlite::backup::Progress)>).map_err(|e| e.to_string())
+        self.conn.backup(rusqlite::MAIN_DB, path, None::<fn(rusqlite::backup::Progress)>).map_err(|e| e.to_string())?;
+        // Compact the copy (free pages left by deleted games are dropped).
+        Connection::open(path).and_then(|c| c.execute_batch("PRAGMA journal_mode=DELETE; VACUUM;")).map_err(|e| e.to_string())
+    }
+
+    /// Counter value (challenges and other tallies); 0 when never set.
+    pub fn counter(&self, key: &str) -> i64 {
+        self.conn.query_row("SELECT value FROM counters WHERE key=?1", [key], |r| r.get(0)).unwrap_or(0)
+    }
+
+    /// Add `n` to a counter and return the new value.
+    pub fn add_counter(&self, key: &str, n: i64) -> Result<i64, String> {
+        self.conn
+            .execute("INSERT INTO counters(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=value+?2", params![key, n])
+            .map_err(|e| e.to_string())?;
+        Ok(self.counter(key))
+    }
+
+    /// Raise a counter to at least `v` (records such as "best streak").
+    pub fn max_counter(&self, key: &str, v: i64) -> Result<(), String> {
+        self.conn
+            .execute("INSERT INTO counters(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=MAX(value,?2)", params![key, v])
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Every counter whose key starts with `prefix`.
+    pub fn counters_with(&self, prefix: &str) -> Vec<(String, i64)> {
+        let Ok(mut st) = self.conn.prepare("SELECT key,value FROM counters WHERE substr(key,1,length(?1))=?1") else { return vec![] };
+        st.query_map([prefix], |r| Ok((r.get(0)?, r.get(1)?))).map(|it| it.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+    }
+
+    /// Store the first plies of a self-play game in the per-variant self book.
+    pub fn selfbook_add(&mut self, board_id: &str, hashes: &[u64], moves: &[String], movers: &[u8], winner: Option<u8>) -> Result<(), String> {
+        let tx = self.conn.transaction().map_err(|e| e.to_string())?;
+        for i in 0..moves.len().min(hashes.len()).min(movers.len()).min(BOOK_PLIES) {
+            let (w, d, l) = match winner {
+                None => (0, 1, 0),
+                Some(t) if t == movers[i] => (1, 0, 0),
+                Some(_) => (0, 0, 1),
+            };
+            tx.execute(
+                "INSERT INTO selfbook(board_id,pos,mv,games,wins,draws,losses) VALUES(?1,?2,?3,1,?4,?5,?6)
+                 ON CONFLICT(board_id,pos,mv) DO UPDATE SET games=games+1, wins=wins+?4, draws=draws+?5, losses=losses+?6",
+                params![board_id, hashes[i] as i64, moves[i], w, d, l],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    pub fn selfbook_moves(&self, board_id: &str, pos: u64) -> Vec<BookMove> {
+        let Ok(mut st) = self.conn.prepare("SELECT mv,games,wins,draws,losses FROM selfbook WHERE board_id=?1 AND pos=?2 ORDER BY games DESC") else { return vec![] };
+        st.query_map(params![board_id, pos as i64], |r| Ok(BookMove { uci: r.get(0)?, games: r.get(1)?, wins: r.get(2)?, draws: r.get(3)?, losses: r.get(4)? }))
+            .map(|it| it.filter_map(|x| x.ok()).collect())
+            .unwrap_or_default()
+    }
+
+    /// Positions stored in the self book of one board.
+    pub fn selfbook_size(&self, board_id: &str) -> i64 {
+        self.conn.query_row("SELECT COUNT(DISTINCT pos) FROM selfbook WHERE board_id=?1", [board_id], |r| r.get(0)).unwrap_or(0)
+    }
+
+    pub fn selfbook_clear(&self, board_id: &str) -> Result<(), String> {
+        self.conn.execute("DELETE FROM selfbook WHERE board_id=?1", [board_id]).map(|_| ()).map_err(|e| e.to_string())
     }
 
     /// Replace the live database contents with those of `path`.
@@ -236,7 +300,12 @@ impl Db {
              CREATE TABLE IF NOT EXISTS srs (kind TEXT, item TEXT, ease REAL, interval REAL, due INTEGER, reps INTEGER, lapses INTEGER, PRIMARY KEY(kind, item));
              CREATE TABLE IF NOT EXISTS daily (day INTEGER PRIMARY KEY, puzzles INTEGER DEFAULT 0, opening INTEGER DEFAULT 0, endgame INTEGER DEFAULT 0);
              CREATE TABLE IF NOT EXISTS repertoire (side INTEGER, pos INTEGER, mv TEXT, san TEXT, note TEXT, PRIMARY KEY(side, pos, mv));
-             CREATE TABLE IF NOT EXISTS lessons (board_id TEXT, pos INTEGER, mv TEXT, san TEXT, fen TEXT, ts INTEGER, PRIMARY KEY(board_id, pos));",
+             CREATE TABLE IF NOT EXISTS lessons (board_id TEXT, pos INTEGER, mv TEXT, san TEXT, fen TEXT, ts INTEGER, PRIMARY KEY(board_id, pos));
+             CREATE TABLE IF NOT EXISTS selfbook (board_id TEXT, pos INTEGER, mv TEXT, games INTEGER, wins INTEGER, draws INTEGER, losses INTEGER, PRIMARY KEY(board_id, pos, mv));
+             CREATE INDEX IF NOT EXISTS idx_games_board ON games(board_id, ts);
+             CREATE INDEX IF NOT EXISTS idx_games_ts ON games(ts);
+             CREATE INDEX IF NOT EXISTS idx_puzzles_open ON puzzles(board_id, solved);
+             CREATE INDEX IF NOT EXISTS idx_rating_history ON rating_history(name, ts);",
         )
         .map_err(|e| e.to_string())?;
         // Columns added after the first release: opening name / ECO per game.
@@ -480,6 +549,17 @@ impl Db {
     }
 
     /// A random stored standard game with at least `min_plies` (id, pgn).
+    /// Newest stored standard games: (PGN, result).
+    pub fn standard_games(&self, limit: i64) -> Vec<(String, String)> {
+        let Ok(mut st) = self.conn.prepare("SELECT pgn, result FROM games WHERE board_id='standard' ORDER BY id DESC LIMIT ?1") else { return vec![] };
+        st.query_map([limit], |r| Ok((r.get(0)?, r.get(1)?))).map(|it| it.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+    }
+
+    /// The "White vs Black" seat labels of a stored game.
+    pub fn game_seats(&self, id: i64) -> Option<String> {
+        self.conn.query_row("SELECT seats FROM games WHERE id=?1", [id], |r| r.get(0)).optional().ok().flatten()
+    }
+
     pub fn random_game(&self, min_plies: i64) -> Option<(i64, String)> {
         self.conn.query_row("SELECT id, pgn FROM games WHERE board_id='standard' AND plies>=?1 ORDER BY RANDOM() LIMIT 1", [min_plies], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok().flatten()
     }
@@ -675,7 +755,7 @@ impl Db {
 
     /// Admin: wipe learning data (keeps settings and the license).
     pub fn reset_learning(&self) -> Result<(), String> {
-        self.conn.execute_batch("DELETE FROM games; DELETE FROM book; DELETE FROM stats; DELETE FROM counters; DELETE FROM reviews; DELETE FROM puzzles; DELETE FROM puzzle_scan; DELETE FROM ratings; DELETE FROM rating_history; DELETE FROM lessons; DELETE FROM settings WHERE key IN ('mirror','rivalMemory'); VACUUM;").map_err(|e| e.to_string())
+        self.conn.execute_batch("DELETE FROM games; DELETE FROM book; DELETE FROM stats; DELETE FROM counters; DELETE FROM reviews; DELETE FROM puzzles; DELETE FROM puzzle_scan; DELETE FROM ratings; DELETE FROM rating_history; DELETE FROM lessons; DELETE FROM selfbook; DELETE FROM settings WHERE key IN ('mirror','rivalMemory'); VACUUM;").map_err(|e| e.to_string())
     }
 
     // ---------- admin code ----------

@@ -175,3 +175,61 @@ mod tests {
         assert!(keys("4k3/8/2p5/3N4/8/8/8/4K3 w - - 0 20", "d5f4").contains(&"saves"));
     }
 }
+
+/// The engine's plan: the side to move's own next moves in its line (up to
+/// three), each with what it does (mate, take, check, castle, promote, or go to a square).
+pub fn plan(r: &Rules, pos: &Position, pv: &[String]) -> Vec<Reason> {
+    let me = pos.side;
+    let mut p = *pos;
+    let mut out = Vec::new();
+    for u in pv {
+        let legal = r.legal_moves(&p);
+        let Some(mv) = legal.iter().copied().find(|&m| r.uci(m) == *u) else { break };
+        let mut after = p;
+        r.apply(&mut after, mv, None);
+        crate::core::game::settle(r, &mut after);
+        if p.side == me && mv.from != DUCK {
+            let to = mv.to as usize;
+            let san = Some(crate::core::notation::san(r, &p, mv, &legal));
+            let check = r.n_teams() == 2 && r.in_check(&after, after.side as usize);
+            let step = if check && r.legal_moves(&after).is_empty() {
+                Reason { key: "planMate", san, ..Default::default() }
+            } else if mv.flags & M_CASTLE != 0 {
+                Reason { key: "planCastle", san, ..Default::default() }
+            } else if mv.promo > 0 {
+                let k = &r.kinds[mv.promo as usize - 1].desc;
+                Reason { key: "planPromote", piece: Some(k.id.clone()), piece_name: Some(k.name.clone()), sq: Some(r.sq_name(to)), san }
+            } else if mv.is_capture() && !p.cells[to].is_empty() {
+                Reason { san, ..named(r, &p, to, "planCapture") }
+            } else if mv.from == DROP {
+                Reason { san, ..named(r, &after, to, "planDrop") }
+            } else {
+                Reason { key: if check { "planCheck" } else { "planMove" }, san, ..named(r, &after, to, "planMove") }
+            };
+            out.push(step);
+            if out.len() == 3 {
+                break;
+            }
+        }
+        p = after;
+    }
+    out
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::*;
+
+    #[test]
+    fn the_plan_follows_the_movers_own_moves() {
+        let r = crate::core::standard_rules();
+        let pos = crate::core::notation::from_fen(&r, "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5Q2/PPPP1PPP/RNB1K1NR w KQkq - 2 3").unwrap();
+        let pv: Vec<String> = ["f3f7"].iter().map(|s| s.to_string()).collect();
+        let p = plan(&r, &pos, &pv);
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].key, "planMate");
+        let pv: Vec<String> = ["g1e2", "g8f6", "e1g1", "f8c5", "d2d3"].iter().map(|s| s.to_string()).collect();
+        let keys: Vec<&str> = plan(&r, &pos, &pv).iter().map(|x| x.key).collect();
+        assert_eq!(keys, ["planMove", "planCastle", "planMove"]);
+    }
+}

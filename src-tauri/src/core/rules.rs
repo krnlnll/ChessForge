@@ -746,6 +746,15 @@ impl Rules {
         self.in_check(child, me)
     }
 
+    /// Engine only, never a game move: hand the turn to team `t` (no en passant).
+    /// Used by null-move pruning (pass) and the 3+ player best-reply search.
+    pub fn force_side(&self, pos: &mut Position, t: usize) {
+        self.set_ep(pos, None);
+        pos.hash ^= self.z_side[pos.side as usize];
+        pos.side = t as u8;
+        pos.hash ^= self.z_side[t];
+    }
+
     pub fn side_key(&self, t: usize) -> u64 {
         self.z_side[t]
     }

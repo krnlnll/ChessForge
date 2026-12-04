@@ -4,7 +4,7 @@
 use crate::core::game::{Game, Outcome};
 use crate::core::rules::Rules;
 use crate::data::{Db, GameRecord};
-use crate::engines::{Backend, Decision, EngineHost, EngineSpec, SearchInput, VARIANT_NOTICE};
+use crate::engines::{Decision, EngineHost, EngineSpec, SearchInput, VARIANT_NOTICE};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -154,7 +154,7 @@ pub fn validate(cfg: &TournamentConfig, rules: &Rules) -> Result<(), String> {
     if rules.board.humans_only() {
         return Err(crate::engines::HUMANS_ONLY.into());
     }
-    if !rules.standard && cfg.entrants.iter().any(|e| matches!(e.backend, Backend::Uci { .. })) {
+    if cfg.entrants.iter().any(|e| !crate::engines::external_ok(&e.backend, rules)) {
         return Err(VARIANT_NOTICE.into());
     }
     Ok(())
@@ -194,7 +194,7 @@ pub fn play_game_live(host: &mut EngineHost, white: &EngineSpec, black: &EngineS
             // A move forced from God Mode replaces the engine's (if it is legal here).
             if let Some(uci) = gc.take(round).filter(|u| g.legal().iter().any(|&m| g.rules.uci(m) == *u)) {
                 g.play_uci(&uci)?;
-                let d = Decision { uci: uci.clone(), score: 0, best_score: 0, mate: false, ranked: vec![], pv: vec![uci], depth: 0, nodes: 0, millis: 0, resign: false, engine: "God Mode".into(), note: "Move forced from God Mode".into() };
+                let d = Decision { uci: uci.clone(), score: 0, best_score: 0, mate: false, ranked: vec![], pv: vec![uci], depth: 0, nodes: 0, millis: 0, resign: false, engine: "God Mode".into(), note: "Move forced from God Mode".into(), stats: None };
                 on_move(&g, round, white, black, &d);
                 continue;
             }

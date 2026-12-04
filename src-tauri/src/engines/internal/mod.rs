@@ -1,17 +1,21 @@
 //! ORIGINAL internal engine, written from scratch for ChessForge.
-//! Negamax alpha-beta + iterative deepening + Zobrist transposition table +
-//! quiescence + MVV-LVA/killer/history ordering. It reads the data-driven rules,
-//! so it also plays custom pieces and boards (where external UCI engines can't).
+//! Negamax alpha-beta + iterative deepening + a shared Zobrist transposition table
+//! + PVS + aspiration windows + late-move reductions + null-move and futility
+//! pruning + quiescence + MVV-LVA/killer/history ordering + optional extra threads
+//! (Lazy SMP). Every part can be switched off in the Engine Lab (`tune`). It reads
+//! the data-driven rules, so it also plays custom pieces and boards.
 pub mod eval;
 
 pub mod brain;
 pub mod net;
-use crate::core::descriptor::RoyalRule;
+pub mod tune;
+use crate::core::descriptor::{Role, RoyalRule};
 use crate::core::rules::*;
 use eval::{evaluate, EvalParams, EvalTables};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
+pub use tune::{MultiAlgo, SearchFeatures, SearchStats, SharedTt};
 
 pub const INF: i32 = 32_000;
 pub const MATE: i32 = 30_000;
@@ -45,34 +49,41 @@ pub struct SearchResult {
     pub depth: u32,
     pub nodes: u64,
     pub millis: u64,
+    pub stats: SearchStats,
 }
 
-#[derive(Clone, Copy, Default)]
-struct TtEntry {
-    key: u64,
-    mv: Move,
-    score: i32,
-    depth: i8,
-    flag: u8,
+#[derive(Clone, Copy, Default, Debug)]
+pub struct TtEntry {
+    pub key: u64,
+    pub mv: Move,
+    pub score: i32,
+    pub depth: i8,
+    pub flag: u8,
 }
-const EXACT: u8 = 1;
-const LOWER: u8 = 2;
-const UPPER: u8 = 3;
+pub const EXACT: u8 = 1;
+pub const LOWER: u8 = 2;
+pub const UPPER: u8 = 3;
 
 pub struct InternalEngine {
     rules: Arc<Rules>,
-    tables: EvalTables,
+    tables: Arc<EvalTables>,
     pub params: EvalParams,
     /// +- centipawns of deterministic eval noise (lower ELO).
     pub noise: i32,
     seed: u64,
-    tt: Vec<TtEntry>,
+    tt: Arc<SharedTt>,
+    features: SearchFeatures,
+    /// Null-move pruning is sound here (two teams, checkmate rules, no duck/cards/antichess/atomic).
+    null_ok: bool,
+    pub stats: SearchStats,
     killers: [[Move; 2]; MAX_PLY],
     history: Vec<i32>,
     path: Vec<u64>,
     nodes: u64,
     start: Instant,
     limits: Limits,
+    /// Stop starting new iterations after this many ms (smart time may move it).
+    soft_ms: u64,
     stopped: bool,
     ignore_stop: bool,
     stop: Option<Arc<AtomicBool>>,
@@ -86,14 +97,29 @@ pub struct InternalEngine {
 
 impl InternalEngine {
     pub fn new(rules: Arc<Rules>) -> InternalEngine {
-        let tables = EvalTables::new(&rules);
+        Self::with_features(rules, tune::current())
+    }
+
+    pub fn with_features(rules: Arc<Rules>, features: SearchFeatures) -> InternalEngine {
+        let features = features.sanitized();
+        let tables = Arc::new(EvalTables::new(&rules));
+        let tt = Arc::new(SharedTt::new(features.hash_mb));
+        Self::build(rules, tables, tt, features)
+    }
+
+    fn build(rules: Arc<Rules>, tables: Arc<EvalTables>, tt: Arc<SharedTt>, features: SearchFeatures) -> InternalEngine {
         let nc = rules.n_cells();
+        let b = &rules.board;
+        let null_ok = rules.n_teams() == 2 && b.royal_rule == RoyalRule::Checkmate && !b.duck && !b.cards && !b.antichess && !b.atomic;
         InternalEngine {
             tables,
             params: EvalParams::default(),
             noise: 0,
             seed: 0x1234_5678,
-            tt: vec![TtEntry::default(); 1 << 19],
+            tt,
+            features,
+            null_ok,
+            stats: SearchStats::default(),
             killers: [[Move::NULL; 2]; MAX_PLY],
             // One extra "from" row for drops.
             history: vec![0; (nc + 1) * nc],
@@ -101,6 +127,7 @@ impl InternalEngine {
             nodes: 0,
             start: Instant::now(),
             limits: Limits::default(),
+            soft_ms: u64::MAX,
             stopped: false,
             ignore_stop: false,
             stop: None,
@@ -112,6 +139,32 @@ impl InternalEngine {
         }
     }
 
+    /// Switch features (a new table only when its size changes).
+    pub fn configure(&mut self, f: SearchFeatures) {
+        let f = f.sanitized();
+        if f.hash_mb != self.tt.mb {
+            self.tt = Arc::new(SharedTt::new(f.hash_mb));
+        }
+        self.features = f;
+    }
+
+    pub fn features(&self) -> SearchFeatures {
+        self.features
+    }
+
+    pub fn tt_fill_permille(&self) -> u32 {
+        self.tt.fill_permille()
+    }
+
+    /// A helper thread's engine: same rules, weights and table, its own heuristics.
+    fn helper(&self, k: u64) -> InternalEngine {
+        let mut h = Self::build(self.rules.clone(), self.tables.clone(), self.tt.clone(), self.features);
+        h.params = self.params;
+        h.net = self.net.clone();
+        h.seed = self.seed ^ k.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        h
+    }
+
     pub fn rules(&self) -> &Arc<Rules> {
         &self.rules
     }
@@ -121,7 +174,7 @@ impl InternalEngine {
     }
 
     pub fn clear(&mut self) {
-        self.tt.iter_mut().for_each(|e| *e = TtEntry::default());
+        self.tt.clear();
         self.history.iter_mut().for_each(|h| *h = 0);
     }
 
@@ -227,6 +280,25 @@ impl InternalEngine {
         -self.params.contempt
     }
 
+    /// Does the side to move have something besides pawns and royals (null-move zugzwang guard)?
+    fn has_pieces(&self, pos: &Position) -> bool {
+        let r = &*self.rules;
+        (0..r.n_cells()).any(|c| {
+            let p = pos.cells[c];
+            !p.is_empty() && p.team == pos.side && !r.kinds[p.k()].desc.royal && r.kinds[p.k()].desc.role != Role::Pawn
+        })
+    }
+
+    /// Score of `child` for the side that moved into it (an extra move keeps the same side).
+    #[inline]
+    fn child_score(&mut self, child: &Position, me: u8, depth: i32, ply: usize, alpha: i32, beta: i32) -> i32 {
+        if child.side == me {
+            self.negamax(child, depth, ply, alpha, beta)
+        } else {
+            -self.negamax(child, depth, ply, -beta, -alpha)
+        }
+    }
+
     fn negamax(&mut self, pos: &Position, depth: i32, ply: usize, mut alpha: i32, beta: i32) -> i32 {
         self.nodes += 1;
         if self.check_stop() {
@@ -236,10 +308,8 @@ impl InternalEngine {
             return s;
         }
         let r = self.rules.clone();
-        if ply > 0 {
-            if self.is_repetition(pos) || (r.board.fifty_move_rule && pos.halfmove >= r.fifty_limit()) || r.insufficient_material(pos) {
-                return self.draw_score();
-            }
+        if ply > 0 && (self.is_repetition(pos) || (r.board.fifty_move_rule && pos.halfmove >= r.fifty_limit()) || r.insufficient_material(pos)) {
+            return self.draw_score();
         }
         if ply >= MAX_PLY - 1 {
             return self.static_eval(pos);
@@ -249,20 +319,49 @@ impl InternalEngine {
             return self.quiesce(pos, ply, alpha, beta, 0);
         }
         let depth = depth.max(1);
+        let f = self.features;
+        let pv_node = beta - alpha > 1;
 
-        let slot = (pos.hash as usize) & (self.tt.len() - 1);
-        let e = self.tt[slot];
+        self.stats.tt_probes += 1;
+        let e = self.tt.probe(pos.hash);
         let mut tt_move = Move::NULL;
-        if e.key == pos.hash {
+        if e.flag != 0 {
+            self.stats.tt_hits += 1;
             tt_move = e.mv;
             if ply > 0 && e.depth as i32 >= depth {
                 let s = from_tt(e.score, ply);
-                match e.flag {
-                    EXACT => return s,
-                    LOWER if s >= beta => return s,
-                    UPPER if s <= alpha => return s,
-                    _ => {}
+                let cut = match e.flag {
+                    EXACT => true,
+                    LOWER => s >= beta,
+                    UPPER => s <= alpha,
+                    _ => false,
+                };
+                if cut {
+                    self.stats.tt_cutoffs += 1;
+                    return s;
                 }
+            }
+        }
+
+        let quiet_safe = !in_check && ply > 0 && !pv_node && alpha.abs() < MATE - 200 && beta.abs() < MATE - 200;
+        let static_ev = if quiet_safe && (f.null_move || f.futility) { self.static_eval(pos) } else { 0 };
+
+        // Null move: let the opponent move twice; if we still beat beta, prune.
+        if f.null_move && self.null_ok && quiet_safe && depth >= 3 && !pos.bonus && !pos.duck_due && static_ev >= beta && self.has_pieces(pos) {
+            self.stats.null_tries += 1;
+            let mut child = *pos;
+            let next = r.next_team(pos, pos.side as usize);
+            r.force_side(&mut child, next);
+            self.path.push(child.hash);
+            let reduce = 2 + depth / 6;
+            let s = -self.negamax(&child, depth - 1 - reduce, ply + 1, -beta, -beta + 1);
+            self.path.pop();
+            if self.stopped {
+                return 0;
+            }
+            if s >= beta {
+                self.stats.null_cutoffs += 1;
+                return if s >= MATE - 200 { beta } else { s };
             }
         }
 
@@ -283,17 +382,47 @@ impl InternalEngine {
                 continue;
             }
             legal += 1;
+            let gives_check = r.board.royal_rule == RoyalRule::Checkmate && r.in_check(&child, child.side as usize);
+            let quiet = !m.is_capture() && m.promo == 0;
+            // Futility: near the leaves a quiet move cannot lift a hopeless eval to alpha.
+            if f.futility && quiet_safe && depth <= 2 && quiet && !gives_check && legal > 1 && static_ev + 110 * depth <= alpha {
+                self.stats.futility_prunes += 1;
+                continue;
+            }
             let bid = match self.brain.as_mut() {
                 Some(b) => b.enter(ply, m),
                 None => None,
             };
-            let gives_check = r.board.royal_rule == RoyalRule::Checkmate && r.in_check(&child, child.side as usize);
-            let ext = if gives_check && ply < 24 { 1 } else { 0 };
+            let ext = if f.check_extension && gives_check && ply < 24 { 1 } else { 0 };
+            let nd = depth - 1 + ext;
             self.path.push(child.hash);
-            let s = if child.side == me {
-                self.negamax(&child, depth - 1 + ext, ply + 1, alpha, beta)
+            let s = if legal == 1 || child.side == me {
+                self.child_score(&child, me, nd, ply + 1, alpha, beta)
             } else {
-                -self.negamax(&child, depth - 1 + ext, ply + 1, -beta, -alpha)
+                // Late quiet moves are first searched shallower.
+                let is_killer = ply < MAX_PLY && (self.killers[ply][0] == m || self.killers[ply][1] == m);
+                let mut red = 0;
+                if f.lmr && depth >= 3 && legal > 3 && quiet && !in_check && !gives_check && !is_killer {
+                    red = (1 + (legal > 8) as i32 + (depth >= 8) as i32).min(nd - 1).max(0);
+                }
+                let (a, b) = if f.pvs { (alpha, alpha + 1) } else { (alpha, beta) };
+                let mut s = if red > 0 {
+                    self.stats.lmr_reductions += 1;
+                    let s = self.child_score(&child, me, nd - red, ply + 1, a, b);
+                    if s > alpha && !self.stopped {
+                        self.stats.lmr_researches += 1;
+                        self.child_score(&child, me, nd, ply + 1, a, b)
+                    } else {
+                        s
+                    }
+                } else {
+                    self.child_score(&child, me, nd, ply + 1, a, b)
+                };
+                if f.pvs && s > alpha && s < beta && !self.stopped {
+                    self.stats.pvs_researches += 1;
+                    s = self.child_score(&child, me, nd, ply + 1, alpha, beta);
+                }
+                s
             };
             self.path.pop();
             if self.stopped {
@@ -311,6 +440,10 @@ impl InternalEngine {
                 alpha = s;
             }
             if alpha >= beta {
+                self.stats.beta_cutoffs += 1;
+                if legal == 1 {
+                    self.stats.first_move_cutoffs += 1;
+                }
                 if !m.is_capture() && ply < MAX_PLY {
                     self.killers[ply][1] = self.killers[ply][0];
                     self.killers[ply][0] = m;
@@ -333,6 +466,10 @@ impl InternalEngine {
                 RoyalRule::Capture => -(MATE - ply as i32),
             };
         }
+        if best == -INF {
+            // Every legal move was pruned by futility: the bound stands (not stored).
+            return alpha0;
+        }
         let flag = if best <= alpha0 {
             UPPER
         } else if best >= beta {
@@ -340,14 +477,15 @@ impl InternalEngine {
         } else {
             EXACT
         };
-        if e.key != pos.hash || depth >= e.depth as i32 || flag == EXACT {
-            self.tt[slot] = TtEntry { key: pos.hash, mv: best_move, score: to_tt(best, ply), depth: depth as i8, flag };
+        if e.flag == 0 || depth >= e.depth as i32 || flag == EXACT {
+            self.tt.store(TtEntry { key: pos.hash, mv: best_move, score: to_tt(best, ply), depth: depth as i8, flag });
         }
         best
     }
 
     fn quiesce(&mut self, pos: &Position, ply: usize, mut alpha: i32, beta: i32, qply: u32) -> i32 {
         self.nodes += 1;
+        self.stats.qnodes += 1;
         if self.check_stop() {
             return 0;
         }
@@ -362,6 +500,7 @@ impl InternalEngine {
             alpha = stand;
         }
         let r = self.rules.clone();
+        let losing = self.features.losing_captures;
         let mut moves = std::mem::take(&mut self.move_bufs[ply]);
         moves.clear();
         r.pseudo_moves(pos, &mut moves);
@@ -369,10 +508,12 @@ impl InternalEngine {
         self.order(pos, &mut moves, Move::NULL, MAX_PLY);
         let me = pos.side;
         for &m in moves.iter() {
+            let mut victim = 0;
             // Delta pruning: even winning the victim can't lift us to alpha.
             if m.flags & M_CAPTURE != 0 && m.promo == 0 {
-                let v = r.kinds[pos.cells[m.to as usize].k()].value;
-                if !r.kinds[pos.cells[m.to as usize].k()].desc.royal && stand + v + 200 < alpha {
+                let vk = &r.kinds[pos.cells[m.to as usize].k()];
+                victim = vk.value;
+                if !vk.desc.royal && stand + victim + 200 < alpha {
                     continue;
                 }
             }
@@ -380,6 +521,14 @@ impl InternalEngine {
             r.apply(&mut child, m, None);
             if r.illegal_after(&child, me as usize) {
                 continue;
+            }
+            // A bigger piece taking a smaller one on a defended square loses material.
+            if losing && m.promo == 0 && m.flags & (M_EP | M_DROP) == 0 && !child.cells[m.to as usize].is_empty() && child.cells[m.to as usize].team == me {
+                let attacker = r.kinds[child.cells[m.to as usize].k()].value;
+                if attacker > victim + 50 && r.attacked_by_enemy(&child, m.to as usize, me as usize) {
+                    self.stats.losing_capture_prunes += 1;
+                    continue;
+                }
             }
             let s = if child.side == me {
                 self.quiesce(&child, ply + 1, alpha, beta, qply + 1)
@@ -408,8 +557,8 @@ impl InternalEngine {
         r.apply(&mut p, first, None);
         let mut seen = vec![p.hash];
         while pv.len() < max {
-            let e = self.tt[(p.hash as usize) & (self.tt.len() - 1)];
-            if e.key != p.hash || e.mv.is_null() {
+            let e = self.tt.probe(p.hash);
+            if e.flag == 0 || e.mv.is_null() {
                 break;
             }
             if !r.legal_moves(&p).contains(&e.mv) {
@@ -433,10 +582,67 @@ impl InternalEngine {
         if r.n_teams() > 2 && r.alive_count(pos) > 2 {
             return self.search_multi(pos, limits, stop);
         }
+        // Extra threads only for full-strength searches: weakened engines must stay weak,
+        // and the brain map watches a single thread.
+        let threads = if self.noise == 0 && limits.max_nodes == u64::MAX && self.brain.is_none() { self.features.threads.max(1) as usize } else { 1 };
+        if threads <= 1 {
+            return self.search_main(pos, history, limits, score_all, stop);
+        }
+        let quit = Arc::new(AtomicBool::new(false));
+        let mut helpers: Vec<InternalEngine> = (1..threads).map(|k| self.helper(k as u64)).collect();
+        let (mut res, helper_nodes) = std::thread::scope(|sc| {
+            let handles: Vec<_> = helpers
+                .iter_mut()
+                .map(|h| {
+                    h.stop = Some(quit.clone());
+                    sc.spawn(move || h.helper_run(pos, history, limits))
+                })
+                .collect();
+            let res = self.search_main(pos, history, limits, score_all, stop.clone());
+            quit.store(true, Ordering::Relaxed);
+            let nodes: u64 = handles.into_iter().map(|h| h.join().unwrap_or(0)).sum();
+            (res, nodes)
+        });
+        res.stats.helper_nodes = helper_nodes;
+        res.nodes += helper_nodes;
+        self.stats.helper_nodes = helper_nodes;
+        res
+    }
+
+    /// A helper thread's iterative deepening: it only fills the shared table.
+    fn helper_run(&mut self, pos: &Position, history: &[u64], limits: Limits) -> u64 {
+        self.reset_for(history, pos, limits);
+        let me = pos.side;
+        let r = self.rules.clone();
+        let mut root = r.legal_moves(pos);
+        // Odd helpers search one ply deeper so the threads spread over depths.
+        let offset = (self.seed & 1) as i32;
+        for depth in 1..=limits.max_depth.max(1) as i32 {
+            if root.len() > 1 {
+                root.rotate_left(1);
+            }
+            let mut alpha = -INF;
+            for &m in root.iter() {
+                let mut child = *pos;
+                r.apply(&mut child, m, None);
+                self.path.push(child.hash);
+                let s = self.child_score(&child, me, depth - 1 + offset, 1, alpha, INF);
+                self.path.pop();
+                if self.stopped {
+                    return self.nodes;
+                }
+                alpha = alpha.max(s);
+            }
+        }
+        self.nodes
+    }
+
+    fn reset_for(&mut self, history: &[u64], pos: &Position, limits: Limits) {
         self.limits = limits;
-        self.stop = stop;
         self.stopped = false;
+        self.ignore_stop = false;
         self.nodes = 0;
+        self.stats = SearchStats::default();
         self.start = Instant::now();
         self.killers = [[Move::NULL; 2]; MAX_PLY];
         self.history.iter_mut().for_each(|h| *h /= 8);
@@ -445,6 +651,15 @@ impl InternalEngine {
         if self.path.last() != Some(&pos.hash) {
             self.path.push(pos.hash);
         }
+        // Normally no new iteration after half the budget (smart time moves this).
+        self.soft_ms = limits.move_time_ms / 2;
+    }
+
+    fn search_main(&mut self, pos: &Position, history: &[u64], limits: Limits, score_all: bool, stop: Option<Arc<AtomicBool>>) -> SearchResult {
+        let r = self.rules.clone();
+        self.stop = stop;
+        self.reset_for(history, pos, limits);
+        let f = self.features;
 
         let mut root: Vec<Scored> = r.legal_moves(pos).into_iter().map(|mv| Scored { mv, score: -INF, pv: vec![] }).collect();
         let mut result = SearchResult::default();
@@ -452,13 +667,16 @@ impl InternalEngine {
             return result;
         }
         let me = pos.side;
+        let mut stable = 0;
         for depth in 1..=limits.max_depth.max(1) as i32 {
+            let prev_best = root[0].mv;
+            let prev_score = root[0].score;
             let mut alpha = -INF;
             let mut iter: Vec<Scored> = Vec::with_capacity(root.len());
             // Depth 1 always completes so there is always a ranked move list.
             self.ignore_stop = depth == 1;
             let mut complete = true;
-            for sc in root.iter() {
+            for (i, sc) in root.iter().enumerate() {
                 let m = sc.mv;
                 let mut child = *pos;
                 r.apply(&mut child, m, None);
@@ -467,13 +685,38 @@ impl InternalEngine {
                     None => None,
                 };
                 self.path.push(child.hash);
-                // score_all: every move needs an exact score, so alpha stays -INF; but
-                // beta can sit just above the best so far (re-search on fail-high).
-                let (a, b) = if score_all { (-INF, if iter.is_empty() { INF } else { alpha + 1 }) } else { (alpha, INF) };
-                let mut s = if child.side == me { self.negamax(&child, depth - 1, 1, a, b) } else { -self.negamax(&child, depth - 1, 1, -b, -a) };
-                if score_all && s >= b && b < INF && !self.stopped {
-                    s = if child.side == me { self.negamax(&child, depth - 1, 1, -INF, INF) } else { -self.negamax(&child, depth - 1, 1, -INF, INF) };
-                }
+                let d = depth - 1;
+                let s = if score_all {
+                    // Every move needs an exact score, so alpha stays -INF; but beta can
+                    // sit just above the best so far (re-search on fail-high).
+                    let b = if iter.is_empty() { INF } else { alpha + 1 };
+                    let mut s = self.child_score(&child, me, d, 1, -INF, b);
+                    if s >= b && b < INF && !self.stopped {
+                        s = self.child_score(&child, me, d, 1, -INF, INF);
+                    }
+                    s
+                } else if i == 0 {
+                    if f.aspiration && depth >= 4 && prev_score.abs() < MATE - 200 {
+                        let (a, b) = (prev_score - 35, prev_score + 35);
+                        let mut s = self.child_score(&child, me, d, 1, a, b);
+                        if (s <= a || s >= b) && !self.stopped {
+                            self.stats.aspiration_fails += 1;
+                            s = self.child_score(&child, me, d, 1, -INF, INF);
+                        }
+                        s
+                    } else {
+                        self.child_score(&child, me, d, 1, -INF, INF)
+                    }
+                } else if f.pvs {
+                    let mut s = self.child_score(&child, me, d, 1, alpha, alpha + 1);
+                    if s > alpha && !self.stopped {
+                        self.stats.pvs_researches += 1;
+                        s = self.child_score(&child, me, d, 1, alpha, INF);
+                    }
+                    s
+                } else {
+                    self.child_score(&child, me, d, 1, alpha, INF)
+                };
                 self.path.pop();
                 if self.stopped {
                     complete = false;
@@ -506,12 +749,24 @@ impl InternalEngine {
                 b.maybe_emit(self.nodes, false);
             }
             // Store root in TT for PV extraction.
-            let slot = (pos.hash as usize) & (self.tt.len() - 1);
-            self.tt[slot] = TtEntry { key: pos.hash, mv: root[0].mv, score: to_tt(root[0].score, 0), depth: depth as i8, flag: EXACT };
+            self.tt.store(TtEntry { key: pos.hash, mv: root[0].mv, score: to_tt(root[0].score, 0), depth: depth as i8, flag: EXACT });
             if root[0].score.abs() >= MATE - 100 && !score_all {
                 break;
             }
-            if self.start.elapsed().as_millis() as u64 * 2 > limits.move_time_ms && depth > 1 {
+            // Smart time: a stable best move stops sooner, a changing or falling one thinks longer.
+            let soft = if f.smart_time && depth >= 5 {
+                stable = if root[0].mv == prev_best { stable + 1 } else { 0 };
+                if root[0].mv != prev_best || root[0].score < prev_score - 30 {
+                    limits.move_time_ms * 7 / 10
+                } else if stable >= 3 {
+                    limits.move_time_ms * 3 / 10
+                } else {
+                    self.soft_ms
+                }
+            } else {
+                self.soft_ms
+            };
+            if self.start.elapsed().as_millis() as u64 > soft && depth > 1 {
                 // Next iteration would very likely not finish.
                 break;
             }
@@ -530,47 +785,76 @@ impl InternalEngine {
         result.moves = root;
         result.nodes = self.nodes;
         result.millis = self.start.elapsed().as_millis() as u64;
+        result.stats = self.stats;
         result
     }
 
     // ---------- Multi-player (>2 teams) ----------
-    // HONEST LIMITATION: negamax assumes two sides. For 3+ teams we use a shallow
-    // "paranoid" search (every opponent minimises our score). It is legal and
-    // avoids obvious blunders but is much weaker than the 2-player search.
+    // HONEST LIMITATION: negamax assumes two sides. For 3+ teams the engine uses
+    // iterative deepening with either a "paranoid" search (every opponent minimises
+    // our score, in turn) or best-reply search (BRS: between two of our moves only
+    // the single most harmful opponent reply is searched, which reaches deeper).
+    // Both are legal and avoid obvious blunders but are weaker than the 2-player search.
 
     fn search_multi(&mut self, pos: &Position, limits: Limits, stop: Option<Arc<AtomicBool>>) -> SearchResult {
         self.limits = limits;
         self.stop = stop;
         self.stopped = false;
         self.nodes = 0;
+        self.stats = SearchStats::default();
         self.start = Instant::now();
         let r = self.rules.clone();
         let me = pos.side as usize;
-        let depth = limits.max_depth.clamp(1, 3) as i32;
-        let mut root: Vec<Scored> = Vec::new();
-        for m in r.legal_moves(pos) {
-            let mut child = *pos;
-            r.apply(&mut child, m, None);
-            crate::core::game::settle(&r, &mut child);
-            let s = self.paranoid(&child, depth - 1, -INF, INF, me, 1);
-            root.push(Scored { mv: m, score: s, pv: vec![m] });
-            if self.stopped && !root.is_empty() {
+        let brs = self.features.multi == MultiAlgo::Brs;
+        let mut root: Vec<Scored> = r.legal_moves(pos).into_iter().map(|mv| Scored { mv, score: -INF, pv: vec![mv] }).collect();
+        let mut done = 0;
+        for depth in 1..=limits.max_depth.clamp(1, 8) as i32 {
+            // Depth 1 always completes.
+            self.ignore_stop = depth == 1;
+            let mut iter = Vec::with_capacity(root.len());
+            let mut alpha = -INF;
+            for sc in root.iter() {
+                let mut child = *pos;
+                r.apply(&mut child, sc.mv, None);
+                crate::core::game::settle(&r, &mut child);
+                let s = if brs { self.brs(&child, depth - 1, alpha, INF, me, 1) } else { self.paranoid(&child, depth - 1, alpha, INF, me, 1) };
+                if self.stopped {
+                    break;
+                }
+                alpha = alpha.max(s);
+                iter.push(Scored { mv: sc.mv, score: s, pv: vec![sc.mv] });
+            }
+            self.ignore_stop = false;
+            if self.stopped || iter.len() < root.len() {
+                break;
+            }
+            iter.sort_by(|a, b| b.score.cmp(&a.score));
+            root = iter;
+            done = depth;
+            if root[0].score.abs() >= MATE - 100 || self.start.elapsed().as_millis() as u64 * 3 > limits.move_time_ms || self.nodes >= limits.max_nodes {
                 break;
             }
         }
-        root.sort_by(|a, b| b.score.cmp(&a.score));
-        SearchResult { moves: root, depth: depth as u32, nodes: self.nodes, millis: self.start.elapsed().as_millis() as u64 }
+        SearchResult { moves: root, depth: done.max(1) as u32, nodes: self.nodes, millis: self.start.elapsed().as_millis() as u64, stats: self.stats }
+    }
+
+    fn multi_leaf(&self, pos: &Position, me: usize, ply: usize) -> Option<i32> {
+        let r = &*self.rules;
+        if !r.alive(pos, me) {
+            return Some(-(MATE - ply as i32));
+        }
+        if r.alive_count(pos) == 1 {
+            return Some(MATE - ply as i32);
+        }
+        None
     }
 
     fn paranoid(&mut self, pos: &Position, depth: i32, mut alpha: i32, mut beta: i32, me: usize, ply: usize) -> i32 {
         self.nodes += 1;
+        if let Some(s) = self.multi_leaf(pos, me, ply) {
+            return s;
+        }
         let r = self.rules.clone();
-        if !r.alive(pos, me) {
-            return -(MATE - ply as i32);
-        }
-        if r.alive_count(pos) == 1 {
-            return MATE - ply as i32;
-        }
         if depth <= 0 || self.check_stop() {
             return evaluate(&r, &self.tables, &self.params, pos, me);
         }
@@ -594,8 +878,77 @@ impl InternalEngine {
                 beta = beta.min(s);
             }
             if alpha >= beta {
+                self.stats.beta_cutoffs += 1;
                 break;
             }
+        }
+        best
+    }
+
+    /// Best-reply search: after each of our moves one opponent (whichever hurts us
+    /// most) replies, then it is our turn again.
+    fn brs(&mut self, pos: &Position, depth: i32, mut alpha: i32, mut beta: i32, me: usize, ply: usize) -> i32 {
+        self.nodes += 1;
+        if let Some(s) = self.multi_leaf(pos, me, ply) {
+            return s;
+        }
+        let r = self.rules.clone();
+        if depth <= 0 || self.check_stop() {
+            return evaluate(&r, &self.tables, &self.params, pos, me);
+        }
+        if pos.side as usize == me {
+            let mut moves = r.legal_moves(pos);
+            if moves.is_empty() {
+                return evaluate(&r, &self.tables, &self.params, pos, me);
+            }
+            self.order(pos, &mut moves, Move::NULL, MAX_PLY);
+            let mut best = -INF;
+            for m in moves {
+                let mut child = *pos;
+                r.apply(&mut child, m, None);
+                crate::core::game::settle(&r, &mut child);
+                let s = self.brs(&child, depth - 1, alpha, beta, me, ply + 1);
+                best = best.max(s);
+                alpha = alpha.max(s);
+                if alpha >= beta {
+                    self.stats.beta_cutoffs += 1;
+                    break;
+                }
+            }
+            return best;
+        }
+        // Opponents' layer: every living opponent's replies; the worst one for us counts.
+        let mut best = INF;
+        let mut any = false;
+        for t in 0..r.n_teams() {
+            if t == me || !r.alive(pos, t) {
+                continue;
+            }
+            let mut p = *pos;
+            if p.side as usize != t {
+                r.force_side(&mut p, t);
+            }
+            let mut moves = r.legal_moves(&p);
+            self.order(&p, &mut moves, Move::NULL, MAX_PLY);
+            for m in moves {
+                any = true;
+                let mut child = p;
+                r.apply(&mut child, m, None);
+                crate::core::game::settle(&r, &mut child);
+                if r.alive(&child, me) && child.side as usize != me {
+                    r.force_side(&mut child, me);
+                }
+                let s = self.brs(&child, depth - 1, alpha, beta, me, ply + 1);
+                best = best.min(s);
+                beta = beta.min(s);
+                if alpha >= beta {
+                    self.stats.beta_cutoffs += 1;
+                    return best;
+                }
+            }
+        }
+        if !any {
+            return evaluate(&r, &self.tables, &self.params, pos, me);
         }
         best
     }
