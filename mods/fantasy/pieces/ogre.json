@@ -1,0 +1,24 @@
+{
+  "id": "ogre",
+  "name": "Ogre",
+  "symbol": "Og",
+  "art": "art/ogre.svg",
+  "value": 320,
+  "description": "One step in any direction, but it is not royal (a mann).",
+  "moves": [
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "symmetry": "all"
+    }
+  ]
+}

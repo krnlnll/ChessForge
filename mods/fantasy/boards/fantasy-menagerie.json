@@ -1,0 +1,51 @@
+{
+  "id": "fantasy-menagerie",
+  "name": "Fantasy Menagerie (10x8)",
+  "description": "The smaller fantasy pieces: Kraken, Centaur, Basilisk, Sphinx, Ogre, Dryad, Banshee and Gargoyle behind a wall of Golems, Treants, Trolls and pawns. Internal engine only.",
+  "width": 10,
+  "height": 8,
+  "teams": [
+    {
+      "name": "White",
+      "color": "#f4f1e8",
+      "forward": "north"
+    },
+    {
+      "name": "Black",
+      "color": "#23232b",
+      "forward": "south"
+    }
+  ],
+  "legend": {
+    "Go": "golem",
+    "Tr": "troll",
+    "Dr": "dryad",
+    "Bs": "basilisk",
+    "Bn": "banshee",
+    "Sx": "sphinx",
+    "Og": "ogre",
+    "Te": "treant",
+    "Kr": "kraken",
+    "Ga": "gargoyle",
+    "Ce": "centaur",
+    "K": "king",
+    "P": "pawn"
+  },
+  "layout": [
+    "Kr1 Ce1 Bs1 Sx1 Og1 K1 Dr1 Bn1 Ga1 Kr1",
+    "Go1 P1 Te1 P1 Tr1 Tr1 P1 Te1 P1 Go1",
+    ". . . . . . . . . .",
+    ". . . . . . . . . .",
+    ". . . . . . . . . .",
+    ". . . . . . . . . .",
+    "Go0 P0 Te0 P0 Tr0 Tr0 P0 Te0 P0 Go0",
+    "Kr0 Ce0 Bs0 Sx0 Og0 K0 Dr0 Bn0 Ga0 Kr0"
+  ],
+  "promotionTo": [
+    "centaur",
+    "gargoyle",
+    "kraken",
+    "sphinx",
+    "ogre"
+  ]
+}

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { DROP, DUCK, type GameView, type LegalView, type PieceView } from "./api";
+import { api, DROP, DUCK, type GameView, type LegalView, type PieceView } from "./api";
 import { hexLayout, hexPoints, outlineFor, pieceKeys, screenDims, sqName, svgInner, toScreen } from "./geometry";
 import { boardName, pieceName, t, teamName } from "./i18n";
 
@@ -35,11 +35,13 @@ interface Props {
   onDropDone?: () => void;
   /** Right-click drawing: an arrow (drag) or a circle (same square); colour from modifier keys. */
   onAnnotate?: (from: number, to: number, color: "G" | "R" | "B" | "Y") => void;
+  /** A short burst of sparks where a piece is captured. */
+  particles?: boolean;
 }
 
 interface Drag { cell: number; pointerId: number; x0: number; y0: number; moved: boolean; wasSelected: boolean; el: SVGGElement | null }
 
-export function Board({ view, pieces, art, rot, interactive, onMove, marks, coords, showLegal, legal, dropKind, onDropDone, onAnnotate }: Props) {
+export function Board({ view, pieces, art, rot, interactive, onMove, marks, coords, showLegal, legal, dropKind, onDropDone, onAnnotate, particles = false }: Props) {
   const annoFrom = useRef<number | null>(null);
   const [sel, setSel] = useState<number | null>(null);
   const [promo, setPromo] = useState<LegalView[] | null>(null);
@@ -49,6 +51,7 @@ export function Board({ view, pieces, art, rot, interactive, onMove, marks, coor
   const [focused, setFocused] = useState(false);
   const [said, setSaid] = useState("");
   const svgRef = useRef<SVGSVGElement>(null);
+  const burstAt = useRef<{ cursor: number; cell: number } | null>(null);
   const drag = useRef<Drag | null>(null);
   const displaced = useRef<{ el: SVGGElement; home: string } | null>(null);
   const prev = useRef<{ view: GameView | null; keys: Map<number, number> }>({ view: null, keys: new Map() });
@@ -152,10 +155,25 @@ export function Board({ view, pieces, art, rot, interactive, onMove, marks, coor
   function onKey(e: React.KeyboardEvent<SVGSVGElement>) {
     const dirs: Record<string, [number, number]> = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
     const cur = cursor ?? startCell();
-    if (dirs[e.key] && hexL) {
-      // Hex: the nearest cell whose direction is closest to the arrow's.
+    // Hex boards: the six neighbour directions on Q E / A D / Z C.
+    const r3 = Math.sqrt(3) / 2;
+    const hexDirs: Record<string, [number, number]> = { q: [-0.5, -r3], e: [0.5, -r3], a: [-1, 0], d: [1, 0], z: [-0.5, r3], c: [0.5, r3] };
+    const k = e.key.toLowerCase();
+    if (k === "i" && !e.ctrlKey && !e.metaKey) {
+      // Read the whole position: every piece, team by team.
       e.preventDefault();
-      const [dx, dy] = dirs[e.key];
+      const parts = view.teams.map((tm, ti) => {
+        const own = view.cells.map((cell, c) => (cell && cell.team === ti ? describe(c) : null)).filter(Boolean);
+        return t("board.kbTeamList", { team: teamName(tm.name), n: own.length, list: own.join(", ") });
+      });
+      setSaid(parts.join(". "));
+      return;
+    }
+    if ((dirs[e.key] || (hexDirs[k] && !e.ctrlKey && !e.metaKey)) && hexL) {
+      // Hex: the nearest cell whose direction is closest to the key's.
+      e.preventDefault();
+      if (hexDirs[k] && !dirs[e.key]) void api.challengeUsed("hexKeys").catch(() => undefined);
+      const [dx, dy] = dirs[e.key] ?? hexDirs[k];
       const [x0, y0] = centre(cur);
       let best: number | null = null, score = Infinity;
       view.active.forEach((on, c) => {
@@ -306,6 +324,19 @@ export function Board({ view, pieces, art, rot, interactive, onMove, marks, coor
   const lightDark = (c: number) => (c % w + Math.floor(c / w)) % 2 === 1;
   // Hex boards use three shades so no two neighbours match.
   const hexShade = (c: number) => ["sq light", "sq dark", "sq mid"][(((c % w) - Math.floor(c / w)) % 3 + 3) % 3];
+  const before = prev.current.view;
+  const count = (v: GameView) => v.cells.reduce((n, c) => n + (c ? 1 : 0), 0);
+  // Kept per move, so hover re-renders do not cut the burst short.
+  if (particles && before && before !== view && view.last && view.cursor === before.cursor + 1 && view.last.to < view.cells.length && count(view) < count(before)) {
+    burstAt.current = { cursor: view.cursor, cell: view.last.to };
+  }
+  const burst = particles && burstAt.current?.cursor === view.cursor ? burstAt.current.cell : null;
+  // The squares only change with the board's shape or orientation: build them once
+  // per shape, not on every hover, drag or move.
+  const squares = useMemo(
+    () => view.active.map((on, c) => (on ? shape(c, 0, hexL ? hexShade(c) : lightDark(c) ? "sq light" : "sq dark", `${c}`, undefined, { "data-cell": c }) : null)),
+    [view.active, hexL, w, h, rot], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const lastCells = view.last ? [view.last.from, view.last.to].filter((c) => c < view.cells.length) : [];
   const order = view.cells.map((cell, c) => ({ cell, c })).filter((x) => x.cell);
   if (dragCell !== null) order.sort((a, b) => (a.c === dragCell ? 1 : b.c === dragCell ? -1 : 0));
@@ -349,7 +380,7 @@ export function Board({ view, pieces, art, rot, interactive, onMove, marks, coor
         </marker>
       </defs>
       <rect x={-10} y={-10} width={sw * S + 20} height={sh * S + 20} rx={12} className="board-frame" />
-      {view.active.map((on, c) => (on ? shape(c, 0, hexL ? hexShade(c) : lightDark(c) ? "sq light" : "sq dark", `${c}`, undefined, { "data-cell": c }) : null))}
+      {squares}
       {view.goal.map((c) => shape(c, 2, "hl-goal", `g${c}`))}
       {(view.specials ?? []).map((sp, i) => {
         const [x, y] = centre(sp.cell);
@@ -466,6 +497,20 @@ export function Board({ view, pieces, art, rot, interactive, onMove, marks, coor
           );
         })}
       </g>
+
+      {burst !== null && (() => {
+        // A one-off burst (CSS animation, about half a second), re-mounted per move.
+        const [x, y] = centre(burst);
+        const color = view.teams[view.cells[burst]?.team === 0 ? 1 : 0]?.color ?? "#ffd166";
+        return (
+          <g key={`burst${view.cursor}`} className="burst" aria-hidden transform={`translate(${x} ${y})`}>
+            {Array.from({ length: 14 }, (_, i) => {
+              const a = (i / 14) * Math.PI * 2, d = 38 + (i % 3) * 14;
+              return <circle key={i} r={i % 2 ? 5 : 7} style={{ fill: i % 3 ? color : "var(--accent)", ["--dx" as string]: `${Math.cos(a) * d}px`, ["--dy" as string]: `${Math.sin(a) * d}px` }} />;
+            })}
+          </g>
+        );
+      })()}
 
       {promo && (() => {
         const [x, y] = centre(promo[0].to);

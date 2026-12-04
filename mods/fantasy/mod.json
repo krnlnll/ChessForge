@@ -1,0 +1,33 @@
+{
+  "id": "fantasy",
+  "name": "Fantasy pieces",
+  "version": "1.0.0",
+  "author": "ChessForge",
+  "description": "20 original fantasy pieces built from classic fairy-chess moves (wazir, ferz, camel, zebra, nightrider, archbishop, chancellor, amazon and more), with original art and two boards that use all of them. Pure data: no code.",
+  "pieces": [
+    "pieces/wisp.json",
+    "pieces/sprite.json",
+    "pieces/golem.json",
+    "pieces/troll.json",
+    "pieces/dryad.json",
+    "pieces/basilisk.json",
+    "pieces/banshee.json",
+    "pieces/sphinx.json",
+    "pieces/ogre.json",
+    "pieces/treant.json",
+    "pieces/kraken.json",
+    "pieces/gargoyle.json",
+    "pieces/wyvern.json",
+    "pieces/phoenix.json",
+    "pieces/centaur.json",
+    "pieces/chimera.json",
+    "pieces/unicorn.json",
+    "pieces/griffin.json",
+    "pieces/minotaur.json",
+    "pieces/hydra.json"
+  ],
+  "boards": [
+    "boards/fantasy-realm.json",
+    "boards/fantasy-menagerie.json"
+  ]
+}

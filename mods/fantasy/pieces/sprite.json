@@ -1,0 +1,20 @@
+{
+  "id": "sprite",
+  "name": "Sprite",
+  "symbol": "Sp",
+  "art": "art/sprite.svg",
+  "value": 130,
+  "description": "One step diagonally (a ferz).",
+  "moves": [
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          1,
+          1
+        ]
+      ],
+      "symmetry": "all"
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "id": "troll",
+  "name": "Troll",
+  "symbol": "Tr",
+  "art": "art/troll.svg",
+  "value": 230,
+  "description": "One step orthogonally, or jumps two squares orthogonally (wazir + dabbaba).",
+  "moves": [
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          0,
+          1
+        ]
+      ],
+      "symmetry": "all"
+    },
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          0,
+          2
+        ]
+      ],
+      "symmetry": "all",
+      "jumps": true
+    }
+  ]
+}

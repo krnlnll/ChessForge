@@ -1,0 +1,32 @@
+{
+  "id": "gargoyle",
+  "name": "Gargoyle",
+  "symbol": "Ga",
+  "art": "art/gargoyle.svg",
+  "value": 450,
+  "description": "Moves like a knight without capturing; captures by sliding diagonally like a bishop.",
+  "moves": [
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          1,
+          2
+        ]
+      ],
+      "symmetry": "all",
+      "mode": "move"
+    },
+    {
+      "kind": "rider",
+      "offsets": [
+        [
+          1,
+          1
+        ]
+      ],
+      "symmetry": "all",
+      "mode": "capture"
+    }
+  ]
+}

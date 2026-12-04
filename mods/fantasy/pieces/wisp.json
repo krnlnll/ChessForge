@@ -1,0 +1,20 @@
+{
+  "id": "wisp",
+  "name": "Wisp",
+  "symbol": "Wi",
+  "art": "art/wisp.svg",
+  "value": 120,
+  "description": "One step orthogonally (a wazir).",
+  "moves": [
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          0,
+          1
+        ]
+      ],
+      "symmetry": "all"
+    }
+  ]
+}

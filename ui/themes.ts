@@ -106,6 +106,14 @@ const sky: ThemePreset[] = [
     },
   },
   {
+    // E-ink screens: pure paper and ink, no shades, shadows or gradients.
+    id: "eink", name: "E-ink", layer: "background", vars: {
+      "--bg": "#ffffff", "--panel-bg": "#ffffff", "--surface-2": "#ffffff", "--panel-border": "#000000", "--panel-blur": "0px", "--panel-shadow": "none",
+      "--text": "#000000", "--text-dim": "#000000", "--text-inverse": "#ffffff", "--accent": "#000000", "--accent-2": "#000000",
+      "--field-bg": "#ffffff", "--field-border": "#000000", "--font": SANS, "--font-display": SANS, "--radius": "0px", "--sound-profile": "soft", "--scrim": "rgba(255,255,255,.85)",
+    },
+  },
+  {
     id: "contrast-max", name: "Maximum contrast", layer: "background", dark: true, vars: {
       "--bg": "#000000", "--panel-bg": "#000000", "--surface-2": "#000000", "--panel-border": "#ffffff", "--panel-blur": "0px", "--panel-shadow": "none",
       "--text": "#ffffff", "--text-dim": "#ffffff", "--text-inverse": "#000000", "--accent": "#ffff00", "--accent-2": "#00ffff",
@@ -123,6 +131,12 @@ export function timeBackground(hour: number): string {
 }
 
 const buttons: ThemePreset[] = [
+  {
+    id: "eink", name: "E-ink", layer: "buttons", vars: {
+      "--btn-bg": "#ffffff", "--btn-text": "#000000", "--btn-border": "2px solid #000000", "--btn-radius": "0px",
+      "--btn-shadow": "none", "--btn-hover-bg": "#ffffff", "--btn-primary-bg": "#000000", "--btn-primary-text": "#ffffff", "--btn-transform": "none",
+    },
+  },
   {
     id: "mono", name: "Pill", layer: "buttons", vars: {
       "--btn-bg": "transparent", "--btn-text": "var(--text)", "--btn-border": "1px solid var(--field-border)", "--btn-radius": "999px",
@@ -177,9 +191,10 @@ const board: ThemePreset[] = [
   { id: "classic", name: "Wood tones", layer: "board", vars: { "--sq-light": "#eed9b6", "--sq-dark": "#b07c52", "--sq-border": "#5a3b22", "--coord": "#5a3b22" } },
   { id: "red-white", name: "Red & white", layer: "board", vars: { "--sq-light": "#f6f2ec", "--sq-dark": "#c8323c", "--sq-border": "#7d1820", "--coord": "#7d1820" } },
   { id: "marble", name: "Marble & gold", layer: "board", vars: { "--sq-light": "#f3f0ea", "--sq-dark": "#b9b2a6", "--sq-border": "#8a6d2b", "--coord": "#5c4a1d", "--sq-line": "rgba(138,109,43,.35)" } },
-  { id: "neon", name: "Neon grid", layer: "board", vars: { "--sq-light": "#122136", "--sq-dark": "#0a1220", "--sq-border": "#050b14", "--coord": "#39ff88", "--sq-line": "rgba(57,255,136,.25)" } },
+  { id: "neon", name: "Neon grid", layer: "board", vars: { "--sq-light": "#1d3556", "--sq-dark": "#0a1220", "--sq-border": "#050b14", "--coord": "#39ff88", "--sq-line": "rgba(57,255,136,.25)" } },
   { id: "aero", name: "Aqua & leaf", layer: "board", vars: { "--sq-light": "#e6f7ff", "--sq-dark": "#58b9e8", "--sq-border": "#2a7fb0", "--coord": "#0b3b5e" } },
   { id: "meadow", name: "Meadow", layer: "board", vars: { "--sq-light": "#eef5d8", "--sq-dark": "#6fa25a", "--sq-border": "#365a2a", "--coord": "#234018" } },
+  { id: "eink", name: "E-ink", layer: "board", vars: { "--sq-light": "#ffffff", "--sq-dark": "#bdbdbd", "--sq-border": "#000000", "--coord": "#000000", "--sq-line": "#000000", "--hl-last": "rgba(0,0,0,.18)" } },
   { id: "contrast-max", name: "Maximum contrast", layer: "board", vars: { "--sq-light": "#ffffff", "--sq-dark": "#5c5c5c", "--sq-border": "#ffff00", "--coord": "#ffff00", "--sq-line": "#000000", "--hl-last": "rgba(0,200,255,.55)" } },
 ];
 

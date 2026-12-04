@@ -1,0 +1,21 @@
+{
+  "id": "golem",
+  "name": "Golem",
+  "symbol": "Go",
+  "art": "art/golem.svg",
+  "value": 140,
+  "description": "Jumps exactly two squares diagonally (an alfil).",
+  "moves": [
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          2,
+          2
+        ]
+      ],
+      "symmetry": "all",
+      "jumps": true
+    }
+  ]
+}

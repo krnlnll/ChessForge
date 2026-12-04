@@ -1,0 +1,35 @@
+{
+  "id": "hydra",
+  "name": "Hydra",
+  "symbol": "Hy",
+  "art": "art/hydra.svg",
+  "value": 1200,
+  "description": "Slides like a queen or jumps like a knight (an amazon).",
+  "moves": [
+    {
+      "kind": "rider",
+      "offsets": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "symmetry": "all"
+    },
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          1,
+          2
+        ]
+      ],
+      "symmetry": "all",
+      "jumps": true
+    }
+  ]
+}

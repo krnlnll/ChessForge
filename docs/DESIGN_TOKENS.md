@@ -80,10 +80,32 @@ piece-set accents. Each piece also gets `color` (team colour) and `--pc-outline`
 
 The user mixes three independent layers plus optional custom colours:
 
-- **background** — Grayscale (default), Grayscale dark, Y2K maximal, Cyber-lime, Neon circuit, Vegetation · Aero, Candy
-- **buttons** — Pill (default), Square, Hard shadow, Lime pill, Neon outline, Glossy gel, Candy
-- **board** — Graphite (default), Paper, Wood tones, Red & white, Marble & gold, Neon grid, Aqua & leaf, Meadow
+- **background** — Grayscale (default), Grayscale dark, Y2K maximal, Cyber-lime, Neon circuit, Vegetation · Aero, Candy, E-ink
+- **buttons** — Pill (default), Square, Hard shadow, Lime pill, Neon outline, Glossy gel, Candy, E-ink
+- **board** — Graphite (default), Paper, Wood tones, Red & white, Marble & gold, Neon grid, Aqua & leaf, Meadow, E-ink
 - **custom** — accent, light squares, dark squares (Themes → Custom colours)
 
 Piece sets are separate (Themes → Piece set): Minimal (default), Line, Lowpoly,
 Ornate, Concrete, Deco, plus mod sets (`mods/README.md`, section e).
+
+## Layer variables (what a mod theme or the theme editor sets)
+| Layer | Variables |
+|---|---|
+| `background` | `--bg`, `--panel-bg`, `--surface-2`, `--panel-border`, `--panel-blur`, `--panel-shadow`, `--text`, `--text-dim`, `--text-inverse`, `--accent`, `--accent-2`, `--field-bg`, `--field-border`, `--font`, `--font-display`, `--radius`, `--sound-profile`, `--scrim` |
+| `buttons` | `--btn-bg`, `--btn-text`, `--btn-border`, `--btn-radius`, `--btn-shadow`, `--btn-hover-bg`, `--btn-primary-bg`, `--btn-primary-text`, `--btn-transform` |
+| `board` | `--sq-light`, `--sq-dark`, `--sq-border`, `--coord`, `--sq-line`, `--hl-last` |
+
+More board overlays: `--hl-premove`, `--hl-box`, `--hl-key`; colour-blind marks `--cb-best`, `--cb-worst`, `--cb-pv`; move classes `--cls-brilliant` … `--cls-miss`.
+
+## Rules
+
+- **Contrast.** Body text on panels must reach WCAG AA (4.5:1). The test
+  `ui/contrast.test.ts` checks every built-in background, and that light and
+  dark squares of every built-in board can be told apart. The theme editor
+  shows the ratio while you pick colours.
+- **Motion.** Animations are short and finite, and all of them stop under
+  `prefers-reduced-motion` and in the E-ink theme. Nothing animates in a loop
+  except the opt-in "animated pieces".
+- **Theme values** saved by mods are plain colours or lengths only (no `url()`),
+  checked in Rust (`modkit::css_value_ok`).
+- **Layout sizes**: `--rail-collapsed`, `--rail-expanded`, `--side-w`, `--top-h`.

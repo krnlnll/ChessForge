@@ -1,0 +1,20 @@
+{
+  "id": "unicorn",
+  "name": "Unicorn",
+  "symbol": "Un",
+  "art": "art/unicorn.svg",
+  "value": 500,
+  "description": "Rides knight jumps in a straight line until blocked (a nightrider).",
+  "moves": [
+    {
+      "kind": "rider",
+      "offsets": [
+        [
+          1,
+          2
+        ]
+      ],
+      "symmetry": "all"
+    }
+  ]
+}

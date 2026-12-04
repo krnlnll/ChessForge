@@ -1,0 +1,35 @@
+{
+  "id": "centaur",
+  "name": "Centaur",
+  "symbol": "Ce",
+  "art": "art/centaur.svg",
+  "value": 600,
+  "description": "Moves like a knight or one step like a king (not royal).",
+  "moves": [
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          1,
+          2
+        ]
+      ],
+      "symmetry": "all",
+      "jumps": true
+    },
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "symmetry": "all"
+    }
+  ]
+}

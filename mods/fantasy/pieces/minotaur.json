@@ -1,0 +1,31 @@
+{
+  "id": "minotaur",
+  "name": "Minotaur",
+  "symbol": "Mi",
+  "art": "art/minotaur.svg",
+  "value": 900,
+  "description": "Slides like a rook or jumps like a knight (a chancellor).",
+  "moves": [
+    {
+      "kind": "rider",
+      "offsets": [
+        [
+          0,
+          1
+        ]
+      ],
+      "symmetry": "all"
+    },
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          1,
+          2
+        ]
+      ],
+      "symmetry": "all",
+      "jumps": true
+    }
+  ]
+}

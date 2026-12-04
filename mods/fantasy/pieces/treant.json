@@ -1,0 +1,37 @@
+{
+  "id": "treant",
+  "name": "Treant",
+  "symbol": "Te",
+  "art": "art/treant.svg",
+  "value": 200,
+  "description": "Walks 1 or 2 squares straight ahead without capturing; captures one step diagonally forward or sideways.",
+  "moves": [
+    {
+      "kind": "rider",
+      "offsets": [
+        [
+          0,
+          1
+        ]
+      ],
+      "symmetry": "none",
+      "mode": "move",
+      "maxSteps": 2
+    },
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          1,
+          1
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "symmetry": "mirror",
+      "mode": "capture"
+    }
+  ]
+}

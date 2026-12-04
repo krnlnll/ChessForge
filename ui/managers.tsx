@@ -70,7 +70,8 @@ export function EnginesPanel({ catalog, onChange, onError }: { catalog: CatalogV
       <div className="section-title"><h3>{t("engines.configured")}</h3><span className="hint">{catalog.engines.length + catalog.presets.length}</span></div>
       <ul className="list">
         {catalog.engines.map((e) => (
-          <li key={e.id}>
+          <li key={e.id} className="engine-li">
+            <EngineBadge e={e} />
             <span className="col grow"><b>{engineName(e)}</b> <span className="hint mono">{e.backend.type === "uci" ? e.backend.path : t("engines.internal")} · {label(e.style)}{e.elo ? ` · ${e.elo}` : ""}{e.net ? " · Forge Net" : ""}{e.adaptive ? ` · ${t("seat.adaptiveShort")}` : ""}</span></span>
             <span className="row">
               {cloneBtn(e)}
@@ -79,7 +80,7 @@ export function EnginesPanel({ catalog, onChange, onError }: { catalog: CatalogV
             </span>
           </li>
         ))}
-        {catalog.presets.map((e) => <li key={e.id}><span className="col grow"><b>{engineName(e)}</b> <span className="hint">{t("engines.modPreset")} · {e.tier ? `${t(`tier.${e.tier}`)} · ` : ""}{label(e.style)}{e.elo ? ` · ${e.elo}` : ""}</span></span><span className="row">{cloneBtn(e)}<span className="tag neutral">{t("engines.mod")}</span></span></li>)}
+        {catalog.presets.map((e) => <li key={e.id} className="engine-li"><EngineBadge e={e} /><span className="col grow"><b>{engineName(e)}</b> <span className="hint">{t("engines.modPreset")} · {e.tier ? `${t(`tier.${e.tier}`)} · ` : ""}{label(e.style)}{e.elo ? ` · ${e.elo}` : ""}</span></span><span className="row">{cloneBtn(e)}<span className="tag neutral">{t("engines.mod")}</span></span></li>)}
       </ul>
       <div className="section-title"><h3>{draft.id ? t("engines.editing", { name: draft.name }) : t("engines.add")}</h3></div>
       <p className="hint">{t("engines.howTo")}</p>
@@ -333,5 +334,18 @@ export function ModsPanel({ catalog, onReload }: { catalog: CatalogView; onReloa
         <li key={p.id}><b>{pieceName(p.id, p.name)}</b> ({p.symbol}) · {t("mods.value", { v: p.value })}{p.royal ? ` · ${t("mods.royal")}` : ""}{p.effect !== "normalCapture" ? ` · ${p.effect}` : ""}{p.description ? ` — ${p.description}` : ""}</li>
       ))}</ul>
     </div>
+  );
+}
+
+/** A small avatar for an engine: its initial on a colour from its style, with a strength bar. */
+function EngineBadge({ e }: { e: EngineSpec }) {
+  const hue: Record<string, number> = { default: 215, aggressive: 0, defensive: 140, human: 35, unpredictable: 285 };
+  const h = hue[e.style] ?? 215;
+  const strength = e.elo ? Math.min(1, Math.max(0.05, (e.elo - 400) / 2600)) : 1;
+  return (
+    <span className="engine-badge" style={{ ["--eh" as string]: String(h) }} aria-hidden>
+      <span className="engine-initial">{(e.name.trim()[0] ?? "?").toUpperCase()}</span>
+      <span className="engine-bar"><span style={{ width: `${Math.round(strength * 100)}%` }} /></span>
+    </span>
   );
 }

@@ -1,0 +1,30 @@
+{
+  "id": "chimera",
+  "name": "Chimera",
+  "symbol": "Ch",
+  "art": "art/chimera.svg",
+  "value": 700,
+  "description": "Slides like a rook, or steps one square diagonally (a dragon king).",
+  "moves": [
+    {
+      "kind": "rider",
+      "offsets": [
+        [
+          0,
+          1
+        ]
+      ],
+      "symmetry": "all"
+    },
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          1,
+          1
+        ]
+      ],
+      "symmetry": "all"
+    }
+  ]
+}

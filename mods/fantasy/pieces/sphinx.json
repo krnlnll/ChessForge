@@ -1,0 +1,31 @@
+{
+  "id": "sphinx",
+  "name": "Sphinx",
+  "symbol": "Sx",
+  "art": "art/sphinx.svg",
+  "value": 280,
+  "description": "One step diagonally, or jumps 4 squares one way and 1 the other (ferz + giraffe).",
+  "moves": [
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          1,
+          1
+        ]
+      ],
+      "symmetry": "all"
+    },
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          1,
+          4
+        ]
+      ],
+      "symmetry": "all",
+      "jumps": true
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "id": "phoenix",
+  "name": "Phoenix",
+  "symbol": "Ph",
+  "art": "art/phoenix.svg",
+  "value": 420,
+  "description": "Slides up to 4 squares diagonally, or steps one square orthogonally.",
+  "moves": [
+    {
+      "kind": "rider",
+      "offsets": [
+        [
+          1,
+          1
+        ]
+      ],
+      "symmetry": "all",
+      "maxSteps": 4
+    },
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          0,
+          1
+        ]
+      ],
+      "symmetry": "all"
+    }
+  ]
+}

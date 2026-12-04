@@ -39,7 +39,6 @@ const DEFS: &[(&str, &str, i64, &str, bool)] = &[
     ("summary", "use:summary", 10, "play", true),
     // LAN
     ("swiss", "use:swiss", 1, "lan", true),
-    ("simul", "use:simul", 1, "lan", true),
     ("voice", "use:voice", 1, "lan", true),
     ("emote", "use:emote", 10, "lan", true),
     // look and feel

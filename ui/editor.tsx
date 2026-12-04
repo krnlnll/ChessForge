@@ -22,11 +22,13 @@ function outcomeText(o: Outcome): string {
   return "";
 }
 
-export function PositionEditor({ catalog, view, pieces, art, rot, timeControl, onStarted, onClose }: {
+export function PositionEditor({ catalog, view, pieces, art, rot, timeControl, onStarted, onClose, initialFen }: {
   catalog: CatalogView; view: GameView; pieces: Map<string, PieceView>; art: (p: PieceView | undefined) => string | null; rot: number;
   timeControl: TimeControl | null; onStarted: (v: GameView) => void; onClose: () => void;
+  /** Start from this standard-chess FEN (from picture recognition) instead of the current game. */
+  initialFen?: string;
 }) {
-  const [boardId, setBoardId] = useState(view.boardId);
+  const [boardId, setBoardId] = useState(initialFen ? "standard" : view.boardId);
   const board = catalog.boards.find((b) => b.id === boardId) ?? catalog.boards[0];
   const [setup, setSetup] = useState<SetupDesc | null>(null);
   const [tool, setTool] = useState<Tool>(null);
@@ -47,7 +49,10 @@ export function PositionEditor({ catalog, view, pieces, art, rot, timeControl, o
       setProblem(errorText(errText(e)));
     }
   }, [boardId, catalog.boards]);
-  useEffect(() => { load("current"); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!initialFen) return void load("current");
+    api.setupFromFen("standard", initialFen).then(setSetup, (e) => { setProblem(errorText(errText(e))); void load("empty", "standard"); });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Live validation by the core.
   useEffect(() => {

@@ -245,7 +245,7 @@ export interface OpeningInfo { current: Opening | null; moves: { uci: string; sa
 export interface PgnSummary { index: number; white: string; black: string; event: string; date: string; result: string; plies: number; error: string | null }
 export interface GameRow { id: number; ts: number; boardId: string; result: string; seats: string; plies: number; eco: string; opening: string }
 export interface GameFilter { text: string | null; result: string | null; boardId: string | null; fromTs: number | null; toTs: number | null; limit: number }
-export interface Frames { width: number; height: number; active: boolean[]; teams: TeamView[]; frames: (CellView | null)[][]; last: ([number, number] | null)[] }
+export interface Frames { width: number; height: number; active: boolean[]; teams: TeamView[]; frames: (CellView | null)[][]; last: ([number, number] | null)[]; hex: boolean; sans: (string | null)[] }
 
 export interface WelcomeInfo {
   last: { boardId: string; plies: number; seats: Seat[]; ts: number } | null;
@@ -324,7 +324,7 @@ export const api = {
   leaderboard: () => invoke<RatingRow[]>("leaderboard"),
   piecePreview: (piece: PieceDescJson) => invoke<Reach[]>("piece_preview", { piece }),
   boardValidate: (board: BoardDescJson, extra: PieceDescJson[]) => invoke<void>("board_validate", { board, extra }),
-  modSave: (draft: { id: string; name: string; author: string; description: string; pieces: { desc: PieceDescJson; svg: string | null }[]; boards: BoardDescJson[] }) => invoke<CatalogView>("mod_save", { draft }),
+  modSave: (draft: { id: string; name: string; author: string; description: string; pieces: { desc: PieceDescJson; svg: string | null }[]; boards: BoardDescJson[]; themes?: { id: string; name: string; layer: string; vars: Record<string, string> }[]; pieceSets?: { id: string; name: string; description: string; svgs: Record<string, string> }[] }) => invoke<CatalogView>("mod_save", { draft }),
   modExport: (modPath: string, out: string) => invoke<void>("mod_export", { modPath, out }),
   modImport: (zip: string, overwrite: boolean) => invoke<CatalogView>("mod_import", { zip, overwrite }),
   readSvg: (path: string) => invoke<string>("read_svg", { path }),
@@ -338,7 +338,8 @@ export const api = {
   bookSave: (lines: BookLine[]) => invoke<BookLine[]>("book_save", { lines }),
   bookReset: () => invoke<BookLine[]>("book_reset"),
   gameFrames: () => invoke<Frames>("game_frames"),
-  saveBytes: (path: string, data: Uint8Array) => invoke<void>("save_bytes", { path, data: Array.from(data) }),
+  // Raw binary body: an array of numbers in JSON is far too slow for a video.
+  saveBytes: (path: string, data: Uint8Array) => invoke<void>("save_bytes", data, { headers: { path: encodeURIComponent(path) } }),
   backupCreate: (path: string) => invoke<void>("backup_create", { path }),
   backupRestore: (path: string) => invoke<void>("backup_restore", { path }),
   welcomeInfo: () => invoke<WelcomeInfo>("welcome_info"),

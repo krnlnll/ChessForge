@@ -2584,6 +2584,9 @@ pub struct Frames {
     frames: Vec<Vec<Option<CellView>>>,
     /// Last move (from, to) per frame.
     last: Vec<Option<(u8, u8)>>,
+    hex: bool,
+    /// The move that led to each frame (none for the start).
+    sans: Vec<Option<String>>,
 }
 
 /// Every position of the current game, for GIF / image export.
@@ -2607,20 +2610,65 @@ pub fn game_frames(state: State<'_, AppState>) -> Frames {
         teams: r.teams.iter().map(|t| TeamView { name: t.name.clone(), color: t.color.clone() }).collect(),
         frames: g.positions.iter().map(cells).collect(),
         last: std::iter::once(None).chain(g.moves.iter().map(|m| Some((m.mv.from, m.mv.to)))).collect(),
+        hex: r.board.hex,
+        sans: std::iter::once(None).chain(g.moves.iter().map(|m| Some(m.san.clone()))).collect(),
     }
 }
 
-/// Write an exported image (PNG / GIF chosen through the save dialog).
+/// Write an exported image or video (chosen through the save dialog). The bytes
+/// arrive as a raw binary body (a JSON array of numbers is far too slow for a
+/// video); the path comes URL-encoded in the `path` header.
 #[tauri::command]
-pub fn save_bytes(path: String, data: Vec<u8>) -> Res<()> {
-    let lower = path.to_ascii_lowercase();
-    if !(lower.ends_with(".png") || lower.ends_with(".gif")) {
-        return Err("only .png and .gif files can be saved here".into());
+pub fn save_bytes(request: tauri::ipc::Request<'_>) -> Res<()> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("the file content must be sent as binary".into());
+    };
+    let path = request.headers().get("path").and_then(|v| v.to_str().ok()).and_then(percent_decode).ok_or("missing file path")?;
+    write_export(&path, data)
+}
+
+/// `encodeURIComponent` undone; None for broken escapes or invalid UTF-8.
+fn percent_decode(s: &str) -> Option<String> {
+    let (b, mut out, mut i) = (s.as_bytes(), Vec::with_capacity(s.len()), 0);
+    while i < b.len() {
+        if b[i] == b'%' {
+            out.push(u8::from_str_radix(s.get(i + 1..i + 3)?, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
     }
-    if data.len() > 50 * 1024 * 1024 {
+    String::from_utf8(out).ok()
+}
+
+fn write_export(path: &str, data: &[u8]) -> Res<()> {
+    let lower = path.to_ascii_lowercase();
+    if ![".png", ".gif", ".mp4", ".webm", ".svg"].iter().any(|e| lower.ends_with(e)) {
+        return Err("only .png, .gif, .mp4, .webm and .svg files can be saved here".into());
+    }
+    if data.len() > 200 * 1024 * 1024 {
         return Err("the image is too large".into());
     }
-    std::fs::write(&path, data).map_err(|e| e.to_string())
+    std::fs::write(path, data).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod save_tests {
+    #[test]
+    fn export_paths_decode_and_only_media_files_are_written() {
+        use super::{percent_decode, write_export};
+        assert_eq!(percent_decode("C%3A%5CUsuarios%5CPe%C3%B1a%5Cpartida%201.webm").as_deref(), Some("C:\\Usuarios\\Peña\\partida 1.webm"));
+        assert_eq!(percent_decode("bad%2"), None);
+        assert_eq!(percent_decode("bad%zz"), None);
+        let dir = std::env::temp_dir().join("chessforge-save-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let ok = dir.join("v.webm");
+        write_export(ok.to_str().unwrap(), b"abc").unwrap();
+        assert_eq!(std::fs::read(&ok).unwrap(), b"abc");
+        assert!(write_export(dir.join("x.exe").to_str().unwrap(), b"abc").is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 // ---- mod authoring: visual editors, save, export / import .zip ----

@@ -1,0 +1,36 @@
+{
+  "id": "kraken",
+  "name": "Kraken",
+  "symbol": "Kr",
+  "art": "art/kraken.svg",
+  "value": 350,
+  "description": "Slides like a rook without capturing; captures only one step away in any direction.",
+  "moves": [
+    {
+      "kind": "rider",
+      "offsets": [
+        [
+          0,
+          1
+        ]
+      ],
+      "symmetry": "all",
+      "mode": "move"
+    },
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "symmetry": "all",
+      "mode": "capture"
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Bot, ChevronLeft, ChevronRight, Clapperboard, Copy, Film, Flag, ImageDown, LayoutGrid, Lightbulb, Pause, Play, RotateCw, SkipBack, SkipForward, Sparkles, User, Video } from "lucide-react";
 import { newSpec, scoreText, TIERS, type AnalysisView, type BoardView, type CatalogView, type Decision, type EngineSpec, type GameView, type MoveClass, type Reason, type Seat, type Style, type TimeControl } from "./api";
 import { ClassBadge } from "./review";
@@ -147,11 +147,25 @@ export function AnalysisCard({ catalog, view, analysis, analyzing, prefs, setPre
 
 // ---------------- moves ----------------
 
-export function MovesCard({ view, onGoto, onType, classes, onExport, exporting, cinema, onCinema }: {
+export function MovesCard({ view, onGoto, onType, classes, onExport, exporting, cinema, onCinema, preview }: {
   view: GameView; onGoto: (ply: number) => void; onType: (uci: string) => void; classes?: Map<number, MoveClass>; onExport?: (kind: "png" | "gif" | "video") => void; exporting?: string | null;
   /** Cinematic replay is running; toggles it. */ cinema?: boolean; onCinema?: () => void;
+  /** A picture of the board after a ply, shown while hovering that move. */ preview?: (ply: number) => Promise<string>;
 }) {
   const [text, setText] = useState("");
+  const [tip, setTip] = useState<{ ply: number; url: string; x: number; y: number } | null>(null);
+  const hoverTimer = useRef(0);
+  const hoverOn = (ply: number, el: HTMLElement) => {
+    if (!preview) return;
+    window.clearTimeout(hoverTimer.current);
+    // A short wait, so sweeping the mouse over the list does not draw every move.
+    hoverTimer.current = window.setTimeout(() => {
+      const r = el.getBoundingClientRect();
+      preview(ply).then((url) => setTip({ ply, url, x: r.left, y: r.bottom }), () => undefined);
+    }, 260);
+  };
+  const hoverOff = () => { window.clearTimeout(hoverTimer.current); setTip(null); };
+  useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
   // Duck Chess: a turn is two plies (the move, then the duck).
   const n = view.teams.length * (view.variant.includes("duck") ? 2 : 1);
   const rows: { num: number; plies: { i: number; san: string }[] }[] = [];
@@ -178,7 +192,8 @@ export function MovesCard({ view, onGoto, onType, classes, onExport, exporting, 
             <li key={r.num} style={{ display: "contents" }}>
               <span className="num">{r.num}.</span>
               {r.plies.map((p) => (
-                <button key={p.i} className={`mv${view.cursor === p.i + 1 ? " cur" : ""}`} onClick={() => onGoto(p.i + 1)}>
+                <button key={p.i} className={`mv${view.cursor === p.i + 1 ? " cur" : ""}`} onClick={() => onGoto(p.i + 1)}
+                  onPointerEnter={(e) => hoverOn(p.i + 1, e.currentTarget)} onPointerLeave={hoverOff}>
                   {p.san}{view.notes?.[p.i + 1]?.nag ?? ""}{view.notes?.[p.i + 1]?.comment ? <span className="ann-dot" title={view.notes[p.i + 1].comment} aria-label={t("ann.hasComment")} /> : null}{classes?.get(p.i + 1) && classes.get(p.i + 1) !== "good" && <ClassBadge c={classes.get(p.i + 1)!} />}
                 </button>
               ))}
@@ -187,6 +202,7 @@ export function MovesCard({ view, onGoto, onType, classes, onExport, exporting, 
           ))}
         </ol>
       )}
+      {tip && <img className="mv-preview" src={tip.url} alt="" aria-hidden style={{ left: tip.x, top: tip.y + 6 }} />}
       <div className="navbar" aria-label={t("moves.navigate")}>
         <button className="btn icon small" aria-label={t("moves.first")} onClick={() => onGoto(0)} disabled={atStart}><SkipBack size={15} /></button>
         <button className="btn icon small" aria-label={t("moves.prev")} onClick={() => onGoto(Math.max(0, view.cursor - 1))} disabled={atStart}><ChevronLeft size={15} /></button>

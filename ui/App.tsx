@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Activity, BrainCircuit, Cpu, Database, GraduationCap, Medal, Grid2x2, Minimize2, Moon, Network, PanelLeftClose, PanelLeftOpen, Palette, Puzzle, Settings, ShieldCheck, Sun, Swords, Trophy } from "lucide-react";
+import { Activity, BrainCircuit, Camera, Cpu, Database, GraduationCap, Medal, Grid2x2, Minimize2, Moon, Network, PanelLeftClose, PanelLeftOpen, Palette, Puzzle, Settings, ShieldCheck, Sun, Swords, Trophy } from "lucide-react";
 import { api, errText, newSpec, scoreText, type AnalysisView, type CatalogView, type Decision, type GameView, type LanStatus, type RtLine, type Reason, type Veil, type LegalView, type LicenseStatus, type MoveClass, type Note, type PieceView, type Puzzle as PuzzleData, type Review, type Seat, type TimeControl, type TournamentState, type BoardsView, type BugView } from "./api";
 import { ClockFace } from "./clock";
 import { PositionEditor } from "./editor";
@@ -9,7 +9,6 @@ import { LiveCard, type LiveGame } from "./compete";
 import { MultiBoard } from "./multiboard";
 import { GodCard } from "./god";
 import { AdSlot, type AdsMode } from "./ads";
-import { ModsHub } from "./modkit";
 import { GamesBrowser, OpeningCard } from "./data";
 import { exportGif, exportPng, exportVideo, videoType } from "./exporter";
 import { ExploreBoard } from "./explore";
@@ -21,10 +20,13 @@ import { isTrain, TrainCard, type TrainActions, type TrainMode } from "./trainin
 import { RivalsPanel } from "./rivals";
 import { isFullscreen, setFullscreen, type ViewMode } from "./platform";
 const Board3D = lazy(() => import("./Board3D"));
+// Heavy panels load the first time they open, so the app starts faster.
+const EngineLab = lazy(() => import("./lab").then((m) => ({ default: m.EngineLab })));
+const ModsHub = lazy(() => import("./modkit").then((m) => ({ default: m.ModsHub })));
+const VisionCard = lazy(() => import("./vision").then((m) => ({ default: m.VisionCard })));
 import { AnnotCard, ANN_COLORS, CorrCard, emptyNote, VisualStatsCard } from "./annot";
 import { LanBar, LanPanel } from "./lan";
 import { BughousePanel, BughouseScreen } from "./bughouse";
-import { EngineLab } from "./lab";
 import { BalanceCard, ChallengesPanel, ClassicsCard, ClockStatsCard, CompareCard, ExamStartCard, HoeCard, StudyPlanCard, SwissLanCard } from "./studio";
 import { Welcome } from "./welcome";
 import { commentText } from "./why";
@@ -37,6 +39,7 @@ import { allSets, artFor } from "./pieceSets";
 import { AnalysisCard, GameCard, MovesCard, PlayPanel } from "./panels";
 import { EnginesPanel, StatsPanel, TournamentPanel } from "./managers";
 import { Appearance, SettingsPanel } from "./settings";
+import { CommandPalette, GameSummary, PanelSlot, plyPicture, resetFrames, PieceGenCard, PosterCard, ThemeEditorCard, WallpaperCard, applyZoom, keyFor, savePhoto, startAmbient, useShortcuts, type PaletteAction } from "./visual";
 import { Drawer, Toasts, type ToastMsg } from "./ui";
 import { TOUR_KEY, Tutorial, tourSignal } from "./Tutorial";
 import { playMoveSound, type SoundProfile } from "./sound";
@@ -114,19 +117,22 @@ export interface Prefs {
   panelPinned: string[];
   /** Focus mode: only the board, the clocks and the moves. */
   focus: boolean;
-  /** 3D environment: "studio" (default), "garden", "space", "library". */
+  /** 3D environment: "studio" (default), "park", "night", "cafe". */
   env3d: string;
+  /** Cinematic replay camera style and soft generated music. */
+  cinemaCam: string;
+  cinemaMusic: boolean;
 }
 
 const defaultPrefs: Prefs = {
   v: PREFS_VERSION, lang: "en", theme: defaultChoice, custom: {}, pieceSet: "minimal", arrows: true, blocks: false, chat: true, showBest: true, showWorst: true,
   showPv: true, trail: true, live: false, analysisEngine: null, analysisMs: 700, analysisPower: null, analysisStyle: "default", commentator: false, delay: 500, rot: 0, coords: true, showLegal: true, animMs: 200,
   sound: true, railOpen: false, sideOpen: true, timeControl: null, reviewMs: 250, randomColors: false, teacher: false, soundProfile: "theme", colorblind: false, welcome: true, lanName: "", viewMode: "normal", streamGreen: false, board3d: false, ads: "house", adsUrl: "",
-  split: false, timeTheme: false, speakMoves: false, tableMode: false, particles: false, animatedPieces: false, zoom: 100, keys: {}, panelOrder: [], panelPinned: [], focus: false, env3d: "studio",
+  split: false, timeTheme: false, speakMoves: false, tableMode: false, particles: false, animatedPieces: false, zoom: 100, keys: {}, panelOrder: [], panelPinned: [], focus: false, env3d: "studio", cinemaCam: "swing", cinemaMusic: false,
 };
 
 type DrawerKind = "play" | "engines" | "tournaments" | "learn" | "challenges" | "mods" | "themes" | "database" | "lan" | "settings";
-type SettingsSection = "appearance" | "about" | "ads";
+type SettingsSection = "appearance" | "visual" | "board" | "gameplay" | "data" | "about" | "ads";
 
 export function parseSq(name: string, w: number): number {
   const x = name.charCodeAt(0) - 97;
@@ -163,6 +169,7 @@ export default function App() {
   const [updating, setUpdating] = useState<number | null>(null);
   const [tour, setTour] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [editFen, setEditFen] = useState<string | undefined>(undefined);
   const [review, setReview] = useState<Review | null>(null);
   const [reviewProgress, setReviewProgress] = useState<{ done: number; total: number } | null>(null);
   const [showReview, setShowReview] = useState(false);
@@ -186,6 +193,10 @@ export default function App() {
   const [tourState, setTourState] = useState<TournamentState | null>(null);
   const [exporting, setExporting] = useState<string | null>(null);
   const [cinema, setCinema] = useState(false);
+  const [palette, setPalette] = useState(false);
+  const [summary, setSummary] = useState(false);
+  const lastOutcome = useRef<{ type: string; plies: number; board: string } | null>(null);
+  const photo = useRef<((scale: number) => string) | null>(null);
   const [whatsNew, setWhatsNew] = useState<Release[] | null>(null);
   const [hour, setHour] = useState(() => new Date().getHours());
   const [welcome, setWelcome] = useState(false);
@@ -668,6 +679,35 @@ export default function App() {
     return () => window.clearTimeout(id);
   }, [cinema, view?.cursor]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => applyZoom(prefs.zoom), [prefs.zoom]);
+  // Personal challenges the app sees happen: an endgame table answer, a plan read out.
+  useEffect(() => { if (decision?.engine === "ChessForge tablebase") void api.challengeUsed("tablebase").catch(() => undefined); }, [decision]);
+  useEffect(() => { if (analysis?.plan.length) void api.challengeUsed("plans").catch(() => undefined); }, [analysis]);
+  // End-of-game summary: only when a game being played ends (not when browsing an old one).
+  useEffect(() => {
+    if (!view) return;
+    const was = lastOutcome.current;
+    lastOutcome.current = { type: view.outcome.type, plies: view.history.length, board: view.boardId };
+    if (was && was.type === "ongoing" && view.outcome.type !== "ongoing" && was.board === view.boardId && view.cursor === view.history.length && view.history.length - was.plies <= 1 && !learn && !watching) setSummary(true);
+  }, [view]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Soft generated music while the cinematic replay runs (opt-in).
+  useEffect(() => (cinema && prefs.cinemaMusic ? startAmbient() : undefined), [cinema, prefs.cinemaMusic]);
+  // Playing a fantasy board counts for its personal challenge.
+  useEffect(() => {
+    if (view?.boardId.startsWith("fantasy-") && view.cursor === 0) void api.challengeUsed("fantasy").catch(() => undefined);
+  }, [view?.boardId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useShortcuts(prefs.keys, {
+    palette: () => setPalette((x) => !x),
+    focus: () => setPrefs({ focus: !prefs.focus }),
+    flip: () => setPrefs({ rot: prefs.rot === 2 ? 0 : 2 }),
+    back: () => { if (view && view.cursor > 0) void act(api.goto(view.cursor - 1)); },
+    forward: () => { if (view && view.cursor < view.history.length) void act(api.goto(view.cursor + 1)); },
+    settings: () => openDrawer("settings"),
+    lab: () => setLab((x) => !x),
+    challenges: () => openDrawer("challenges"),
+    board3d: () => setPrefs({ board3d: !prefs.board3d }),
+  });
+
   // Read the whole board aloud: Alt+B (local voices only).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -782,7 +822,7 @@ export default function App() {
   const status = statusText(view, thinking, paused, godAllowed);
   const dark = isDark(themes, prefs.theme);
 
-  const player = (ti: number) => {
+  const player = (ti: number, top = false) => {
     const s = view.seats[ti];
     const e = s?.engine;
     const st = e ? catalog.styles.find((x) => x.id === e.style) : undefined;
@@ -791,7 +831,7 @@ export default function App() {
       : persona ? `${personaName(persona)} · ${st ? styleLabel(st.id, st.label) : e!.style}${e!.elo ? ` · ${e!.elo}` : ""}`
       : e ? `${engineName(e)} · ${st ? styleLabel(st.id, st.label) : e.style}${e.elo ? ` · ${e.elo}` : ""}` : "";
     return (
-      <div key={ti} className={`player${view.side === ti && view.outcome.type === "ongoing" ? " on" : ""}${view.alive[ti] ? "" : " out"}`} style={two ? { width: bw } : undefined}>
+      <div key={ti} className={`player${top ? " top" : ""}${view.side === ti && view.outcome.type === "ongoing" ? " on" : ""}${view.alive[ti] ? "" : " out"}`} style={two ? { width: bw } : undefined}>
         <span className="swatch" style={{ background: view.teams[ti].color }} />
         {persona && <Avatar p={persona} size={22} />}
         <b>{teamName(view.teams[ti].name)}</b>
@@ -858,7 +898,7 @@ export default function App() {
   };
 
   return (
-    <div className={`app${prefs.railOpen ? " rail-open" : ""}${prefs.viewMode !== "normal" ? ` mode-${prefs.viewMode}` : ""}${prefs.viewMode === "stream" && prefs.streamGreen ? " chroma" : ""}${prefs.tableMode && humanSeats >= 2 ? " table-mode" : ""}${prefs.focus ? " focus-mode" : ""}${prefs.animatedPieces ? " pieces-alive" : ""}`}
+    <div className={`app${prefs.railOpen ? " rail-open" : ""}${prefs.viewMode !== "normal" ? ` mode-${prefs.viewMode}` : ""}${prefs.viewMode === "stream" && prefs.streamGreen ? " chroma" : ""}${prefs.tableMode && humanSeats >= 2 ? " table-mode" : ""}${prefs.focus ? " focus-mode" : ""}${prefs.animatedPieces ? " pieces-alive" : ""}${prefs.theme.background === "eink" ? " eink" : ""}`}
       style={{ "--rail-w": prefs.viewMode !== "normal" ? "0px" : prefs.railOpen ? "var(--rail-expanded)" : "var(--rail-collapsed)" } as CSSProperties}>
       {prefs.viewMode !== "normal" && (
         <button className="btn small mode-exit" onClick={() => setPrefs({ viewMode: "normal" })}>{t("view.exit")}</button>
@@ -918,11 +958,11 @@ export default function App() {
 
       <main className={lab ? "main lab-host" : "main"}>
         {lab ? (
-          <EngineLab view={view} onClose={() => setLab(false)} onError={fail} />
+          <Suspense fallback={<p className="dim">{t("common.loading")}</p>}><EngineLab view={view} onClose={() => setLab(false)} onError={fail} /></Suspense>
         ) : editing ? (
-          <PositionEditor catalog={catalog} view={view} pieces={pieces} art={art} rot={prefs.rot} timeControl={prefs.timeControl}
-            onClose={() => setEditing(false)}
-            onStarted={(v) => { setView(v); setAnalysis(null); setDecision(null); setPaused(true); setEditing(false); }} />
+          <PositionEditor catalog={catalog} view={view} pieces={pieces} art={art} rot={prefs.rot} timeControl={prefs.timeControl} initialFen={editFen}
+            onClose={() => { setEditing(false); setEditFen(undefined); }}
+            onStarted={(v) => { setView(v); setAnalysis(null); setDecision(null); setPaused(true); setEditing(false); setEditFen(undefined); }} />
         ) : (<>
         <section className="stage" aria-label={t("play.board")}>
           {update?.newer && (
@@ -981,7 +1021,7 @@ export default function App() {
               </div>
             ) : (
             <div className="board-col">
-              {two ? player(topTeam) : <div className="players-strip">{view.teams.map((_, ti) => player(ti))}</div>}
+              {two ? player(topTeam, true) : <div className="players-strip">{view.teams.map((_, ti) => player(ti))}</div>}
               <div className="board-row" data-tour="evalboard">
                 {two && (
                   <div className="evalbar" style={{ height: bh }} title={fresh ? scoreText(fresh.team0Score, fresh.mate) : t("eval.none")} role="meter"
@@ -993,15 +1033,17 @@ export default function App() {
                 <div className="board-wrap" data-tour="board" style={{ width: bw, height: bh }}>
                   {(prefs.board3d || cinema) && !learn ? (
                     <Suspense fallback={<div className="board3d" />}>
-                      <Board3D view={view} pieces={pieces} interactive={interactive && !cinema} rot={prefs.rot} cinema={cinema}
+                      <Board3D view={view} pieces={pieces} interactive={interactive && !cinema} rot={prefs.rot} cinema={cinema} env={prefs.env3d} camStyle={prefs.cinemaCam} photo={photo}
                         onMove={async (uci) => {
                           const ok = await act(api.play(uci, !humanTurn));
                           if (ok && humanTurn) setPaused(false);
                           return ok;
                         }} />
+                      {!cinema && <button className="btn small photo-btn" title={t("photo.hint")} aria-label={t("photo.save")}
+                        onClick={() => { const shot = photo.current?.(2); if (shot) void savePhoto(shot, toast).catch(fail); }}><Camera size={14} /></button>}
                     </Suspense>
                   ) : (
-                  <Board view={view} pieces={pieces} art={art} rot={prefs.rot} interactive={interactive || premoving} coords={prefs.coords} marks={marks} showLegal={prefs.showLegal}
+                  <Board view={view} pieces={pieces} art={art} rot={prefs.rot} interactive={interactive || premoving} coords={prefs.coords} marks={marks} showLegal={prefs.showLegal} particles={prefs.particles}
                     legal={!interactive && premoving ? premoveHints ?? [] : undefined}
                     dropKind={interactive ? dropKind : null} onDropDone={() => setDropKind(null)}
                     onAnnotate={view.fog ? undefined : async (from, to, color) => {
@@ -1129,7 +1171,7 @@ export default function App() {
             <ReviewCard review={activeReview} view={view} progress={reviewProgress} onGoto={(p) => act(api.goto(p))} onClose={() => setShowReview(false)}
               pieceLabel={(id) => pieceName(id, pieces.get(id)?.name ?? id).toLowerCase()} />
           )}
-          <GameCard view={view} paused={paused} thinking={thinking} prefs={prefs} setPrefs={setPrefs}
+          <PanelSlot id="game" prefs={prefs} setPrefs={setPrefs}><GameCard view={view} paused={paused} thinking={thinking} prefs={prefs} setPrefs={setPrefs}
             onPause={async () => { setPaused(true); await act(api.stop()); }}
             onResume={() => { setPaused(false); if (view.clock) act(api.setClockRunning(true)); }}
             onHint={() => runAnalysis(view)}
@@ -1139,7 +1181,7 @@ export default function App() {
             onCopyPgn={async () => {
               const pgn = await api.exportPgn();
               await navigator.clipboard.writeText(pgn).then(() => toast(t("toast.pgnCopied")), () => toast(t("toast.noClipboard"), "error"));
-            }} />
+            }} /></PanelSlot>
           {!watching && view.seats.some((x) => !x.human && !x.remote) && (
             <GodCard view={view} admin={!!license?.admin} paused={paused}
               onPause={async () => { setPaused(true); await act(api.stop()); }}
@@ -1154,14 +1196,15 @@ export default function App() {
           {lanSt?.state === "connected" && view.seats.some((s) => s.remote) && <LanBar st={lanSt} view={view} onView={setView} onError={fail} />}
           {lanLive && <div className="notice" role="status">{fogLive ? t("fog.noHelp") : t("lan.noHelp")}</div>}
           {!lanLive && catalog.personalities.length > 1 && (
-            <RoundtableCard catalog={catalog} view={view} feed={rtFeed} setFeed={setRtFeed} focus={rtFocus} setFocus={setRtFocus} onError={fail} />
+            <PanelSlot id="roundtable" prefs={prefs} setPrefs={setPrefs}><RoundtableCard catalog={catalog} view={view} feed={rtFeed} setFeed={setRtFeed} focus={rtFocus} setFocus={setRtFocus} onError={fail} /></PanelSlot>
           )}
-          {!view.fog && <AnnotCard view={view} onView={setView} onError={fail} />}
-          <AnalysisCard catalog={catalog} view={view} analysis={fresh} analyzing={analyzing} prefs={prefs} setPrefs={setPrefs} chat={chatLog} decision={decision} decisionWhy={decisionWhy} onAnalyze={() => runAnalysis(view)}
+          {!view.fog && <PanelSlot id="annot" prefs={prefs} setPrefs={setPrefs}><AnnotCard view={view} onView={setView} onError={fail} /></PanelSlot>}
+          <PanelSlot id="analysis" prefs={prefs} setPrefs={setPrefs}><AnalysisCard catalog={catalog} view={view} analysis={fresh} analyzing={analyzing} prefs={prefs} setPrefs={setPrefs} chat={chatLog} decision={decision} decisionWhy={decisionWhy} onAnalyze={() => runAnalysis(view)}
             onTeach={lanLive || learn ? undefined : async () => { setPaused(true); await act(api.stop()); if (await act(api.teachStart())) toast(t("lesson.how")); }}
-            onTeachCancel={async () => { if (await act(api.teachCancel())) setPaused(false); }} />
-          {!lanLive && <OpeningCard view={view} canPlay={interactive} onPlay={(uci) => act(api.play(uci, !humanTurn)).then((ok) => { if (ok && humanTurn) setPaused(false); })} />}
-          <MovesCard view={view} classes={classes} exporting={exporting}
+            onTeachCancel={async () => { if (await act(api.teachCancel())) setPaused(false); }} /></PanelSlot>
+          {!lanLive && <PanelSlot id="opening" prefs={prefs} setPrefs={setPrefs}><OpeningCard view={view} canPlay={interactive} onPlay={(uci) => act(api.play(uci, !humanTurn)).then((ok) => { if (ok && humanTurn) setPaused(false); })} /></PanelSlot>}
+          <PanelSlot id="moves" prefs={prefs} setPrefs={setPrefs}><MovesCard view={view} classes={classes} exporting={exporting}
+            preview={(ply) => { resetFrames(`${view.boardId}:${view.history.length}:${view.history.at(-1)?.uci ?? ""}`); return plyPicture(ply, pieces, art); }}
             cinema={cinema} onCinema={learn || lanLive ? undefined : async () => {
               if (cinema) return setCinema(false);
               setPaused(true);
@@ -1180,7 +1223,11 @@ export default function App() {
               const bytes = kind === "png"
                 ? await exportPng(frames, view.cursor, art, pieces)
                 : kind === "video"
-                  ? await exportVideo(frames, art, pieces, 900, (d, n) => setExporting(t("export.recording", { done: d, total: n })))
+                  ? await exportVideo(frames, art, pieces, 900, (d, n) => setExporting(t("export.recording", { done: d, total: n })), (k) => {
+                    // Subtitles: who played what, move by move (hex boards included).
+                    const san = frames.sans[k], h = view.history[k - 1];
+                    return san && h ? t("export.caption", { n: Math.ceil(k / Math.max(1, frames.teams.length)), team: frames.teams[h.team]?.name ?? "", san }) : t("export.captionStart");
+                  })
                   : await exportGif(frames, art, pieces, (d, n) => setExporting(t("export.progress", { done: d, total: n })));
               await api.saveBytes(path, bytes);
               toast(t("export.saved", { path }));
@@ -1188,7 +1235,7 @@ export default function App() {
           }} onGoto={(p) => act(api.goto(p))} onType={(uci) => act(api.play(uci, !humanTurn)).then((ok) => {
             if (ok && humanTurn) setPaused(false);
             if (ok) tourSignal("move");
-          })} />
+          })} /></PanelSlot>
           <AdSlot mode={prefs.ads} url={prefs.adsUrl} onAction={(a) => (a === "ads" ? openDrawer("settings", "ads") : openDrawer(a))} />
         </aside>
         </>)}
@@ -1247,6 +1294,9 @@ export default function App() {
           <hr className="divider" />
           <VisualStatsCard onError={fail} />
           <hr className="divider" />
+          <h3>{t("vision.title")}</h3>
+          <Suspense fallback={null}><VisionCard art={(id) => art(pieces.get(id))} onError={fail} onOpen={(fen) => api.setupFromFen("standard", fen).then(() => { setDrawer(null); setEditFen(fen); setEditing(true); }, fail)} /></Suspense>
+          <hr className="divider" />
           <ClockStatsCard onError={fail} />
           <hr className="divider" />
           <CorrCard toast={toast} onError={fail} onOpened={(v) => { setView(v); setAnalysis(null); setReview(null); setLearn(null); setPaused(true); setDrawer(null); }} />
@@ -1258,15 +1308,48 @@ export default function App() {
         {shown === "lan" && <><hr className="divider" /><BughousePanel bug={bug} name={prefs.lanName} timeControl={prefs.timeControl}
           setTimeControl={(tc) => setPrefs({ timeControl: tc })} onBug={(v) => { setBug(v); if (v.role !== "off") setDrawer(null); }} onError={fail} /></>}
         {shown === "lan" && <><hr className="divider" /><SwissLanCard name={prefs.lanName} onError={fail} /></>}
-        {shown === "mods" && <ModsHub catalog={catalog} setCatalog={setCatalog} onError={fail} toast={toast} />}
-        {shown === "themes" && <Appearance themes={themes} sets={sets} prefs={prefs} setPrefs={setPrefs} />}
+        {shown === "mods" && <Suspense fallback={<p className="dim">{t("common.loading")}</p>}><ModsHub catalog={catalog} setCatalog={setCatalog} onError={fail} toast={toast} /></Suspense>}
+        {shown === "themes" && <>
+          <Appearance themes={themes} sets={sets} prefs={prefs} setPrefs={setPrefs} />
+          <hr className="divider" />
+          <h3>{t("themeEd.title")}</h3>
+          <ThemeEditorCard setCatalog={setCatalog} onError={fail} />
+          <hr className="divider" />
+          <h3>{t("pgen.title")}</h3>
+          <PieceGenCard setCatalog={setCatalog} onError={fail} />
+          <hr className="divider" />
+          <h3>{t("poster.title")}</h3>
+          <PosterCard view={view} pieces={pieces} art={art} onError={fail} toast={toast} />
+          <hr className="divider" />
+          <h3>{t("wall.title")}</h3>
+          <WallpaperCard view={view} pieces={pieces} art={art} onError={fail} toast={toast} />
+        </>}
         {shown === "settings" && (
           <SettingsPanel themes={themes} sets={sets} prefs={prefs} setPrefs={setPrefs} license={license} setLicense={setLicense} onError={fail}
-            onUpdate={setUpdate} focus={settingsFocus} onReplayTour={() => { localStorage.removeItem(TOUR_KEY); startTour(); }} />
+            onUpdate={setUpdate} focus={settingsFocus} onResetPrefs={() => setPrefs({ ...defaultPrefs, lang: prefs.lang, lanName: prefs.lanName })} onReplayTour={() => { localStorage.removeItem(TOUR_KEY); startTour(); }} />
         )}
       </Drawer>
 
       <Toasts items={toasts} onClose={closeToast} />
+      {summary && view.outcome.type !== "ongoing" && <GameSummary view={view} onClose={() => setSummary(false)} onNew={() => openDrawer("play")} />}
+      {palette && <CommandPalette onClose={() => setPalette(false)} actions={[
+        ...rail.map((r): PaletteAction => ({ id: `open-${r.k}`, label: r.label, group: t("palette.open"),
+          run: () => (r.k === "analysis" ? setPrefs({ sideOpen: !prefs.sideOpen }) : r.k === "lab" ? setLab(true) : openDrawer(r.k)) })),
+        { id: "focus", label: t("keys.focus"), group: t("palette.view"), keys: keyFor(prefs.keys, "focus"), run: () => setPrefs({ focus: !prefs.focus }) },
+        { id: "flip", label: t("keys.flip"), group: t("palette.view"), keys: keyFor(prefs.keys, "flip"), run: () => setPrefs({ rot: prefs.rot === 2 ? 0 : 2 }) },
+        { id: "board3d", label: t("keys.board3d"), group: t("palette.view"), keys: keyFor(prefs.keys, "board3d"), run: () => setPrefs({ board3d: !prefs.board3d }) },
+        { id: "particles", label: t("vis.particles"), group: t("palette.view"), run: () => setPrefs({ particles: !prefs.particles }) },
+        { id: "animated", label: t("vis.animated"), group: t("palette.view"), run: () => setPrefs({ animatedPieces: !prefs.animatedPieces }) },
+        { id: "table", label: t("vis.table"), group: t("palette.view"), run: () => setPrefs({ tableMode: !prefs.tableMode }) },
+        { id: "dark", label: t("palette.dark"), group: t("palette.view"), run: () => setPrefs({ theme: { ...prefs.theme, background: isDark(themes, prefs.theme) ? "mono" : "mono-dark" } }) },
+        { id: "back", label: t("keys.back"), group: t("palette.game"), keys: keyFor(prefs.keys, "back"), run: () => { if (view.cursor > 0) void act(api.goto(view.cursor - 1)); } },
+        { id: "forward", label: t("keys.forward"), group: t("palette.game"), keys: keyFor(prefs.keys, "forward"), run: () => { if (view.cursor < view.history.length) void act(api.goto(view.cursor + 1)); } },
+        { id: "start", label: t("palette.start"), group: t("palette.game"), run: () => void act(api.goto(0)) },
+        { id: "end", label: t("palette.end"), group: t("palette.game"), run: () => void act(api.goto(view.history.length)) },
+        { id: "fullscreen", label: t("palette.fullscreen"), group: t("palette.view"), keys: "F11", run: () => void isFullscreen().then((f) => setFullscreen(!f)).catch(fail) },
+        { id: "read", label: t("palette.read"), group: t("palette.view"), keys: "Alt+B", run: () => void say(boardText(view, pieces), prefs.lang) },
+        ...(["visual", "appearance", "board", "gameplay", "data"] as const).map((sec): PaletteAction => ({ id: `set-${sec}`, label: t(`set.${sec}`), group: t("rail.settings"), run: () => openDrawer("settings", sec) })),
+      ]} />}
 
       {welcome && (
         <Welcome boards={catalog.boards} show={prefs.welcome} setShow={(v) => setPrefs({ welcome: v })} onClose={() => setWelcome(false)}

@@ -1,0 +1,31 @@
+{
+  "id": "wyvern",
+  "name": "Wyvern",
+  "symbol": "Wy",
+  "art": "art/wyvern.svg",
+  "value": 450,
+  "description": "Slides up to 3 squares orthogonally, or steps one square diagonally.",
+  "moves": [
+    {
+      "kind": "rider",
+      "offsets": [
+        [
+          0,
+          1
+        ]
+      ],
+      "symmetry": "all",
+      "maxSteps": 3
+    },
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          1,
+          1
+        ]
+      ],
+      "symmetry": "all"
+    }
+  ]
+}

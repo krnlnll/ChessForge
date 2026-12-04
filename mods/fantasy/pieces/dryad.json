@@ -1,0 +1,31 @@
+{
+  "id": "dryad",
+  "name": "Dryad",
+  "symbol": "Dr",
+  "art": "art/dryad.svg",
+  "value": 230,
+  "description": "One or two squares diagonally, jumping (ferz + alfil).",
+  "moves": [
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          1,
+          1
+        ]
+      ],
+      "symmetry": "all"
+    },
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          2,
+          2
+        ]
+      ],
+      "symmetry": "all",
+      "jumps": true
+    }
+  ]
+}

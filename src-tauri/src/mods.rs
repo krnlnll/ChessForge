@@ -478,6 +478,22 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn fantasy_mod_has_twenty_pieces_and_playable_boards() {
+        let c = repo_mods();
+        let m = c.mods.iter().find(|m| m.id == "fantasy").expect("fantasy mod");
+        assert!(m.errors.is_empty(), "{:?}", m.errors);
+        let ids = ["wisp", "sprite", "golem", "troll", "dryad", "basilisk", "banshee", "sphinx", "ogre", "treant", "kraken", "gargoyle", "wyvern", "phoenix", "centaur", "chimera", "unicorn", "griffin", "minotaur", "hydra"];
+        for id in ids {
+            let p = c.pieces.iter().find(|p| p.id == id).unwrap_or_else(|| panic!("{id}"));
+            assert!(p.svg.as_deref().is_some_and(|s| s.contains("<svg")), "{id} has art");
+        }
+        for b in ["fantasy-realm", "fantasy-menagerie"] {
+            let r = rules(&c, b);
+            assert!(!r.legal_moves(&r.start).is_empty(), "{b}: the first player can move");
+        }
+    }
+
+    #[test]
     fn svg_sanitizer_strips_scripts_and_handlers() {
         let bad = r#"<svg onload="alert(1)"><script>alert(2)</script><a href="javascript:x()"><path d="M0 0" onclick='y()'/></a></svg>"#;
         let s = sanitize_svg(bad);

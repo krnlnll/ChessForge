@@ -1,0 +1,21 @@
+{
+  "id": "banshee",
+  "name": "Banshee",
+  "symbol": "Bn",
+  "art": "art/banshee.svg",
+  "value": 220,
+  "description": "Jumps 3 squares one way and 2 the other (a zebra).",
+  "moves": [
+    {
+      "kind": "leaper",
+      "offsets": [
+        [
+          2,
+          3
+        ]
+      ],
+      "symmetry": "all",
+      "jumps": true
+    }
+  ]
+}

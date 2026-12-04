@@ -17,6 +17,7 @@ import { CHANGELOG } from "./changelog";
 import { AutoBackupCard, SyncCard } from "./keeper";
 import { openWidget } from "./widget";
 import { playMoveSound, SOUND_PROFILES, type SoundProfile } from "./sound";
+import { VisualSettings } from "./visual";
 
 const WHITE = "#f4f1e8";
 const BLACK = "#23232b";
@@ -118,12 +119,30 @@ export function Appearance({ themes, sets, prefs, setPrefs }: { themes: ThemePre
   );
 }
 
-type Section = "language" | "appearance" | "board" | "gameplay" | "view" | "profiles" | "data" | "dev" | "ads" | "tutorial" | "about";
+type Section = "language" | "appearance" | "visual" | "board" | "gameplay" | "view" | "profiles" | "data" | "dev" | "ads" | "tutorial" | "about";
 
-export function SettingsPanel({ themes, sets, prefs, setPrefs, license, setLicense, onError, onUpdate, onReplayTour, focus }: {
+// Words each section is found by in the settings search (besides its title).
+const FIND: Record<string, string[]> = {
+  language: ["set.languageHint"],
+  appearance: ["set.timeTheme", "appear.pieceSet", "appear.custom"],
+  visual: ["vis.animated", "vis.particles", "vis.focus", "vis.table", "vis.zoom", "vis.env", "vis.cam", "vis.music", "vis.eink", "keys.title", "keys.palette"],
+  board: ["set.board3d", "set.split", "set.animation", "set.showLegal", "set.coords", "set.colorblind", "set.speakMoves", "set.maxContrast", "set.sounds", "set.soundProfile", "set.markWith", "set.bestMove"],
+  gameplay: ["set.engineDelay", "set.analysisTime", "set.liveAnalysis", "set.reviewTime"],
+  view: ["widget.title"],
+  profiles: [],
+  data: ["set.checkUpdates", "backup.title"],
+  dev: [],
+  ads: [],
+  tutorial: ["set.replay"],
+  about: ["whatsNew.title", "set.adminKey"],
+};
+
+export function SettingsPanel({ themes, sets, prefs, setPrefs, license, setLicense, onError, onUpdate, onReplayTour, focus, onResetPrefs }: {
   themes: ThemePreset[]; sets: PieceSet[]; prefs: Prefs; setPrefs: (p: Partial<Prefs>) => void; license: LicenseStatus | null;
   setLicense: (l: LicenseStatus) => void; onError: (e: unknown) => void; onUpdate: (u: UpdateInfo) => void; onReplayTour: () => void; focus?: Section;
+  /** Put every display setting back to its default (games and data stay). */ onResetPrefs: () => void;
 }) {
+  const [q, setQ] = useState("");
   const [s, setS] = useState<Record<string, string>>({});
   const [key, setKey] = useState("");
   const [msg, setMsg] = useState("");
@@ -137,17 +156,26 @@ export function SettingsPanel({ themes, sets, prefs, setPrefs, license, setLicen
   const save = async (k: string, v: string) => {
     try { await api.settingsSet(k, v); setS((o) => ({ ...o, [k]: v })); } catch (e) { onError(e); }
   };
-  const sec = (id: Section, title: string, body: ReactNode) => (
-    <Accordion id={`set-${id}`} title={title} open={open === id} onToggle={() => setOpen(open === id ? null : id)}>
-      <div className="stack">{body}</div>
-    </Accordion>
-  );
+  const words = q.trim().toLowerCase();
+  const sec = (id: Section, title: string, body: ReactNode) => {
+    if (words && ![title, ...FIND[id].map((k) => t(k))].join(" ").toLowerCase().includes(words)) return null;
+    return (
+      <Accordion id={`set-${id}`} title={title} open={!!words || open === id} onToggle={() => setOpen(open === id ? null : id)}>
+        <div className="stack">{body}</div>
+      </Accordion>
+    );
+  };
   const chip = (k: keyof Prefs, label: string) => (
     <button className="chip" aria-pressed={!!prefs[k]} onClick={() => setPrefs({ [k]: !prefs[k] } as Partial<Prefs>)}>{label}</button>
   );
   const secs = (v: number) => t("unit.seconds", { v: (v / 1000).toFixed(1) });
   return (
     <div>
+      <div className="row settings-find">
+        <input type="search" className="grow" value={q} placeholder={t("set.search")} aria-label={t("set.search")}
+          onChange={(e) => { setQ(e.target.value); if (e.target.value) void api.challengeUsed("settingsSearch").catch(() => undefined); }} />
+        <button className="btn small" onClick={() => { if (window.confirm(t("set.resetConfirm"))) onResetPrefs(); }}>{t("set.reset")}</button>
+      </div>
       {sec("language", t("set.language"), <>
         <div className="chips" role="radiogroup" aria-label={t("set.language")}>
           {LANGS.map((l) => (
@@ -161,6 +189,7 @@ export function SettingsPanel({ themes, sets, prefs, setPrefs, license, setLicen
         <Toggle label={t("set.timeTheme")} checked={prefs.timeTheme} onChange={(v) => setPrefs({ timeTheme: v })} hint={t("set.timeThemeHint")} />
         <Appearance themes={themes} sets={sets} prefs={prefs} setPrefs={setPrefs} />
       </>)}
+      {sec("visual", t("set.visual"), <VisualSettings prefs={prefs} setPrefs={setPrefs} />)}
       {sec("board", t("set.board"), <>
         <Toggle label={t("set.board3d")} checked={prefs.board3d} onChange={(v) => setPrefs({ board3d: v })} hint={t("set.board3dHint")} />
         <Toggle label={t("set.split")} checked={prefs.split} onChange={(v) => setPrefs({ split: v })} hint={t("set.splitHint")} />

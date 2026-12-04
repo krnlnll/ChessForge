@@ -1,0 +1,51 @@
+{
+  "id": "fantasy-realm",
+  "name": "Fantasy Realm (10x10)",
+  "description": "The great fantasy pieces: Minotaur, Hydra, Griffin, Unicorn, Chimera, Wyvern and Phoenix, with Sprites and Wisps in front. Internal engine only.",
+  "width": 10,
+  "height": 10,
+  "teams": [
+    {
+      "name": "White",
+      "color": "#f4f1e8",
+      "forward": "north"
+    },
+    {
+      "name": "Black",
+      "color": "#23232b",
+      "forward": "south"
+    }
+  ],
+  "legend": {
+    "Wi": "wisp",
+    "Sp": "sprite",
+    "Wy": "wyvern",
+    "Ph": "phoenix",
+    "Ch": "chimera",
+    "Un": "unicorn",
+    "Gr": "griffin",
+    "Mi": "minotaur",
+    "Hy": "hydra",
+    "K": "king",
+    "P": "pawn"
+  },
+  "layout": [
+    "Mi1 Un1 Gr1 Ph1 Hy1 K1 Ch1 Wy1 Un1 Mi1",
+    "P1 P1 P1 P1 P1 P1 P1 P1 P1 P1",
+    ". Sp1 . Wi1 . . Wi1 . Sp1 .",
+    ". . . . . . . . . .",
+    ". . . . . . . . . .",
+    ". . . . . . . . . .",
+    ". . . . . . . . . .",
+    ". Sp0 . Wi0 . . Wi0 . Sp0 .",
+    "P0 P0 P0 P0 P0 P0 P0 P0 P0 P0",
+    "Mi0 Un0 Gr0 Ph0 Hy0 K0 Ch0 Wy0 Un0 Mi0"
+  ],
+  "promotionTo": [
+    "hydra",
+    "minotaur",
+    "griffin",
+    "chimera",
+    "unicorn"
+  ]
+}
