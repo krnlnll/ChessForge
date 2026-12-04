@@ -299,14 +299,15 @@ export interface GodState { paused: boolean; locked: boolean; forced: Record<str
 /** Engine Lab: switches of the internal engine's search. */
 export interface SearchFeatures {
   pvs: boolean; aspiration: boolean; lmr: boolean; nullMove: boolean; futility: boolean; losingCaptures: boolean;
-  checkExtension: boolean; smartTime: boolean; threads: number; hashMb: number; multi: "paranoid" | "brs";
+  checkExtension: boolean; smartTime: boolean; reverseFutility: boolean; lateMovePruning: boolean; iir: boolean; historyMalus: boolean; threads: number; hashMb: number; multi: "paranoid" | "brs";
 }
 export interface SearchStats {
   ttProbes: number; ttHits: number; ttCutoffs: number; betaCutoffs: number; firstMoveCutoffs: number;
   nullTries: number; nullCutoffs: number; lmrReductions: number; lmrResearches: number; pvsResearches: number;
-  futilityPrunes: number; losingCapturePrunes: number; aspirationFails: number; qnodes: number; helperNodes: number;
+  futilityPrunes: number; losingCapturePrunes: number; reverseFutilityCuts: number; lateMovePrunes: number; iirReductions: number; aspirationFails: number; qnodes: number; helperNodes: number;
 }
-export interface LastSearch { engine: string; board: string; depth: number; nodes: number; millis: number; stats: SearchStats; ttFillPermille: number; seq: number }
+export interface LastSearch { engine: string; board: string; depth: number; nodes: number; millis: number; stats: SearchStats; ttFillPermille: number; thoughts: Thought[]; pv: string[]; fen: string; seq: number }
+export interface Thought { depth: number; nodes: number; millis: number; top: [string, number][]; aspirationFail: boolean }
 export interface LabView { features: SearchFeatures; defaults: SearchFeatures; classic: SearchFeatures; cores: number; last: LastSearch }
 export interface BenchRow { features: SearchFeatures; nodes: number; millis: number; nps: number; depths: number[]; moves: string[]; stats: SearchStats }
 export interface TuneResult { best: SearchFeatures; tried: BenchRow[] }

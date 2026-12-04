@@ -185,41 +185,58 @@ fn multi_player_searches_deepen_and_stay_legal() {
     }
 }
 
-/// Strength check: `cargo test --release lab_vs_classic -- --ignored --nocapture`
-#[test]
-#[ignore]
-fn lab_vs_classic() {
+/// Plays `a` against `b` from 8 openings, both colours, 80 ms a move; points of `a`.
+fn duel(a_f: SearchFeatures, b_f: SearchFeatures, ms: u64) -> (f64, u32) {
     use crate::core::game::{Game, Outcome};
     let r = Arc::new(standard_rules());
     let openings = ["e2e4 e7e5", "d2d4 d7d5", "c2c4 e7e5", "e2e4 c7c5", "d2d4 g8f6", "g1f3 d7d5", "e2e4 e7e6", "e2e4 c7c6"];
-    let (mut new_pts, mut games) = (0.0, 0);
+    let (mut pts_a, mut games) = (0.0, 0);
     for (i, o) in openings.iter().enumerate() {
-        for new_white in [true, false] {
+        for a_white in [true, false] {
             let mut g = Game::new(r.clone());
             for m in o.split(' ') {
                 g.play_uci(m).unwrap();
             }
-            let mut a = InternalEngine::with_features(r.clone(), SearchFeatures::default());
-            let mut b = InternalEngine::with_features(r.clone(), SearchFeatures::classic());
+            let mut a = InternalEngine::with_features(r.clone(), a_f);
+            let mut b = InternalEngine::with_features(r.clone(), b_f);
             for _ in 0..160 {
                 if g.outcome() != Outcome::Ongoing {
                     break;
                 }
                 let white = g.current().side == 0;
-                let e = if white == new_white { &mut a } else { &mut b };
-                let res = e.search(g.current(), &g.history_hashes(), Limits { max_depth: 64, max_nodes: u64::MAX, move_time_ms: 80 }, false, None);
+                let e = if white == a_white { &mut a } else { &mut b };
+                let res = e.search(g.current(), &g.history_hashes(), Limits { max_depth: 64, max_nodes: u64::MAX, move_time_ms: ms }, false, None);
                 let u = r.uci(res.moves[0].mv);
                 g.play_uci(&u).unwrap();
             }
             let pts = match g.outcome() {
-                Outcome::Win { team, .. } => if (team == 0) == new_white { 1.0 } else { 0.0 },
+                Outcome::Win { team, .. } => if (team == 0) == a_white { 1.0 } else { 0.0 },
                 _ => 0.5,
             };
-            new_pts += pts;
+            pts_a += pts;
             games += 1;
-            println!("opening {i} new as {}: {pts}", if new_white { "white" } else { "black" });
+            println!("opening {i} as {}: {pts}", if a_white { "white" } else { "black" });
         }
     }
-    println!("Lab search scored {new_pts}/{games} against the classic search");
-    assert!(new_pts * 2.0 >= games as f64, "the new search must not be weaker");
+    (pts_a, games)
+}
+
+/// Strength check: `cargo test --release lab_vs_classic -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn lab_vs_classic() {
+    let (pts, games) = duel(SearchFeatures::default(), SearchFeatures::classic(), 80);
+    println!("Lab search scored {pts}/{games} against the classic search");
+    assert!(pts * 2.0 >= games as f64, "the new search must not be weaker");
+}
+
+/// The Wave 8 prunings against the same search without them:
+/// `cargo test --release wave8_prunings_hold -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn wave8_prunings_hold() {
+    let old = SearchFeatures { reverse_futility: false, late_move_pruning: false, iir: false, history_malus: false, ..SearchFeatures::default() };
+    let (pts, games) = duel(SearchFeatures::default(), old, 80);
+    println!("With the new prunings: {pts}/{games}");
+    assert!(pts * 2.0 >= games as f64, "the new prunings must not make the engine weaker");
 }

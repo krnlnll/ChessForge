@@ -1,12 +1,12 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { Archive, ArchiveRestore, GraduationCap } from "lucide-react";
+import { Archive, ArchiveRestore, GraduationCap, Shuffle } from "lucide-react";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { api, errText, type LicenseStatus } from "./api";
 import type { Prefs } from "./App";
 import { outlineFor, svgInner } from "./geometry";
 import { LANGS, t, tx, type Lang, errorText } from "./i18n";
 import type { PieceSet } from "./pieceSets";
-import { CUSTOM_KEYS, type CustomColors, type Layer, type ThemePreset } from "./themes";
+import { CUSTOM_KEYS, randomMono, type CustomColors, type Layer, type ThemePreset } from "./themes";
 import { Accordion, Pick, Slider, Toggle } from "./ui";
 import { ProfilesSettings, ViewSettings } from "./platform";
 import { DeveloperSettings } from "./guide";
@@ -87,6 +87,10 @@ export function Appearance({ themes, sets, prefs, setPrefs }: { themes: ThemePre
   const labels: Record<(typeof CUSTOM_KEYS)[number], string> = { "--accent": t("appear.accent"), "--sq-light": t("appear.lightSquares"), "--sq-dark": t("appear.darkSquares") };
   return (
     <>
+      <div className="row wrap appear-shuffle">
+        <button className="btn small" onClick={() => setPrefs({ ...randomMono(), custom: {} })} data-tip={t("appear.shuffleHint")}><Shuffle size={14} /> {t("appear.shuffle")}</button>
+        <span className="hint small">{t("appear.shuffleNote")}</span>
+      </div>
       <div className="stack">
         <div className="section-title"><h3>{t("appear.pieceSet")}</h3><span className="hint">{t("appear.setsCount", { n: sets.length })}</span></div>
         <div className="cards" data-tour="piece-sets" role="group" aria-label={t("appear.pieceSet")}>

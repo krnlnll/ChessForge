@@ -80,10 +80,15 @@ piece-set accents. Each piece also gets `color` (team colour) and `--pc-outline`
 
 The user mixes three independent layers plus optional custom colours:
 
-- **background** — Grayscale (default), Grayscale dark, Y2K maximal, Cyber-lime, Neon circuit, Vegetation · Aero, Candy, E-ink
-- **buttons** — Pill (default), Square, Hard shadow, Lime pill, Neon outline, Glossy gel, Candy, E-ink
-- **board** — Graphite (default), Paper, Wood tones, Red & white, Marble & gold, Neon grid, Aqua & leaf, Meadow, E-ink
+- **background** — Grayscale (default), Grayscale dark, Ink, Newsprint, Carbon, Y2K maximal, Cyber-lime, Neon circuit, Vegetation · Aero, Candy, E-ink
+- **buttons** — Pill (default), Square, Ink block, Soft, Hard shadow, Lime pill, Neon outline, Glossy gel, Candy, E-ink
+- **board** — Graphite (default), Paper, Charcoal, Ink, Slate, Wood tones, Red & white, Marble & gold, Neon grid, Aqua & leaf, Meadow, E-ink
 - **custom** — accent, light squares, dark squares (Themes → Custom colours)
+
+**Black-and-white family** (`MONO` in `ui/themes.ts`): on first launch one combination of
+these backgrounds, buttons, boards and the Minimal, Line, Lowpoly or Concrete piece set is drawn
+at random and kept; Themes → "Random black and white" draws again. `ui/contrast.test.ts` checks
+that dim text reaches 4.5:1 and coordinates 3:1 on dark squares for every member.
 
 Piece sets are separate (Themes → Piece set): Minimal (default), Line, Lowpoly,
 Ornate, Concrete, Deco, plus mod sets (`mods/README.md`, section e).

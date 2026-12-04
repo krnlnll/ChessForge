@@ -3,11 +3,15 @@
 // a node in a live graph; the brain map, a benchmark and an auto-tune live here too.
 // Switches change every internal engine and the analysis; the benchmark measures
 // what each one is worth on fixed positions. All local.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Activity, BrainCircuit, ChevronDown, ChevronRight, Cpu, FileText, Folder, Gauge, Network, Play, Search, Wand2, X } from "lucide-react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Activity, BarChart3, Box, BrainCircuit, ChevronDown, ChevronRight, Cpu, FileText, Folder, Gauge, Network, Play, Rocket, Search, Waypoints, Wand2, X } from "lucide-react";
 import { api, type BenchRow, type EvalParams, type GameView, type LabView, type PerfRow, type SearchFeatures, type SearchStats, type TexelView, type TuneResult } from "./api";
 import { BrainCard } from "./brain";
 import { t } from "./i18n";
+import { SwitchWorth, ThoughtFlow } from "./labthought";
+
+// The 3D view pulls in three.js: loaded only when opened.
+const Thought3D = lazy(() => import("./lab3d").then((m) => ({ default: m.Thought3D })));
 
 type FolderId = "search" | "pruning" | "ordering" | "eval" | "hardware" | "monitors";
 type Kind = "core" | "switch" | "resource" | "monitor";
@@ -15,10 +19,11 @@ interface LabNode { id: string; folder: FolderId; kind: Kind; links: string[]; f
 
 export const NODES: LabNode[] = [
   { id: "root", folder: "search", kind: "core", links: ["negamax", "aspiration", "smartTime", "threads", "multi"] },
-  { id: "negamax", folder: "search", kind: "core", links: ["pvs", "lmr", "nullMove", "futility", "checkExtension", "tt", "ordering", "quiescence"] },
+  { id: "negamax", folder: "search", kind: "core", links: ["pvs", "lmr", "nullMove", "futility", "reverseFutility", "lmp", "iir", "checkExtension", "tt", "ordering", "quiescence"] },
   { id: "pvs", folder: "search", kind: "switch", links: [], feature: "pvs" },
   { id: "aspiration", folder: "search", kind: "switch", links: [], feature: "aspiration" },
   { id: "checkExtension", folder: "search", kind: "switch", links: [], feature: "checkExtension" },
+  { id: "iir", folder: "search", kind: "switch", links: ["tt"], feature: "iir" },
   { id: "smartTime", folder: "search", kind: "switch", links: [], feature: "smartTime" },
   { id: "multi", folder: "search", kind: "resource", links: ["evaluation"] },
   { id: "quiescence", folder: "search", kind: "core", links: ["losingCaptures", "evaluation"] },
@@ -26,7 +31,10 @@ export const NODES: LabNode[] = [
   { id: "lmr", folder: "pruning", kind: "switch", links: ["ordering"], feature: "lmr" },
   { id: "futility", folder: "pruning", kind: "switch", links: ["evaluation"], feature: "futility" },
   { id: "losingCaptures", folder: "pruning", kind: "switch", links: [], feature: "losingCaptures" },
-  { id: "ordering", folder: "ordering", kind: "core", links: ["tt"] },
+  { id: "reverseFutility", folder: "pruning", kind: "switch", links: ["evaluation"], feature: "reverseFutility" },
+  { id: "lmp", folder: "pruning", kind: "switch", links: ["ordering"], feature: "lateMovePruning" },
+  { id: "ordering", folder: "ordering", kind: "core", links: ["tt", "historyMalus"] },
+  { id: "historyMalus", folder: "ordering", kind: "switch", links: [], feature: "historyMalus" },
   { id: "tt", folder: "ordering", kind: "core", links: ["hash"] },
   { id: "evaluation", folder: "eval", kind: "core", links: ["net"] },
   { id: "net", folder: "eval", kind: "core", links: [] },
@@ -37,28 +45,37 @@ export const NODES: LabNode[] = [
   { id: "bench", folder: "monitors", kind: "monitor", links: ["root"] },
 ];
 const FOLDERS: FolderId[] = ["search", "pruning", "ordering", "eval", "hardware", "monitors"];
+/** Whole-pane views (not notes): the graph, the thought flow, the 3D space, what each switch is worth. */
+const VIEWS = [["graph", Network], ["thought", Waypoints], ["space", Box], ["worth", BarChart3]] as const;
+type ViewId = (typeof VIEWS)[number][0];
+const isView = (id: string): id is ViewId => VIEWS.some(([v]) => v === id);
 const byId = new Map(NODES.map((n) => [n.id, n]));
 const EDGES: [string, string][] = NODES.flatMap((n) => n.links.map((l) => [n.id, l] as [string, string]));
 const backlinks = (id: string) => NODES.filter((n) => n.links.includes(id)).map((n) => n.id);
 
-const W = 900;
-const H = 620;
+const W = 1000;
+const H = 660;
 
 /** Deterministic force layout (springs on links, repulsion between all nodes). */
 export function forceLayout(ids: string[], edges: [string, string][], w = W, h = H, steps = 360): Map<string, [number, number]> {
   const p = new Map<string, [number, number]>();
+  // Start each folder in its own sector, so related notes settle near each other.
   ids.forEach((id, i) => {
-    const a = (i / ids.length) * Math.PI * 2;
-    p.set(id, [w / 2 + Math.cos(a) * w * 0.3, h / 2 + Math.sin(a) * h * 0.3]);
+    const fo = byId.get(id)?.folder;
+    const k = fo ? FOLDERS.indexOf(fo) : i % FOLDERS.length;
+    const a = (k / FOLDERS.length) * Math.PI * 2 + (i % 5) * 0.18;
+    const rr = 0.22 + (i % 3) * 0.06;
+    p.set(id, [w / 2 + Math.cos(a) * w * rr, h / 2 + Math.sin(a) * h * rr]);
   });
   for (let s = 0; s < steps; s++) {
     const f = new Map(ids.map((id) => [id, [0, 0] as [number, number]]));
     for (let i = 0; i < ids.length; i++) {
       for (let j = i + 1; j < ids.length; j++) {
         const a = p.get(ids[i])!, b = p.get(ids[j])!;
-        const dx = a[0] - b[0], dy = a[1] - b[1];
+        // Labels run sideways, so horizontal neighbours need more room than vertical ones.
+        const dx = a[0] - b[0], dy = (a[1] - b[1]) * 2.4;
         const d2 = Math.max(dx * dx + dy * dy, 100);
-        const k = 30000 / d2;
+        const k = 52000 / d2;
         const d = Math.sqrt(d2);
         f.get(ids[i])![0] += (dx / d) * k; f.get(ids[i])![1] += (dy / d) * k;
         f.get(ids[j])![0] -= (dx / d) * k; f.get(ids[j])![1] -= (dy / d) * k;
@@ -69,7 +86,7 @@ export function forceLayout(ids: string[], edges: [string, string][], w = W, h =
       if (!a || !b) continue;
       const dx = b[0] - a[0], dy = b[1] - a[1];
       const d = Math.max(Math.sqrt(dx * dx + dy * dy), 1);
-      const k = (d - 150) * 0.03;
+      const k = (d - 170) * 0.03;
       f.get(x)![0] += (dx / d) * k; f.get(x)![1] += (dy / d) * k;
       f.get(y)![0] -= (dx / d) * k; f.get(y)![1] -= (dy / d) * k;
     }
@@ -78,8 +95,8 @@ export function forceLayout(ids: string[], edges: [string, string][], w = W, h =
       const q = p.get(id)!, g = f.get(id)!;
       // A gentle pull to the centre keeps the graph on screen.
       g[0] += (w / 2 - q[0]) * 0.004; g[1] += (h / 2 - q[1]) * 0.006;
-      q[0] = Math.min(w - 130, Math.max(130, q[0] + Math.max(-12, Math.min(12, g[0])) * cool * 2));
-      q[1] = Math.min(h - 40, Math.max(40, q[1] + Math.max(-12, Math.min(12, g[1])) * cool * 2));
+      q[0] = Math.min(w - 110, Math.max(110, q[0] + Math.max(-12, Math.min(12, g[0])) * cool * 2));
+      q[1] = Math.min(h - 36, Math.max(30, q[1] + Math.max(-12, Math.min(12, g[1])) * cool * 2));
     }
   }
   return p;
@@ -99,6 +116,9 @@ function metric(id: string, s: SearchStats, lab: LabView): string | null {
     case "pvs": return t("lab.m.pvs", { n: num(s.pvsResearches) });
     case "futility": return t("lab.m.count", { n: num(s.futilityPrunes) });
     case "losingCaptures": return t("lab.m.count", { n: num(s.losingCapturePrunes) });
+    case "reverseFutility": return t("lab.m.count", { n: num(s.reverseFutilityCuts) });
+    case "lmp": return t("lab.m.count", { n: num(s.lateMovePrunes) });
+    case "iir": return t("lab.m.count", { n: num(s.iirReductions) });
     case "aspiration": return t("lab.m.asp", { n: num(s.aspirationFails) });
     case "ordering": return t("lab.m.order", { first: pct(s.firstMoveCutoffs, s.betaCutoffs) });
     case "quiescence": return t("lab.m.q", { share: pct(s.qnodes, L.nodes - s.helperNodes) });
@@ -163,7 +183,7 @@ export function EngineLab({ view, onClose, onError }: Props) {
     setOpen(next.length ? next : ["graph"]);
     if (active === id) setActive(next[next.length - 1] ?? "graph");
   };
-  const title = (id: string) => (id === "graph" ? t("lab.graph") : t(`lab.n.${id}`));
+  const title = (id: string) => (id === "graph" ? t("lab.graph") : isView(id) ? t(`lab.v.${id}`) : t(`lab.n.${id}`));
   const q = query.trim().toLowerCase();
   const matches = (n: LabNode) => !q || title(n.id).toLowerCase().includes(q) || t(`lab.n.${n.id}.body`).toLowerCase().includes(q);
   const near = hover ? new Set([hover, ...(byId.get(hover)?.links ?? []), ...backlinks(hover)]) : null;
@@ -180,7 +200,9 @@ export function EngineLab({ view, onClose, onError }: Props) {
           <Search size={13} />
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("lab.searchNotes")} aria-label={t("lab.searchNotes")} />
         </label>
-        <button className={`lab-file${active === "graph" ? " on" : ""}`} onClick={() => openNote("graph")}><Network size={13} /> {t("lab.graph")}</button>
+        <p className="lab-vault-label">{t("lab.views")}</p>
+        {VIEWS.map(([v, Icon]) => <button key={v} className={`lab-file lab-view${active === v ? " on" : ""}`} onClick={() => openNote(v)}><Icon size={13} /> {title(v)}</button>)}
+        <p className="lab-vault-label">{t("lab.notes")}</p>
         {FOLDERS.map((fo) => {
           const items = NODES.filter((n) => n.folder === fo && matches(n));
           if (!items.length) return null;
@@ -206,7 +228,7 @@ export function EngineLab({ view, onClose, onError }: Props) {
           {open.map((id) => (
             <div key={id} className={`lab-tab${active === id ? " on" : ""}`} role="tab" aria-selected={active === id}>
               <button className="lab-tab-name" onClick={() => setActive(id)}>{title(id)}</button>
-              {id !== "graph" && <button className="lab-tab-x" aria-label={t("lab.closeTab", { name: title(id) })} onClick={() => closeTab(id)}><X size={12} /></button>}
+              {open.length > 1 && <button className="lab-tab-x" aria-label={t("lab.closeTab", { name: title(id) })} onClick={() => closeTab(id)}><X size={12} /></button>}
             </div>
           ))}
         </div>
@@ -245,6 +267,12 @@ export function EngineLab({ view, onClose, onError }: Props) {
               </svg>
               <p className="hint small">{t("lab.graphHint")}</p>
             </div>
+          ) : active === "thought" ? (
+            <ThoughtFlow last={lab.last} />
+          ) : active === "space" ? (
+            <Suspense fallback={<p className="hint">{t("common.loading")}</p>}><Thought3D last={lab.last} /></Suspense>
+          ) : active === "worth" ? (
+            <div className="lab-note wide"><h2>{t("lab.v.worth")}</h2><SwitchWorth features={f} onError={onError} /></div>
           ) : (
             <Note id={active} lab={lab} view={view} onSave={save} onOpen={openNote} onApply={(nf) => save(nf)} onError={onError} />
           )}
@@ -284,6 +312,7 @@ export function EngineLab({ view, onClose, onError }: Props) {
         )}
         <p className="eyebrow"><Gauge size={13} /> {t("lab.profile")}</p>
         <div className="row wrap">
+          <button className="btn small primary" onClick={() => save({ ...lab.defaults, threads: Math.max(1, Math.min(lab.cores - 1, 8)), hashMb: 64 })} title={t("lab.maxHint")}><Rocket size={14} /> {t("lab.useMax")}</button>
           <button className="btn small" onClick={() => save(lab.defaults)}>{t("lab.useDefaults")}</button>
           <button className="btn small ghost" onClick={() => save({ ...lab.classic, threads: f.threads, hashMb: f.hashMb })} title={t("lab.classicHint")}>{t("lab.useClassic")}</button>
         </div>

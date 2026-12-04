@@ -1,40 +1,55 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, type ComponentType, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Activity, BrainCircuit, Camera, Cpu, Database, GraduationCap, Medal, Grid2x2, Minimize2, Moon, Network, PanelLeftClose, PanelLeftOpen, Palette, Puzzle, Settings, ShieldCheck, Sun, Swords, Trophy } from "lucide-react";
 import { api, errText, newSpec, scoreText, type AnalysisView, type CatalogView, type Decision, type GameView, type LanStatus, type RtLine, type Reason, type Veil, type LegalView, type LicenseStatus, type MoveClass, type Note, type PieceView, type Puzzle as PuzzleData, type Review, type Seat, type TimeControl, type TournamentState, type BoardsView, type BugView } from "./api";
 import { ClockFace } from "./clock";
-import { PositionEditor } from "./editor";
 import { CLS, EndCard, ReviewCard, reviewMatches } from "./review";
 import { LearnCard, LearnPanel, TeacherCard, type LearnMode } from "./learn";
 import { LiveCard, type LiveGame } from "./compete";
-import { MultiBoard } from "./multiboard";
 import { GodCard } from "./god";
 import { AdSlot, type AdsMode } from "./ads";
 import { GamesBrowser, OpeningCard } from "./data";
 import { exportGif, exportPng, exportVideo, videoType } from "./exporter";
-import { ExploreBoard } from "./explore";
 import { boardText, say } from "./speech";
 import { newSince, type Release } from "./changelog";
 import { ChatCard } from "./chat";
 import { Avatar, personaName, RoundtableCard, useRoundtableEvents } from "./roundtable";
 import { isTrain, TrainCard, type TrainActions, type TrainMode } from "./training";
-import { RivalsPanel } from "./rivals";
 import { isFullscreen, setFullscreen, type ViewMode } from "./platform";
 const Board3D = lazy(() => import("./Board3D"));
 // Heavy panels load the first time they open, so the app starts faster.
+/** A component from a module loaded on first use (its own chunk), shown when ready. */
+function deferred<M, K extends keyof M>(load: () => Promise<M>, k: K): M[K] {
+  const L = lazy(async () => ({ default: (await load())[k] as ComponentType<object> }));
+  return ((props: object) => <Suspense fallback={null}><L {...props} /></Suspense>) as M[K];
+}
+// Screens and drawer panels that are not needed to show the board load on demand.
+const PositionEditor = deferred(() => import("./editor"), "PositionEditor");
+const MultiBoard = deferred(() => import("./multiboard"), "MultiBoard");
+const ExploreBoard = deferred(() => import("./explore"), "ExploreBoard");
+const RivalsPanel = deferred(() => import("./rivals"), "RivalsPanel");
+const studio = () => import("./studio");
+const BalanceCard = deferred(studio, "BalanceCard");
+const ChallengesPanel = deferred(studio, "ChallengesPanel");
+const ClassicsCard = deferred(studio, "ClassicsCard");
+const ClockStatsCard = deferred(studio, "ClockStatsCard");
+const CompareCard = deferred(studio, "CompareCard");
+const ExamStartCard = deferred(studio, "ExamStartCard");
+const HoeCard = deferred(studio, "HoeCard");
+const StudyPlanCard = deferred(studio, "StudyPlanCard");
+const SwissLanCard = deferred(studio, "SwissLanCard");
 const EngineLab = lazy(() => import("./lab").then((m) => ({ default: m.EngineLab })));
 const ModsHub = lazy(() => import("./modkit").then((m) => ({ default: m.ModsHub })));
 const VisionCard = lazy(() => import("./vision").then((m) => ({ default: m.VisionCard })));
 import { AnnotCard, ANN_COLORS, CorrCard, emptyNote, VisualStatsCard } from "./annot";
 import { LanBar, LanPanel } from "./lan";
 import { BughousePanel, BughouseScreen } from "./bughouse";
-import { BalanceCard, ChallengesPanel, ClassicsCard, ClockStatsCard, CompareCard, ExamStartCard, HoeCard, StudyPlanCard, SwissLanCard } from "./studio";
 import { Welcome } from "./welcome";
 import { commentText } from "./why";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { listen } from "@tauri-apps/api/event";
 import { Board, type Marks } from "./Board";
 import { evalFill, outlineFor, svgInner } from "./geometry";
-import { allThemes, applyTheme, defaultChoice, isDark, timeBackground, type CustomColors, type ThemeChoice } from "./themes";
+import { allThemes, applyTheme, defaultChoice, isDark, randomMono, timeBackground, type CustomColors, type ThemeChoice } from "./themes";
 import { allSets, artFor } from "./pieceSets";
 import { AnalysisCard, GameCard, MovesCard, PlayPanel } from "./panels";
 import { EnginesPanel, StatsPanel, TournamentPanel } from "./managers";
@@ -257,6 +272,9 @@ export default function App() {
           } catch {
             /* corrupt prefs: keep defaults */
           }
+        } else {
+          // First launch: the black-and-white look, one of its combinations drawn at random (then kept).
+          setPrefs(randomMono());
         }
         if (s.updateEnabled === "true") {
           checkForUpdate().then(setUpdate).catch(() => undefined);

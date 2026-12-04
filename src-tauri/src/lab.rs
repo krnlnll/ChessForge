@@ -226,7 +226,8 @@ mod tests {
     #[test]
     #[ignore]
     fn bench_report() {
-        let rows = [("Lab (default)", bench_one(SearchFeatures::default(), 8, 15_000)), ("Classic", bench_one(SearchFeatures::classic(), 8, 15_000))];
+        let wave7 = SearchFeatures { reverse_futility: false, late_move_pruning: false, iir: false, history_malus: false, ..SearchFeatures::default() };
+        let rows = [("Lab (default)", bench_one(SearchFeatures::default(), 8, 15_000)), ("Without the Wave 8 prunings", bench_one(wave7, 8, 15_000)), ("Classic", bench_one(SearchFeatures::classic(), 8, 15_000))];
         let mut out = String::from("| Search | Nodes | ms | Nodes/s | Depth per position |
 |---|---:|---:|---:|---|
 ");

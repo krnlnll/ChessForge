@@ -50,6 +50,20 @@ pub struct SearchResult {
     pub nodes: u64,
     pub millis: u64,
     pub stats: SearchStats,
+    /// One entry per finished depth: how the engine's mind moved (the Lab's thought flow).
+    pub iters: Vec<Iteration>,
+}
+
+/// A finished iteration of the search.
+#[derive(Debug, Clone, Default)]
+pub struct Iteration {
+    pub depth: u32,
+    pub nodes: u64,
+    pub millis: u64,
+    /// The three best moves at this depth with their scores (the first is the choice).
+    pub top: Vec<(Move, i32)>,
+    /// The first move's score fell outside the aspiration window and was searched again.
+    pub aspiration_fail: bool,
 }
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -88,6 +102,8 @@ pub struct InternalEngine {
     ignore_stop: bool,
     stop: Option<Arc<AtomicBool>>,
     move_bufs: Vec<Vec<Move>>,
+    /// Quiet moves already searched at each ply (for the history malus).
+    tried_bufs: Vec<Vec<Move>>,
     /// Brain map recorder (None = nobody watching: no extra work).
     pub brain: Option<brain::Tracer>,
     /// Forge Net blended into the evaluation (plain chess only), with its kind map.
@@ -132,6 +148,7 @@ impl InternalEngine {
             ignore_stop: false,
             stop: None,
             move_bufs: (0..MAX_PLY + 1).map(|_| Vec::with_capacity(96)).collect(),
+            tried_bufs: (0..MAX_PLY + 1).map(|_| Vec::with_capacity(32)).collect(),
             brain: None,
             net: None,
             feats: std::cell::RefCell::new(Vec::with_capacity(32)),
@@ -318,7 +335,7 @@ impl InternalEngine {
         if depth <= 0 && !in_check {
             return self.quiesce(pos, ply, alpha, beta, 0);
         }
-        let depth = depth.max(1);
+        let mut depth = depth.max(1);
         let f = self.features;
         let pv_node = beta - alpha > 1;
 
@@ -344,7 +361,13 @@ impl InternalEngine {
         }
 
         let quiet_safe = !in_check && ply > 0 && !pv_node && alpha.abs() < MATE - 200 && beta.abs() < MATE - 200;
-        let static_ev = if quiet_safe && (f.null_move || f.futility) { self.static_eval(pos) } else { 0 };
+        let static_ev = if quiet_safe && (f.null_move || f.futility || f.reverse_futility) { self.static_eval(pos) } else { 0 };
+
+        // Reverse futility: so far above beta that a shallow search would not drop below it.
+        if f.reverse_futility && quiet_safe && depth <= 6 && !pos.bonus && !pos.duck_due && static_ev - 85 * depth >= beta && self.has_pieces(pos) {
+            self.stats.reverse_futility_cuts += 1;
+            return static_ev;
+        }
 
         // Null move: let the opponent move twice; if we still beat beta, prune.
         if f.null_move && self.null_ok && quiet_safe && depth >= 3 && !pos.bonus && !pos.duck_due && static_ev >= beta && self.has_pieces(pos) {
@@ -365,10 +388,18 @@ impl InternalEngine {
             }
         }
 
+        // Internal iterative reduction: no remembered move means a poorly ordered node.
+        if f.iir && tt_move == Move::NULL && depth >= 4 && !in_check {
+            self.stats.iir_reductions += 1;
+            depth -= 1;
+        }
+
         let mut moves = std::mem::take(&mut self.move_bufs[ply]);
         moves.clear();
         r.pseudo_moves(pos, &mut moves);
         self.order(pos, &mut moves, tt_move, ply);
+        let mut tried = std::mem::take(&mut self.tried_bufs[ply]);
+        tried.clear();
 
         let me = pos.side;
         let alpha0 = alpha;
@@ -384,6 +415,11 @@ impl InternalEngine {
             legal += 1;
             let gives_check = r.board.royal_rule == RoyalRule::Checkmate && r.in_check(&child, child.side as usize);
             let quiet = !m.is_capture() && m.promo == 0;
+            // Late move pruning: after enough quiet tries at low depth, the rest are skipped.
+            if f.late_move_pruning && quiet_safe && depth <= 3 && quiet && !gives_check && legal > 3 + 2 * depth * depth {
+                self.stats.late_move_prunes += 1;
+                continue;
+            }
             // Futility: near the leaves a quiet move cannot lift a hopeless eval to alpha.
             if f.futility && quiet_safe && depth <= 2 && quiet && !gives_check && legal > 1 && static_ev + 110 * depth <= alpha {
                 self.stats.futility_prunes += 1;
@@ -427,6 +463,7 @@ impl InternalEngine {
             self.path.pop();
             if self.stopped {
                 self.move_bufs[ply] = moves;
+                self.tried_bufs[ply] = tried;
                 return 0;
             }
             if let (Some(id), Some(b)) = (bid, self.brain.as_mut()) {
@@ -450,11 +487,21 @@ impl InternalEngine {
                     let nc = r.n_cells();
                     let h = &mut self.history[hist_from(m, nc) * nc + m.to as usize];
                     *h += depth * depth;
+                    if f.history_malus {
+                        for &q in &tried {
+                            let h = &mut self.history[hist_from(q, nc) * nc + q.to as usize];
+                            *h = (*h - depth * depth).max(-700_000);
+                        }
+                    }
                 }
                 break;
             }
+            if quiet && f.history_malus && tried.len() < 64 {
+                tried.push(m);
+            }
         }
         self.move_bufs[ply] = moves;
+        self.tried_bufs[ply] = tried;
         if legal == 0 {
             if r.board.antichess {
                 return MATE - ply as i32; // no move left: the side to move wins
@@ -669,6 +716,7 @@ impl InternalEngine {
         let me = pos.side;
         let mut stable = 0;
         for depth in 1..=limits.max_depth.max(1) as i32 {
+            let asp_before = self.stats.aspiration_fails;
             let prev_best = root[0].mv;
             let prev_score = root[0].score;
             let mut alpha = -INF;
@@ -743,6 +791,13 @@ impl InternalEngine {
             iter.sort_by(|a, b| b.score.cmp(&a.score));
             root = iter;
             result.depth = depth as u32;
+            result.iters.push(Iteration {
+                depth: depth as u32,
+                nodes: self.nodes,
+                millis: self.start.elapsed().as_millis() as u64,
+                top: root.iter().take(3).map(|s| (s.mv, s.score)).collect(),
+                aspiration_fail: self.stats.aspiration_fails > asp_before,
+            });
             if let Some(b) = self.brain.as_mut() {
                 b.depth = depth as u32;
                 b.best = Some(root[0].mv);
@@ -835,7 +890,7 @@ impl InternalEngine {
                 break;
             }
         }
-        SearchResult { moves: root, depth: done.max(1) as u32, nodes: self.nodes, millis: self.start.elapsed().as_millis() as u64, stats: self.stats }
+        SearchResult { moves: root, depth: done.max(1) as u32, nodes: self.nodes, millis: self.start.elapsed().as_millis() as u64, stats: self.stats, iters: vec![] }
     }
 
     fn multi_leaf(&self, pos: &Position, me: usize, ply: usize) -> Option<i32> {

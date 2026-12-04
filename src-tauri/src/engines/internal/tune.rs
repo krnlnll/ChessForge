@@ -26,6 +26,14 @@ pub struct SearchFeatures {
     pub check_extension: bool,
     /// Stop early when the best move is stable, think longer when it is not.
     pub smart_time: bool,
+    /// Reverse futility: near the leaves, a position far above beta is cut at once.
+    pub reverse_futility: bool,
+    /// Late move pruning: at low depth, late quiet moves are not searched at all.
+    pub late_move_pruning: bool,
+    /// Internal iterative reduction: with no remembered best move, search one ply less.
+    pub iir: bool,
+    /// History malus: quiet moves tried before the cutoff move lose ordering credit.
+    pub history_malus: bool,
     /// Search threads sharing one table (full-strength searches only).
     pub threads: u8,
     /// Transposition table size, MB.
@@ -43,14 +51,14 @@ pub enum MultiAlgo {
 
 impl Default for SearchFeatures {
     fn default() -> Self {
-        SearchFeatures { pvs: true, aspiration: true, lmr: true, null_move: true, futility: true, losing_captures: true, check_extension: true, smart_time: true, threads: 1, hash_mb: 16, multi: MultiAlgo::Brs }
+        SearchFeatures { pvs: true, aspiration: true, lmr: true, null_move: true, futility: true, losing_captures: true, check_extension: true, smart_time: true, reverse_futility: true, late_move_pruning: true, iir: true, history_malus: true, threads: 1, hash_mb: 16, multi: MultiAlgo::Brs }
     }
 }
 
 impl SearchFeatures {
     /// The search as it was before the Lab (for comparisons).
     pub fn classic() -> Self {
-        SearchFeatures { pvs: false, aspiration: false, lmr: false, null_move: false, futility: false, losing_captures: false, smart_time: false, multi: MultiAlgo::Paranoid, ..Self::default() }
+        SearchFeatures { pvs: false, aspiration: false, lmr: false, null_move: false, futility: false, losing_captures: false, smart_time: false, reverse_futility: false, late_move_pruning: false, iir: false, history_malus: false, multi: MultiAlgo::Paranoid, ..Self::default() }
     }
     pub fn sanitized(mut self) -> Self {
         let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).clamp(1, 16) as u8;
@@ -165,6 +173,9 @@ pub struct SearchStats {
     pub pvs_researches: u64,
     pub futility_prunes: u64,
     pub losing_capture_prunes: u64,
+    pub reverse_futility_cuts: u64,
+    pub late_move_prunes: u64,
+    pub iir_reductions: u64,
     pub aspiration_fails: u64,
     pub qnodes: u64,
     pub helper_nodes: u64,
@@ -184,6 +195,9 @@ impl SearchStats {
         self.pvs_researches += o.pvs_researches;
         self.futility_prunes += o.futility_prunes;
         self.losing_capture_prunes += o.losing_capture_prunes;
+        self.reverse_futility_cuts += o.reverse_futility_cuts;
+        self.late_move_prunes += o.late_move_prunes;
+        self.iir_reductions += o.iir_reductions;
         self.aspiration_fails += o.aspiration_fails;
         self.qnodes += o.qnodes;
     }
@@ -276,13 +290,55 @@ pub struct LastSearch {
     pub millis: u64,
     pub stats: SearchStats,
     pub tt_fill_permille: u32,
+    /// The thought flow: one entry per finished depth, moves in SAN.
+    pub thoughts: Vec<Thought>,
+    /// The final best line in SAN.
+    pub pv: Vec<String>,
+    /// The position searched (FEN), so the Lab can draw it.
+    pub fen: String,
     /// Counter that grows with each search (the UI draws a new point when it changes).
     pub seq: u64,
+}
+
+/// One depth of the search, ready for the Lab.
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Thought {
+    pub depth: u32,
+    pub nodes: u64,
+    pub millis: u64,
+    /// (move in SAN, score in centipawns for the side to move).
+    pub top: Vec<(String, i32)>,
+    pub aspiration_fail: bool,
 }
 
 fn last_slot() -> &'static RwLock<LastSearch> {
     static S: OnceLock<RwLock<LastSearch>> = OnceLock::new();
     S.get_or_init(|| RwLock::new(LastSearch::default()))
+}
+
+impl LastSearch {
+    /// The Lab's record of a finished search, moves written in SAN.
+    pub fn of(engine: &str, r: &Rules, pos: &Position, res: &SearchResult, tt_fill_permille: u32) -> LastSearch {
+        use crate::core::notation::{san, to_fen};
+        let legal = r.legal_moves(pos);
+        let thoughts = res
+            .iters
+            .iter()
+            .map(|it| Thought { depth: it.depth, nodes: it.nodes, millis: it.millis, top: it.top.iter().map(|&(m, s)| (san(r, pos, m, &legal), s)).collect(), aspiration_fail: it.aspiration_fail })
+            .collect();
+        let mut p = *pos;
+        let mut pv = vec![];
+        for &m in res.moves.first().map(|s| s.pv.as_slice()).unwrap_or(&[]) {
+            let l = r.legal_moves(&p);
+            if !l.contains(&m) {
+                break;
+            }
+            pv.push(san(r, &p, m, &l));
+            r.apply(&mut p, m, None);
+        }
+        LastSearch { engine: engine.to_string(), board: r.board.id.clone(), depth: res.depth, nodes: res.nodes, millis: res.millis, stats: res.stats, tt_fill_permille, thoughts, pv, fen: to_fen(r, pos).unwrap_or_default(), seq: 0 }
+    }
 }
 
 pub fn record_last(mut l: LastSearch) {

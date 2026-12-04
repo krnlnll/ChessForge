@@ -332,7 +332,7 @@ impl EngineHost {
                 let res = eng.search(&input.pos, &input.history, limits, ranked_needed, stop);
                 eng.brain = None;
                 stats = Some(res.stats);
-                internal::tune::record_last(internal::tune::LastSearch { engine: spec.name.clone(), board: r.board.id.clone(), depth: res.depth, nodes: res.nodes, millis: res.millis, stats: res.stats, tt_fill_permille: eng.tt_fill_permille(), seq: 0 });
+                internal::tune::record_last(internal::tune::LastSearch::of(&spec.name, &r, &input.pos, &res, eng.tt_fill_permille()));
                 let pv = res.moves.first().map(|s| s.pv.iter().map(|m| r.uci(*m)).collect()).unwrap_or_default();
                 let ranked: Vec<RankedMove> = res.moves.iter().map(|s| RankedMove { uci: r.uci(s.mv), score: s.score }).collect();
                 (ranked, pv, res.depth, res.nodes, res.millis, "ChessForge Internal".to_string())

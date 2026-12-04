@@ -28,6 +28,33 @@ const bg: ThemePreset[] = [
     },
   },
   {
+    // Pure white paper and black ink.
+    id: "ink", name: "Ink", layer: "background", vars: {
+      "--bg": "#ffffff", "--panel-bg": "#ffffff", "--surface-2": "#f2f2f2", "--panel-border": "#e2e2e2", "--panel-blur": "0px",
+      "--panel-shadow": "0 0 0 1px rgba(0,0,0,.04)",
+      "--text": "#000000", "--text-dim": "#4d4d4d", "--text-inverse": "#ffffff", "--accent": "#262626", "--accent-2": "#b3261e",
+      "--field-bg": "#ffffff", "--field-border": "#bdbdbd", "--font": SANS, "--font-display": DISPLAY, "--radius": "4px", "--sound-profile": "soft", "--scrim": "rgba(0,0,0,.35)",
+    },
+  },
+  {
+    // Warm grey newspaper stock.
+    id: "newsprint", name: "Newsprint", layer: "background", vars: {
+      "--bg": "#eceae4", "--panel-bg": "#f7f6f2", "--surface-2": "#e7e4dc", "--panel-border": "#d8d4ca", "--panel-blur": "0px",
+      "--panel-shadow": "0 1px 2px rgba(40,36,28,.08)",
+      "--text": "#161616", "--text-dim": "#57544e", "--text-inverse": "#f7f6f2", "--accent": "#3b3b3b", "--accent-2": "#a3271f",
+      "--field-bg": "#fbfaf7", "--field-border": "#c8c3b8", "--font": SANS, "--font-display": DISPLAY, "--radius": "8px", "--sound-profile": "soft", "--scrim": "rgba(22,22,22,.3)",
+    },
+  },
+  {
+    // Near-black, with lifted panels.
+    id: "carbon", name: "Carbon", layer: "background", dark: true, vars: {
+      "--bg": "#0a0a0a", "--panel-bg": "#141414", "--surface-2": "#1f1f1f", "--panel-border": "#262626", "--panel-blur": "0px",
+      "--panel-shadow": "0 1px 0 rgba(255,255,255,.03), 0 2px 6px rgba(0,0,0,.5)",
+      "--text": "#fafafa", "--text-dim": "#a3a3a3", "--text-inverse": "#0a0a0a", "--accent": "#d4d4d4", "--accent-2": "#ff8a80",
+      "--field-bg": "#0f0f0f", "--field-border": "#333333", "--font": SANS, "--font-display": DISPLAY, "--radius": "12px", "--sound-profile": "soft", "--scrim": "rgba(0,0,0,.6)",
+    },
+  },
+  {
     id: "y2k", name: "Y2K maximal", layer: "background", dark: true, vars: {
       "--bg": "radial-gradient(420px 320px at 88% 18%, #ff2e9a 0, transparent 70%), radial-gradient(520px 420px at 8% 92%, #1f3cff 0, transparent 70%), linear-gradient(rgba(255,255,255,.07) 1px, transparent 1px) 0 0/28px 28px, linear-gradient(90deg, rgba(255,255,255,.07) 1px, transparent 1px) 0 0/28px 28px, #050507",
       "--panel-bg": "rgba(8,8,12,.92)", "--surface-2": "#1a1a28", "--panel-border": "#ff2e9a", "--panel-blur": "6px",
@@ -150,6 +177,18 @@ const buttons: ThemePreset[] = [
     },
   },
   {
+    id: "ink-block", name: "Ink block", layer: "buttons", vars: {
+      "--btn-bg": "transparent", "--btn-text": "var(--text)", "--btn-border": "1.5px solid var(--text)", "--btn-radius": "0px",
+      "--btn-shadow": "none", "--btn-hover-bg": "var(--surface-2)", "--btn-primary-bg": "var(--text)", "--btn-primary-text": "var(--text-inverse)", "--btn-transform": "none",
+    },
+  },
+  {
+    id: "soft", name: "Soft", layer: "buttons", vars: {
+      "--btn-bg": "var(--surface-2)", "--btn-text": "var(--text)", "--btn-border": "1px solid transparent", "--btn-radius": "10px",
+      "--btn-shadow": "none", "--btn-hover-bg": "var(--panel-border)", "--btn-primary-bg": "var(--text)", "--btn-primary-text": "var(--text-inverse)", "--btn-transform": "none",
+    },
+  },
+  {
     id: "y2k", name: "Hard shadow", layer: "buttons", vars: {
       "--btn-bg": "var(--panel-bg)", "--btn-text": "var(--text)", "--btn-border": "2px solid var(--text)", "--btn-radius": "4px",
       "--btn-shadow": "3px 3px 0 var(--accent)", "--btn-hover-bg": "var(--surface-2)", "--btn-primary-bg": "#ff2e9a", "--btn-primary-text": "#050507", "--btn-transform": "uppercase",
@@ -188,6 +227,9 @@ const buttons: ThemePreset[] = [
 const board: ThemePreset[] = [
   { id: "gray", name: "Graphite", layer: "board", vars: { "--sq-light": "#e6e6e6", "--sq-dark": "#a3a3a3", "--sq-border": "#3d3d3d", "--coord": "#262626" } },
   { id: "paper", name: "Paper", layer: "board", vars: { "--sq-light": "#fafafa", "--sq-dark": "#cfcfcf", "--sq-border": "#111111", "--coord": "#4a4a4a" } },
+  { id: "charcoal", name: "Charcoal", layer: "board", vars: { "--sq-light": "#c4c4c4", "--sq-dark": "#6e6e6e", "--sq-border": "#1a1a1a", "--coord": "#111111" } },
+  { id: "ink", name: "Ink", layer: "board", vars: { "--sq-light": "#ffffff", "--sq-dark": "#8c8c8c", "--sq-border": "#000000", "--coord": "#111111", "--sq-line": "rgba(0,0,0,.25)" } },
+  { id: "slate", name: "Slate", layer: "board", vars: { "--sq-light": "#dcdee1", "--sq-dark": "#8a8f96", "--sq-border": "#2e3238", "--coord": "#1d2024" } },
   { id: "classic", name: "Wood tones", layer: "board", vars: { "--sq-light": "#eed9b6", "--sq-dark": "#b07c52", "--sq-border": "#5a3b22", "--coord": "#5a3b22" } },
   { id: "red-white", name: "Red & white", layer: "board", vars: { "--sq-light": "#f6f2ec", "--sq-dark": "#c8323c", "--sq-border": "#7d1820", "--coord": "#7d1820" } },
   { id: "marble", name: "Marble & gold", layer: "board", vars: { "--sq-light": "#f3f0ea", "--sq-dark": "#b9b2a6", "--sq-border": "#8a6d2b", "--coord": "#5c4a1d", "--sq-line": "rgba(138,109,43,.35)" } },
@@ -202,6 +244,20 @@ export const builtins: ThemePreset[] = [...bg, ...sky, ...buttons, ...board];
 
 export interface ThemeChoice { background: string; buttons: string; board: string }
 export const defaultChoice: ThemeChoice = { background: "mono", buttons: "mono", board: "gray" };
+
+/** The black-and-white family: the default look, with one combination drawn at random on first launch. */
+export const MONO = {
+  background: ["mono", "mono-dark", "ink", "newsprint", "carbon"],
+  buttons: ["mono", "minimal", "ink-block", "soft"],
+  board: ["gray", "paper", "charcoal", "ink", "slate"],
+  pieceSet: ["minimal", "line", "lowpoly", "concrete"],
+} as const;
+
+/** A random black-and-white combination (`rand` returns 0 <= x < 1). */
+export function randomMono(rand: () => number = Math.random): { theme: ThemeChoice; pieceSet: string } {
+  const pick = <T,>(a: readonly T[]) => a[Math.min(a.length - 1, Math.floor(rand() * a.length))];
+  return { theme: { background: pick(MONO.background), buttons: pick(MONO.buttons), board: pick(MONO.board) }, pieceSet: pick(MONO.pieceSet) };
+}
 
 /** Optional user overrides applied on top of the three layers. */
 export const CUSTOM_KEYS = ["--accent", "--sq-light", "--sq-dark"] as const;
