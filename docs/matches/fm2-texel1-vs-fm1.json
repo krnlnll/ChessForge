@@ -1,0 +1,34 @@
+{
+  "a": ".baselines/fm2-texel1.exe",
+  "b": ".baselines/fm1.exe",
+  "bElo": null,
+  "concurrency": 5,
+  "elo": 365.5255409534865,
+  "elo0": 0.0,
+  "elo1": 10.0,
+  "eloError": 154.74736473219752,
+  "endings": {
+    "A won: adjudicated win": 37,
+    "B won: adjudicated loss": 1,
+    "draw: adjudicated draw": 6,
+    "draw: insufficient material": 1,
+    "draw: threefold repetition": 1
+  },
+  "games": 46,
+  "llr": 4.014218128403867,
+  "penta": [
+    0,
+    0,
+    3,
+    4,
+    16
+  ],
+  "seconds": 276,
+  "tc": "10+0.1 s",
+  "verdict": "h1",
+  "wdl": {
+    "d": 8,
+    "l": 1,
+    "w": 37
+  }
+}
