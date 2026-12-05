@@ -1,4 +1,4 @@
-import { lazy, Suspense, type ComponentType, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, type ComponentType, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Activity, BrainCircuit, Camera, Cpu, Database, GraduationCap, Medal, Grid2x2, Minimize2, Moon, Network, PanelLeftClose, PanelLeftOpen, Palette, Puzzle, Settings, ShieldCheck, Sun, Swords, Trophy } from "lucide-react";
 import { api, errText, newSpec, scoreText, type AnalysisView, type CatalogView, type Decision, type GameView, type LanStatus, type RtLine, type Reason, type Veil, type LegalView, type LicenseStatus, type MoveClass, type Note, type PieceView, type Puzzle as PuzzleData, type Review, type Seat, type TimeControl, type TournamentState, type BoardsView, type BugView, type JobView } from "./api";
 import { ClockFace } from "./clock";
@@ -231,7 +231,6 @@ export default function App() {
   const toastId = useRef(1);
   const tourChecked = useRef(false);
   const prevCursor = useRef<{ hash: string; cursor: number } | null>(null);
-  const areaRef = useRef<HTMLDivElement>(null);
   setLang(prefs.lang);
 
   const toast = useCallback((text: string, kind: ToastMsg["kind"] = "info") => {
@@ -317,13 +316,19 @@ export default function App() {
   const art = useCallback((p: PieceView | undefined) => artFor(sets, prefs.pieceSet, p), [sets, prefs.pieceSet]);
 
   // Board size: fit the stage, keeping room for player strips and the eval bar.
-  useLayoutEffect(() => {
-    const el = areaRef.current;
+  // A callback ref: the board area is mounted again after full-screen views (Lab, 3D…),
+  // and an observer left on the old element reported 0 x 0, shrinking the board to its minimum.
+  const areaObs = useRef<ResizeObserver | null>(null);
+  const areaRef = useCallback((el: HTMLDivElement | null) => {
+    areaObs.current?.disconnect();
+    areaObs.current = null;
     if (!el) return;
-    const ro = new ResizeObserver(([e]) => setArea({ w: e.contentRect.width, h: e.contentRect.height }));
+    const ro = new ResizeObserver(([e]) => {
+      if (e.contentRect.width > 0 && e.contentRect.height > 0) setArea({ w: e.contentRect.width, h: e.contentRect.height });
+    });
     ro.observe(el);
-    return () => ro.disconnect();
-  }, [view === null]); // eslint-disable-line react-hooks/exhaustive-deps
+    areaObs.current = ro;
+  }, []);
 
   // Move sounds.
   useEffect(() => {
@@ -1371,6 +1376,9 @@ export default function App() {
         { id: "epic", label: t("vis.epic"), group: t("palette.view"), run: () => setPrefs({ epic: !prefs.epic }) },
         { id: "animated", label: t("vis.animated"), group: t("palette.view"), run: () => setPrefs({ animatedPieces: !prefs.animatedPieces }) },
         { id: "table", label: t("vis.table"), group: t("palette.view"), run: () => setPrefs({ tableMode: !prefs.tableMode }) },
+        { id: "zoomIn", label: t("palette.zoomIn", { n: Math.min(200, prefs.zoom + 10) }), group: t("palette.view"), run: () => setPrefs({ zoom: Math.min(200, prefs.zoom + 10) }) },
+        { id: "zoomOut", label: t("palette.zoomOut", { n: Math.max(75, prefs.zoom - 10) }), group: t("palette.view"), run: () => setPrefs({ zoom: Math.max(75, prefs.zoom - 10) }) },
+        { id: "zoomReset", label: t("palette.zoomReset"), group: t("palette.view"), run: () => setPrefs({ zoom: 100 }) },
         { id: "dark", label: t("palette.dark"), group: t("palette.view"), run: () => setPrefs({ theme: { ...prefs.theme, background: isDark(themes, prefs.theme) ? "mono" : "mono-dark" } }) },
         { id: "back", label: t("keys.back"), group: t("palette.game"), keys: keyFor(prefs.keys, "back"), run: () => { if (view.cursor > 0) void act(api.goto(view.cursor - 1)); } },
         { id: "forward", label: t("keys.forward"), group: t("palette.game"), keys: keyFor(prefs.keys, "forward"), run: () => { if (view.cursor < view.history.length) void act(api.goto(view.cursor + 1)); } },

@@ -2539,5 +2539,8 @@
   "lab.match.penta": "Pares 0 · ½ · 1 · 1½ · 2 puntos: {p} (margen por pares ± {err} Elo)",
   "lab.match.pentaHint": "Cuenta pentanomial: en cuántos pares de partidas (misma apertura, colores cambiados) el candidato sacó 0, ½, 1, 1½ o 2 puntos. Su margen trata cada par como un resultado, el margen honesto cuando las aperturas se repiten.",
   "lab.match.nodes": "Nodos por jugada (0 = usar el tiempo)",
-  "lab.match.nodesHint": "Con una cuenta de nodos cada jugada recibe la misma búsqueda haga lo que haga la máquina, así los resultados se repiten. El tiempo por jugada se ignora entonces (un motor externo recibe como mucho 60 s)."
+  "lab.match.nodesHint": "Con una cuenta de nodos cada jugada recibe la misma búsqueda haga lo que haga la máquina, así los resultados se repiten. El tiempo por jugada se ignora entonces (un motor externo recibe como mucho 60 s).",
+  "palette.zoomIn": "Acercar (zoom de la interfaz {n} %)",
+  "palette.zoomOut": "Alejar (zoom de la interfaz {n} %)",
+  "palette.zoomReset": "Zoom 100 % (tamaño normal)"
 }

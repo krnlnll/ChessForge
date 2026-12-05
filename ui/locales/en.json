@@ -2539,5 +2539,8 @@
   "lab.match.penta": "Pairs 0 · ½ · 1 · 1½ · 2 points: {p} (pair margin ± {err} Elo)",
   "lab.match.pentaHint": "Pentanomial count: how many pairs of games (same opening, colours swapped) the candidate scored 0, ½, 1, 1½ or 2 points in. Its margin treats each pair as one result, which is the honest margin when openings repeat.",
   "lab.match.nodes": "Nodes per move (0 = use the time)",
-  "lab.match.nodesHint": "With a node count every move gets the same amount of search whatever the machine is doing, so results repeat. The time per move is then ignored (an external engine still gets at most 60 s)."
+  "lab.match.nodesHint": "With a node count every move gets the same amount of search whatever the machine is doing, so results repeat. The time per move is then ignored (an external engine still gets at most 60 s).",
+  "palette.zoomIn": "Zoom in (interface zoom {n} %)",
+  "palette.zoomOut": "Zoom out (interface zoom {n} %)",
+  "palette.zoomReset": "Zoom 100 % (normal size)"
 }
