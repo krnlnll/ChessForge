@@ -13,6 +13,7 @@ move sounds) is original work made for ChessForge.
 | `flate2`, `miniz_oxide`, `zlib-rs` (deflate for `zip`) | crates.io | MIT OR Apache-2.0 / MIT OR Zlib OR Apache-2.0 / Zlib | compression inside .zip files |
 | ECO opening names | lichess-org/chess-openings (`a.tsv`–`e.tsv`, 3 865 lines, ~395 KB) — https://github.com/lichess-org/chess-openings | CC0-1.0 (public domain; text in `src-tauri/src/core/eco-COPYING.txt`) | bundled as `src-tauri/src/core/eco.tsv`, matched locally by position |
 | Default opening book (20 lines) | Same data set: 20 rows copied verbatim from `eco.tsv` (a test checks each row) | CC0-1.0 | bundled as `src-tauri/src/book.tsv`; editable per profile in the app |
+| Named opening book (500 lines) | Same data set: 500 rows copied verbatim from `eco.tsv`; the "by" column (creator / player credits such as Witty Alien for the Alien Gambit, Eric Rosen for the Stafford Gambit) is a ChessForge annotation, not part of the data set | CC0-1.0 (rows); annotations are ChessForge's own | bundled as `src-tauri/src/named_book.tsv`; copy it in the Engine Lab to edit |
 | `gifenc` | npm `gifenc` 1.0.3 | MIT | animated GIF export |
 | Tauri updater + process plugins | crates.io `tauri-plugin-updater`, `tauri-plugin-process` 2.x; npm `@tauri-apps/plugin-updater`, `@tauri-apps/plugin-process` | MIT OR Apache-2.0 | opt-in signed updates from krnlnll/ChessReleases Releases, restart after install |
 

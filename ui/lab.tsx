@@ -4,11 +4,19 @@
 // Switches change every internal engine and the analysis; the benchmark measures
 // what each one is worth on fixed positions. All local.
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Activity, BarChart3, Box, BrainCircuit, ChevronDown, ChevronRight, Cpu, FileText, Folder, Gauge, Network, Play, Rocket, Search, Waypoints, Wand2, X } from "lucide-react";
+import { Activity, BarChart3, BookOpen, Box, BrainCircuit, ChevronDown, ChevronRight, Cpu, FileText, Folder, Gauge, GitBranch, History, ListChecks, ListTodo, Microscope, Network, Play, Rocket, Search, SlidersHorizontal, Swords, Trophy, Waypoints, Wand2, X } from "lucide-react";
 import { api, type BenchRow, type EvalParams, type GameView, type LabView, type PerfRow, type SearchFeatures, type SearchStats, type TexelView, type TuneResult } from "./api";
 import { BrainCard } from "./brain";
 import { t } from "./i18n";
 import { SwitchWorth, ThoughtFlow } from "./labthought";
+import { useJobs, useProfiles } from "./labkit";
+import { LeagueView, MatchesView } from "./labmatch";
+import { TuneView } from "./labtune";
+import { TreeExplorer } from "./labtree";
+import { ProbeView } from "./labprobe";
+import { SuitesView } from "./labsuites";
+import { BooksView } from "./labbooks";
+import { HistoryView } from "./labhistory";
 
 // The 3D view pulls in three.js: loaded only when opened.
 const Thought3D = lazy(() => import("./lab3d").then((m) => ({ default: m.Thought3D })));
@@ -19,12 +27,13 @@ interface LabNode { id: string; folder: FolderId; kind: Kind; links: string[]; f
 
 export const NODES: LabNode[] = [
   { id: "root", folder: "search", kind: "core", links: ["negamax", "aspiration", "smartTime", "threads", "multi"] },
-  { id: "negamax", folder: "search", kind: "core", links: ["pvs", "lmr", "nullMove", "futility", "reverseFutility", "lmp", "iir", "checkExtension", "tt", "ordering", "quiescence"] },
+  { id: "negamax", folder: "search", kind: "core", links: ["pvs", "lmr", "nullMove", "futility", "reverseFutility", "lmp", "iir", "checkExtension", "singular", "probcut", "hangingPrune", "tt", "ordering", "quiescence"] },
   { id: "pvs", folder: "search", kind: "switch", links: [], feature: "pvs" },
   { id: "aspiration", folder: "search", kind: "switch", links: [], feature: "aspiration" },
   { id: "checkExtension", folder: "search", kind: "switch", links: [], feature: "checkExtension" },
   { id: "iir", folder: "search", kind: "switch", links: ["tt"], feature: "iir" },
   { id: "smartTime", folder: "search", kind: "switch", links: [], feature: "smartTime" },
+  { id: "singular", folder: "search", kind: "switch", links: ["tt"], feature: "singular" },
   { id: "multi", folder: "search", kind: "resource", links: ["evaluation"] },
   { id: "quiescence", folder: "search", kind: "core", links: ["losingCaptures", "evaluation"] },
   { id: "nullMove", folder: "pruning", kind: "switch", links: [], feature: "nullMove" },
@@ -33,10 +42,15 @@ export const NODES: LabNode[] = [
   { id: "losingCaptures", folder: "pruning", kind: "switch", links: [], feature: "losingCaptures" },
   { id: "reverseFutility", folder: "pruning", kind: "switch", links: ["evaluation"], feature: "reverseFutility" },
   { id: "lmp", folder: "pruning", kind: "switch", links: ["ordering"], feature: "lateMovePruning" },
-  { id: "ordering", folder: "ordering", kind: "core", links: ["tt", "historyMalus"] },
+  { id: "probcut", folder: "pruning", kind: "switch", links: ["quiescence"], feature: "probcut" },
+  { id: "hangingPrune", folder: "pruning", kind: "switch", links: ["evaluation"], feature: "hangingPrune" },
+  { id: "ordering", folder: "ordering", kind: "core", links: ["tt", "historyMalus", "countermove", "contHistory"] },
   { id: "historyMalus", folder: "ordering", kind: "switch", links: [], feature: "historyMalus" },
+  { id: "countermove", folder: "ordering", kind: "switch", links: [], feature: "countermove" },
+  { id: "contHistory", folder: "ordering", kind: "switch", links: [], feature: "contHistory" },
   { id: "tt", folder: "ordering", kind: "core", links: ["hash"] },
-  { id: "evaluation", folder: "eval", kind: "core", links: ["net"] },
+  { id: "evaluation", folder: "eval", kind: "core", links: ["net", "correction"] },
+  { id: "correction", folder: "eval", kind: "switch", links: [], feature: "correction" },
   { id: "net", folder: "eval", kind: "core", links: [] },
   { id: "threads", folder: "hardware", kind: "resource", links: ["tt"], feature: "threads" },
   { id: "hash", folder: "hardware", kind: "resource", links: [], feature: "hashMb" },
@@ -46,7 +60,11 @@ export const NODES: LabNode[] = [
 ];
 const FOLDERS: FolderId[] = ["search", "pruning", "ordering", "eval", "hardware", "monitors"];
 /** Whole-pane views (not notes): the graph, the thought flow, the 3D space, what each switch is worth. */
-const VIEWS = [["graph", Network], ["thought", Waypoints], ["space", Box], ["worth", BarChart3]] as const;
+const VIEWS = [
+  ["graph", Network], ["thought", Waypoints], ["space", Box], ["worth", BarChart3],
+  ["matches", Swords], ["league", Trophy], ["tune", SlidersHorizontal], ["tree", GitBranch],
+  ["probe", Microscope], ["suites", ListChecks], ["books", BookOpen], ["history", History],
+] as const;
 type ViewId = (typeof VIEWS)[number][0];
 const isView = (id: string): id is ViewId => VIEWS.some(([v]) => v === id);
 const byId = new Map(NODES.map((n) => [n.id, n]));
@@ -119,6 +137,10 @@ function metric(id: string, s: SearchStats, lab: LabView): string | null {
     case "reverseFutility": return t("lab.m.count", { n: num(s.reverseFutilityCuts) });
     case "lmp": return t("lab.m.count", { n: num(s.lateMovePrunes) });
     case "iir": return t("lab.m.count", { n: num(s.iirReductions) });
+    case "probcut": return t("lab.m.count", { n: num(s.probcutCuts) });
+    case "singular": return t("lab.m.count", { n: num(s.singularExtensions) });
+    case "hangingPrune": return t("lab.m.count", { n: num(s.hangingPrunes) });
+    case "countermove": return t("lab.m.cuts", { n: num(s.cutCounter), share: pct(s.cutCounter, s.betaCutoffs) });
     case "aspiration": return t("lab.m.asp", { n: num(s.aspirationFails) });
     case "ordering": return t("lab.m.order", { first: pct(s.firstMoveCutoffs, s.betaCutoffs) });
     case "quiescence": return t("lab.m.q", { share: pct(s.qnodes, L.nodes - s.helperNodes) });
@@ -133,9 +155,13 @@ function enabled(n: LabNode, f: SearchFeatures): boolean {
   return !!f[n.feature];
 }
 
-interface Props { view: GameView; onClose: () => void; onError: (e: unknown) => void }
+interface Props { view: GameView; art: (id: string) => string | null; onClose: () => void; onError: (e: unknown) => void }
 
-export function EngineLab({ view, onClose, onError }: Props) {
+const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+export function EngineLab({ view, art, onClose, onError }: Props) {
+  const [profiles] = useProfiles(onError);
+  const jobs = useJobs();
   const [lab, setLab] = useState<LabView | null>(null);
   const [open, setOpen] = useState<string[]>(["graph"]);
   const [active, setActive] = useState("graph");
@@ -188,6 +214,9 @@ export function EngineLab({ view, onClose, onError }: Props) {
   const matches = (n: LabNode) => !q || title(n.id).toLowerCase().includes(q) || t(`lab.n.${n.id}.body`).toLowerCase().includes(q);
   const near = hover ? new Set([hover, ...(byId.get(hover)?.links ?? []), ...backlinks(hover)]) : null;
   const live = lab.last.seq > 0;
+  // Standard positions only: the tree, the table and the evaluation probes read a FEN.
+  const fen = (view.boardId === "standard" && view.fen) || lab.last.fen || START;
+  const running = jobs.filter((j) => j.state === "running" || j.state === "queued");
 
   return (
     <div className="lab" role="region" aria-label={t("lab.title")}>
@@ -268,11 +297,27 @@ export function EngineLab({ view, onClose, onError }: Props) {
               <p className="hint small">{t("lab.graphHint")}</p>
             </div>
           ) : active === "thought" ? (
-            <ThoughtFlow last={lab.last} />
+            <ThoughtFlow last={lab.last} art={art} />
           ) : active === "space" ? (
             <Suspense fallback={<p className="hint">{t("common.loading")}</p>}><Thought3D last={lab.last} /></Suspense>
           ) : active === "worth" ? (
             <div className="lab-note wide"><h2>{t("lab.v.worth")}</h2><SwitchWorth features={f} onError={onError} /></div>
+          ) : active === "matches" ? (
+            <MatchesView lab={lab} onError={onError} />
+          ) : active === "league" ? (
+            <LeagueView lab={lab} onError={onError} />
+          ) : active === "tune" ? (
+            <TuneView lab={lab} onSave={save} onError={onError} />
+          ) : active === "tree" ? (
+            <TreeExplorer lab={lab} fen={fen} profiles={profiles} art={art} onError={onError} />
+          ) : active === "probe" ? (
+            <ProbeView lab={lab} fen={fen} profiles={profiles} onError={onError} />
+          ) : active === "suites" ? (
+            <SuitesView lab={lab} profiles={profiles} art={art} onError={onError} />
+          ) : active === "books" ? (
+            <BooksView lab={lab} onError={onError} />
+          ) : active === "history" ? (
+            <HistoryView onError={onError} />
           ) : (
             <Note id={active} lab={lab} view={view} onSave={save} onOpen={openNote} onApply={(nf) => save(nf)} onError={onError} />
           )}
@@ -298,6 +343,17 @@ export function EngineLab({ view, onClose, onError }: Props) {
             <Spark values={series} label={t("lab.s.npsTrend")} />
           </>
         ) : <p className="hint small">{t("lab.noSearch")}</p>}
+        <p className="eyebrow"><ListTodo size={13} /> {t("lab.job.queue")}</p>
+        {running.length ? (
+          <ul className="lab-queue">
+            {running.map((j) => (
+              <li key={j.id}>
+                <span className="small">{t(`lab.job.k.${j.kind}`)} · {t(`lab.job.${j.state}`)}</span>
+                <div className="lab-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(j.progress * 100)} aria-label={j.title}><span style={{ width: `${Math.max(2, j.progress * 100)}%` }} /></div>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="hint small">{t("lab.job.none")}</p>}
         <p className="eyebrow"><Cpu size={13} /> {t("lab.machine")}</p>
         <p className="small">{t("lab.machineLine", { cores: lab.cores, threads: f.threads, mb: f.hashMb })}</p>
         {perf && perf.rows.length > 0 && (

@@ -1567,14 +1567,18 @@ fn why_of(input: &SearchInput, d: &Decision) -> Vec<crate::engines::explain::Rea
     crate::engines::explain::explain(r, &input.pos, mv, reply.as_deref())
 }
 
-/// A move from the default opening book (named main lines), one line at random.
+/// A move from the active book plan (by default the editable main lines; the
+/// Engine Lab can switch it to the Named lines or a book of your own).
 fn default_book_pick(inner: &Inner, input: &SearchInput) -> Option<Decision> {
-    let lines = crate::book::load(&lock(&inner.db));
-    let cont = crate::book::continuations(&lines, &input.rules, &input.pos);
-    if cont.is_empty() {
-        return None;
-    }
-    let (uci, i) = cont[Rng::from_time().below(cont.len())].clone();
+    let (plan, lines) = {
+        let db = lock(&inner.db);
+        let plan = crate::books::active(&db);
+        let lines = crate::books::lines(&db, &plan.book).unwrap_or_else(|| crate::book::load(&db));
+        (plan, lines)
+    };
+    let ply = input.history.len().saturating_sub(1);
+    let (uci, line) = crate::books::pick(&lines, &plan, &input.rules, &input.pos, ply, &mut Rng::from_time())?;
+    let credit = line.by.as_ref().map(|b| format!(" ({})", b)).unwrap_or_default();
     Some(Decision {
         uci: uci.clone(),
         score: 0,
@@ -1587,7 +1591,7 @@ fn default_book_pick(inner: &Inner, input: &SearchInput) -> Option<Decision> {
         millis: 0,
         resign: false,
         engine: "Opening book".into(),
-        note: format!("Book: {} {}", lines[i].eco, lines[i].name),
+        note: format!("Book: {} {}{}", line.eco, line.name, credit),
         stats: None,
     })
 }

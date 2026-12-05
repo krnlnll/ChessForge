@@ -200,7 +200,7 @@ export function VisualSettings({ prefs, setPrefs }: { prefs: Prefs; setPrefs: (p
   return (
     <>
       <Toggle label={t("vis.animated")} checked={prefs.animatedPieces} onChange={on("animatedPieces", "animated")} hint={t("vis.animatedHint")} />
-      <Toggle label={t("vis.particles")} checked={prefs.particles} onChange={on("particles", "particles")} hint={t("vis.particlesHint")} />
+      <Toggle label={t("vis.epic")} checked={prefs.epic} onChange={on("epic", "epic")} hint={t("vis.epicHint")} />
       <Toggle label={t("vis.focus")} checked={prefs.focus} onChange={on("focus", "focus")} hint={t("vis.focusHint")} />
       <Toggle label={t("vis.table")} checked={prefs.tableMode} onChange={on("tableMode", "table")} hint={t("vis.tableHint")} />
       <Slider label={t("vis.zoom")} min={75} max={200} step={5} value={prefs.zoom} onChange={(v) => { setPrefs({ zoom: v }); if (v !== 100) used("zoom"); }} format={(v) => `${v} %`} />
@@ -216,7 +216,7 @@ export function VisualSettings({ prefs, setPrefs }: { prefs: Prefs; setPrefs: (p
       </label>
       <Toggle label={t("vis.music")} checked={prefs.cinemaMusic} onChange={(v) => setPrefs({ cinemaMusic: v })} hint={t("vis.musicHint")} />
       <p className="hint">{t("vis.envHint")}</p>
-      <button className="btn small" onClick={() => { setPrefs({ theme: { background: "eink", buttons: "eink", board: "eink" }, animMs: 0, particles: false, animatedPieces: false }); used("eink"); }}>{t("vis.eink")}</button>
+      <button className="btn small" onClick={() => { setPrefs({ theme: { background: "eink", buttons: "eink", board: "eink" }, animMs: 0, epic: false, animatedPieces: false }); used("eink"); }}>{t("vis.eink")}</button>
       <p className="hint">{t("vis.einkHint")}</p>
       <p className="eyebrow">{t("keys.title")}</p>
       <ShortcutsEditor keys={prefs.keys} setKeys={(k) => setPrefs({ keys: k })} />

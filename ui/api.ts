@@ -240,7 +240,10 @@ export interface BoardDescJson {
 export interface Reach { dx: number; dy: number; moves: boolean; captures: boolean }
 
 export interface Opening { eco: string; name: string }
-export interface BookLine { eco: string; name: string; moves: string }
+export interface BookLine { eco: string; name: string; moves: string; by?: string; role?: "creator" | "played" | "named" }
+export interface BookInfo { id: string; name: string; lines: number; builtin: boolean; editable: boolean; credited: number }
+export type BookPick = "any" | "gambits" | "credited" | "creators" | "line";
+export interface BookPlan { book: string; pick: BookPick; line: string | null; maxPlies: number }
 export interface OpeningInfo { current: Opening | null; moves: { uci: string; san: string; opening: Opening | null; book: Opening | null; games: number; wins: number; draws: number; losses: number }[] }
 export interface PgnSummary { index: number; white: string; black: string; event: string; date: string; result: string; plies: number; error: string | null }
 export interface GameRow { id: number; ts: number; boardId: string; result: string; seats: string; plies: number; eco: string; opening: string }
@@ -299,17 +302,41 @@ export interface GodState { paused: boolean; locked: boolean; forced: Record<str
 /** Engine Lab: switches of the internal engine's search. */
 export interface SearchFeatures {
   pvs: boolean; aspiration: boolean; lmr: boolean; nullMove: boolean; futility: boolean; losingCaptures: boolean;
-  checkExtension: boolean; smartTime: boolean; reverseFutility: boolean; lateMovePruning: boolean; iir: boolean; historyMalus: boolean; threads: number; hashMb: number; multi: "paranoid" | "brs";
+  checkExtension: boolean; smartTime: boolean; reverseFutility: boolean; lateMovePruning: boolean; iir: boolean; historyMalus: boolean;
+  countermove: boolean; contHistory: boolean; correction: boolean; singular: boolean; probcut: boolean; hangingPrune: boolean;
+  margins: SearchMargins; threads: number; hashMb: number; multi: "paranoid" | "brs";
 }
+export interface SearchMargins { rfp: number; futility: number; aspiration: number; lmpBase: number; lmrLate: number; nullBase: number; probcut: number; singular: number }
+export interface MarginSpec { key: keyof SearchMargins; min: number; max: number; step: number; default: number }
 export interface SearchStats {
   ttProbes: number; ttHits: number; ttCutoffs: number; betaCutoffs: number; firstMoveCutoffs: number;
   nullTries: number; nullCutoffs: number; lmrReductions: number; lmrResearches: number; pvsResearches: number;
   futilityPrunes: number; losingCapturePrunes: number; reverseFutilityCuts: number; lateMovePrunes: number; iirReductions: number; aspirationFails: number; qnodes: number; helperNodes: number;
+  probcutCuts: number; singularExtensions: number; hangingPrunes: number;
+  cutTt: number; cutCapture: number; cutKiller: number; cutCounter: number; cutQuiet: number; cutSecond: number; cutThirdToFifth: number; cutLate: number;
+  ttStores: number; ttReplaced: number;
 }
 export interface LastSearch { engine: string; board: string; depth: number; nodes: number; millis: number; stats: SearchStats; ttFillPermille: number; thoughts: Thought[]; pv: string[]; fen: string; seq: number }
-export interface Thought { depth: number; nodes: number; millis: number; top: [string, number][]; aspirationFail: boolean }
-export interface LabView { features: SearchFeatures; defaults: SearchFeatures; classic: SearchFeatures; cores: number; last: LastSearch }
-export interface BenchRow { features: SearchFeatures; nodes: number; millis: number; nps: number; depths: number[]; moves: string[]; stats: SearchStats }
+export interface Thought { depth: number; nodes: number; millis: number; top: [string, number][]; aspirationFail: boolean; pv: [string, string][] }
+export interface LabView { features: SearchFeatures; marginSpecs: MarginSpec[]; defaults: SearchFeatures; classic: SearchFeatures; cores: number; last: LastSearch }
+export interface BenchRow { features: SearchFeatures; nodes: number; millis: number; nps: number; depths: number[]; moves: string[]; stats: SearchStats; cutCells: number[]; profile: [number, number, number, number] | null }
+/** Engine Lab part two: matches, jobs, probes, suites, saved configurations. */
+export interface Contender { name: string; features: SearchFeatures; book?: BookPlan | null; anchor?: string | null; anchorElo?: number | null }
+export interface MatchSettings { ms: number; openings: BookPlan; maxGames: number; workers: number; elo0: number; elo1: number; seed: number }
+export type JobState = "queued" | "running" | "done" | "failed" | "cancelled";
+export interface JobView { id: number; kind: string; title: string; state: JobState; progress: number; queued: number; finished: number | null; result: unknown; error: string | null; runId: number | null }
+export interface Wdl { w: number; d: number; l: number }
+export interface SprtResult { a: string; b: string; wdl: Wdl; elo: number; eloError: number; llr: number; lower: number; upper: number; elo0: number; elo1: number; verdict: "running" | "h0" | "h1" | "inconclusive"; curve: [number, number, number][]; ms: number; openingBook: string; maxGames: number; anchor: boolean; anchorElo: number | null }
+export interface LeagueResult { players: { name: string; games: number; points: number; elo: number; eloError: number }[]; score: number[][]; games: number[][]; ms: number; done: boolean }
+export interface SpsaResult { keys: (keyof SearchMargins)[]; start: number[]; values: number[]; trail: number[][]; iteration: number; iterations: number; margins: SearchMargins }
+export interface TreeNodeView { parent: number; san: string; uci: string; depth: number; alpha: number; beta: number; score: number; cause: string; reduced: number; extended: number; research: boolean; singular: boolean; order: number; children: number }
+export interface TreeView { fen: string; depth: number; nodes: TreeNodeView[]; dropped: number; totalNodes: number; best: string; score: number }
+export interface TtCensus { slots: number; used: number; byDepth: number[]; exact: number; lower: number; upper: number; mb: number }
+export interface TtView { census: TtCensus; stores: number; replaced: number; millis: number; nodes: number; depth: number; recommendMb: number; moveMs: number }
+export interface EvalSplit { fen: string; total: number; terms: { key: string; white: number }[] }
+export interface RunView { id: number; ts: number; kind: string; title: string; data: unknown }
+export interface Suite { id: string; name: string; epd: string }
+export interface LabProfile { id: string; name: string; description: string; features: SearchFeatures; book: BookPlan | null; source: string }
 export interface TuneResult { best: SearchFeatures; tried: BenchRow[] }
 
 export const api = {
@@ -428,6 +455,41 @@ export const api = {
   labGet: () => invoke<LabView>("lab_get"),
   labSet: (features: SearchFeatures) => invoke<LabView>("lab_set", { features }),
   labBench: (configs: SearchFeatures[], depth: number) => invoke<BenchRow[]>("lab_bench", { configs, depth }),
+  labJobs: () => invoke<JobView[]>("lab_jobs"),
+  labJobCancel: (id: number) => invoke<boolean>("lab_job_cancel", { id }),
+  labJobsClear: () => invoke<void>("lab_jobs_clear"),
+  labSprt: (a: Contender, b: Contender, settings: MatchSettings) => invoke<number>("lab_sprt", { a, b, settings }),
+  labLeague: (players: Contender[], settings: MatchSettings, pairsEach: number) => invoke<number>("lab_league", { players, settings, pairsEach }),
+  labSpsa: (base: SearchFeatures, settings: MatchSettings, spsa: { keys: string[]; iterations: number }) => invoke<number>("lab_spsa", { base, settings, spsa }),
+  labEpdRun: (suite: string | null, epd: string | null, features: SearchFeatures, times: number[]) => invoke<number>("lab_epd_run", { suite, epd, features, times }),
+  labEpdCheck: (epd: string) => invoke<{ positions: number; problems: string[] }>("lab_epd_check", { epd }),
+  labDisagree: (a: SearchFeatures, b: SearchFeatures, depth: number, games: number, limit: number) => invoke<number>("lab_disagree", { a, b, depth, games, limit }),
+  labBlunders: (features: SearchFeatures, games: number, dropCp: number, recheckMs: number) => invoke<number>("lab_blunders", { features, games, dropCp, recheckMs }),
+  labTree: (fen: string, depth: number, features: SearchFeatures) => invoke<TreeView>("lab_tree", { fen, depth, features }),
+  labTt: (fen: string, features: SearchFeatures, moveMs: number) => invoke<TtView>("lab_tt", { fen, features, moveMs }),
+  labProfileRun: (features: SearchFeatures, depth: number) => invoke<BenchRow>("lab_profile_run", { features, depth }),
+  labEvalSplit: (fens: string[]) => invoke<EvalSplit[]>("lab_eval_split", { fens }),
+  labHistory: (limit: number) => invoke<RunView[]>("lab_history", { limit }),
+  labHistoryAdd: (kind: string, title: string, data: unknown) => invoke<number>("lab_history_add", { kind, title, data }),
+  labHistoryDelete: (id: number) => invoke<void>("lab_history_delete", { id }),
+  labSaveText: (path: string, text: string) => invoke<void>("lab_save_text", { path, text }),
+  labSuites: () => invoke<Suite[]>("lab_suites"),
+  labSuiteSave: (suite: Suite) => invoke<Suite>("lab_suite_save", { suite }),
+  labSuiteDelete: (id: string) => invoke<void>("lab_suite_delete", { id }),
+  labSuiteFromFound: (name: string, found: unknown[]) => invoke<Suite>("lab_suite_from_found", { name, found }),
+  booksList: () => invoke<BookInfo[]>("books_list"),
+  booksLines: (id: string) => invoke<BookLine[]>("books_lines", { id }),
+  booksCreate: (name: string, copyOf: string | null) => invoke<BookInfo>("books_create", { name, copyOf }),
+  booksRename: (id: string, name: string) => invoke<void>("books_rename", { id, name }),
+  booksDelete: (id: string) => invoke<void>("books_delete", { id }),
+  booksPutLines: (id: string, lines: BookLine[]) => invoke<number>("books_put_lines", { id, lines }),
+  booksImportPgn: (id: string, pgn: string, maxPlies: number) => invoke<{ added: number; skipped: number; total: number }>("books_import_pgn", { id, pgn, maxPlies }),
+  booksActive: () => invoke<BookPlan>("books_active"),
+  booksSetActive: (plan: BookPlan) => invoke<BookPlan>("books_set_active", { plan }),
+  labProfiles: () => invoke<LabProfile[]>("lab_profiles"),
+  labProfileSave: (profile: LabProfile) => invoke<LabProfile>("lab_profile_save", { profile }),
+  labProfileDelete: (id: string) => invoke<void>("lab_profile_delete", { id }),
+  labProfileMod: (id: string) => invoke<string>("lab_profile_mod", { id }),
   labAutotune: () => invoke<TuneResult>("lab_autotune"),
   labTexel: () => invoke<TexelView>("lab_texel"),
   labTexelApply: (params: EvalParams | null) => invoke<void>("lab_texel_apply", { params }),

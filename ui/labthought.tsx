@@ -2,7 +2,9 @@
 // depth to depth, in words and as a chart), the same search as a 3D space you
 // can turn, and a "what each switch is worth" measurement. All drawn from the
 // last search the core recorded; nothing leaves the computer.
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Pause, Play } from "lucide-react";
+import { FenBoard } from "./labkit";
 import { api, scoreText, type BenchRow, type LastSearch, type SearchFeatures, type Thought } from "./api";
 import { t } from "./i18n";
 
@@ -29,7 +31,43 @@ function sentence(s: Step, first: boolean): string {
   return t("lab.th.confirm", { m: s.best, s: sc(s.score) });
 }
 
-export function ThoughtFlow({ last }: { last: LastSearch }) {
+/**
+ * The thought replayed on the board: depth by depth, the line the engine believed
+ * in at that depth, drawn as numbered arrows from the searched position.
+ */
+function ThoughtBoard({ last, art }: { last: LastSearch; art: (id: string) => string | null }) {
+  const th = last.thoughts;
+  const [k, setK] = useState(th.length - 1);
+  const [playing, setPlaying] = useState(false);
+  useEffect(() => { setK(th.length - 1); setPlaying(false); }, [last.seq, th.length]);
+  useEffect(() => {
+    if (!playing) return;
+    const id = window.setInterval(() => setK((x) => {
+      if (x + 1 >= th.length) { setPlaying(false); return x; }
+      return x + 1;
+    }), 900);
+    return () => window.clearInterval(id);
+  }, [playing, th.length]);
+  const cur = th[Math.min(k, th.length - 1)];
+  if (!cur || !last.fen) return null;
+  const arrows = cur.pv.slice(0, 6).filter(([, u]) => u.length >= 4).map(([, u], i) => ({ from: u.slice(0, 2), to: u.slice(2, 4), tone: (i === 0 ? "main" : i % 2 ? "dim" : "alt") as "main" | "alt" | "dim", n: i + 1 }));
+  return (
+    <figure className="lab-thought-board">
+      <FenBoard fen={last.fen} arrows={arrows} art={art} size={260} label={t("lab.th.boardAria", { d: cur.depth, line: cur.pv.map(([s]) => s).join(" ") })} />
+      <figcaption>
+        <div className="row">
+          <button className="btn icon small" aria-label={playing ? t("lab.th.pause") : t("lab.th.play")} title={playing ? t("lab.th.pause") : t("lab.th.play")} onClick={() => { if (!playing && k >= th.length - 1) setK(0); setPlaying(!playing); }}>{playing ? <Pause size={14} /> : <Play size={14} />}</button>
+          <input type="range" min={0} max={th.length - 1} value={k} onChange={(e) => { setPlaying(false); setK(Number(e.target.value)); }} aria-label={t("lab.th.depthPick")} className="grow" />
+          <span className="mono small">{t("lab.th.depth", { d: cur.depth })}</span>
+        </div>
+        <p className="mono small">{cur.pv.map(([s], i) => `${i + 1}.${s}`).join(" ") || "—"}</p>
+        <p className="hint small">{t("lab.th.boardHint")}</p>
+      </figcaption>
+    </figure>
+  );
+}
+
+export function ThoughtFlow({ last, art }: { last: LastSearch; art?: (id: string) => string | null }) {
   const st = useMemo(() => steps(last.thoughts), [last.thoughts]);
   if (!st.length) return <p className="hint">{t("lab.th.none")}</p>;
   const changes = st.filter((s) => s.changed).length;
@@ -58,6 +96,7 @@ export function ThoughtFlow({ last }: { last: LastSearch }) {
           <p className="hint small">{t("lab.th.mindHint", { d: final.th.depth })}</p>
         </div>
       </div>
+      {art && <ThoughtBoard last={last} art={art} />}
       <figure className="lab-chart">
         <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={t("lab.th.chartAria", { n: st.length })}>
           {lo < 0 && hi > 0 && <line x1={20} x2={W - 20} y1={y(0)} y2={y(0)} className="lab-zero" />}
@@ -93,7 +132,8 @@ export function ThoughtFlow({ last }: { last: LastSearch }) {
 }
 
 /** The switches the "worth" measurement turns off one at a time. */
-export const SWITCHES: (keyof SearchFeatures)[] = ["pvs", "aspiration", "lmr", "nullMove", "futility", "reverseFutility", "lateMovePruning", "iir", "historyMalus", "losingCaptures", "checkExtension"];
+export const SWITCHES: (keyof SearchFeatures)[] = ["pvs", "aspiration", "lmr", "nullMove", "futility", "reverseFutility", "lateMovePruning", "iir", "historyMalus", "losingCaptures", "checkExtension",
+  "countermove", "contHistory", "correction", "singular", "probcut", "hangingPrune"];
 
 export interface Worth { key: keyof SearchFeatures; millis: number; nodes: number; sameMoves: number }
 

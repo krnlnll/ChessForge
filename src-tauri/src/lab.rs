@@ -34,6 +34,8 @@ pub fn load(inner: &Inner) {
 #[serde(rename_all = "camelCase")]
 pub struct LabView {
     pub features: SearchFeatures,
+    /// The tunable margins with their ranges.
+    pub margin_specs: Vec<tune::MarginSpec>,
     pub defaults: SearchFeatures,
     pub classic: SearchFeatures,
     pub cores: usize,
@@ -43,6 +45,7 @@ pub struct LabView {
 fn view() -> LabView {
     LabView {
         features: tune::current(),
+        margin_specs: tune::MARGIN_SPECS.to_vec(),
         defaults: SearchFeatures::default(),
         classic: SearchFeatures::classic(),
         cores: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
@@ -75,16 +78,34 @@ pub struct BenchRow {
     /// Best move per position (the Lab shows when a switch changes the answer).
     pub moves: Vec<String>,
     pub stats: SearchStats,
+    /// Beta cutoffs per target square, summed over the positions (8x8).
+    pub cut_cells: Vec<u32>,
+    /// Nanoseconds in move generation, evaluation, the table and quiescence (profiled runs).
+    pub profile: Option<[u64; 4]>,
 }
 
 /// Search every suite position to `depth` (capped by `ms_each`) with `f`.
 pub fn bench_one(f: SearchFeatures, depth: u32, ms_each: u64) -> BenchRow {
+    bench_with(f, depth, ms_each, false)
+}
+
+/// The benchmark, optionally measuring where the time goes (which slows it a little).
+pub fn bench_with(f: SearchFeatures, depth: u32, ms_each: u64, profile: bool) -> BenchRow {
     let rules = Arc::new(crate::core::standard_rules());
-    let mut row = BenchRow { features: f.sanitized(), nodes: 0, millis: 0, nps: 0, depths: vec![], moves: vec![], stats: SearchStats::default() };
+    let mut row = BenchRow { features: f.sanitized(), nodes: 0, millis: 0, nps: 0, depths: vec![], moves: vec![], stats: SearchStats::default(), cut_cells: vec![0; 64], profile: profile.then_some([0; 4]) };
     for fen in SUITE {
         let pos = from_fen(&rules, fen).expect("suite FEN");
         let mut e = InternalEngine::with_features(rules.clone(), f);
+        e.set_profile(profile);
         let res = e.search(&pos, &[pos.hash], Limits { max_depth: depth, max_nodes: u64::MAX, move_time_ms: ms_each }, false, None);
+        for (c, n) in row.cut_cells.iter_mut().zip(&res.cut_cells) {
+            *c += n;
+        }
+        if let (Some(total), Some(p)) = (row.profile.as_mut(), res.profile) {
+            for (t, x) in total.iter_mut().zip(p) {
+                *t += x;
+            }
+        }
         row.nodes += res.nodes;
         row.millis += res.millis;
         row.depths.push(res.depth);
@@ -226,8 +247,14 @@ mod tests {
     #[test]
     #[ignore]
     fn bench_report() {
-        let wave7 = SearchFeatures { reverse_futility: false, late_move_pruning: false, iir: false, history_malus: false, ..SearchFeatures::default() };
-        let rows = [("Lab (default)", bench_one(SearchFeatures::default(), 8, 15_000)), ("Without the Wave 8 prunings", bench_one(wave7, 8, 15_000)), ("Classic", bench_one(SearchFeatures::classic(), 8, 15_000))];
+        let wave8 = SearchFeatures { countermove: false, cont_history: false, correction: false, singular: false, probcut: false, hanging_prune: false, ..SearchFeatures::default() };
+        let wave7 = SearchFeatures { reverse_futility: false, late_move_pruning: false, iir: false, history_malus: false, ..wave8 };
+        let rows = [
+            ("Lab (default)", bench_one(SearchFeatures::default(), 8, 15_000)),
+            ("Without the Wave 9 switches", bench_one(wave8, 8, 15_000)),
+            ("Without the Wave 8 and 9 switches", bench_one(wave7, 8, 15_000)),
+            ("Classic", bench_one(SearchFeatures::classic(), 8, 15_000)),
+        ];
         let mut out = String::from("| Search | Nodes | ms | Nodes/s | Depth per position |
 |---|---:|---:|---:|---|
 ");

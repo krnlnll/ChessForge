@@ -35,13 +35,19 @@ interface Props {
   onDropDone?: () => void;
   /** Right-click drawing: an arrow (drag) or a circle (same square); colour from modifier keys. */
   onAnnotate?: (from: number, to: number, color: "G" | "R" | "B" | "Y") => void;
-  /** A short burst of sparks where a piece is captured. */
-  particles?: boolean;
+  /** Epic mode: fire where a piece is captured, a cinematic beat on check and mate. */
+  epic?: boolean;
 }
+
+/** Flames of an epic capture: x offset, height scale, delay (s). */
+const FLAMES: [number, number, number][] = [[-24, 0.75, 0.02], [-12, 1.05, 0.06], [0, 1.35, 0], [12, 1.1, 0.08], [24, 0.8, 0.04], [-6, 0.7, 0.14], [7, 0.8, 0.12]];
+/** Embers: direction (radians) and distance. */
+const EMBERS = Array.from({ length: 16 }, (_, i) => [(-Math.PI / 2) + Math.sin(i * 2.4) * 1.3, 60 + ((i * 37) % 70)] as [number, number]);
+interface Fx { cursor: number; capture: number | null; check: number | null; mate: boolean }
 
 interface Drag { cell: number; pointerId: number; x0: number; y0: number; moved: boolean; wasSelected: boolean; el: SVGGElement | null }
 
-export function Board({ view, pieces, art, rot, interactive, onMove, marks, coords, showLegal, legal, dropKind, onDropDone, onAnnotate, particles = false }: Props) {
+export function Board({ view, pieces, art, rot, interactive, onMove, marks, coords, showLegal, legal, dropKind, onDropDone, onAnnotate, epic = false }: Props) {
   const annoFrom = useRef<number | null>(null);
   const [sel, setSel] = useState<number | null>(null);
   const [promo, setPromo] = useState<LegalView[] | null>(null);
@@ -51,7 +57,7 @@ export function Board({ view, pieces, art, rot, interactive, onMove, marks, coor
   const [focused, setFocused] = useState(false);
   const [said, setSaid] = useState("");
   const svgRef = useRef<SVGSVGElement>(null);
-  const burstAt = useRef<{ cursor: number; cell: number } | null>(null);
+  const fx = useRef<Fx | null>(null);
   const drag = useRef<Drag | null>(null);
   const displaced = useRef<{ el: SVGGElement; home: string } | null>(null);
   const prev = useRef<{ view: GameView | null; keys: Map<number, number> }>({ view: null, keys: new Map() });
@@ -326,11 +332,30 @@ export function Board({ view, pieces, art, rot, interactive, onMove, marks, coor
   const hexShade = (c: number) => ["sq light", "sq dark", "sq mid"][(((c % w) - Math.floor(c / w)) % 3 + 3) % 3];
   const before = prev.current.view;
   const count = (v: GameView) => v.cells.reduce((n, c) => n + (c ? 1 : 0), 0);
-  // Kept per move, so hover re-renders do not cut the burst short.
-  if (particles && before && before !== view && view.last && view.cursor === before.cursor + 1 && view.last.to < view.cells.length && count(view) < count(before)) {
-    burstAt.current = { cursor: view.cursor, cell: view.last.to };
+  // Kept per move, so hover re-renders do not cut the effect short.
+  if (epic && before && before !== view && view.last && view.cursor === before.cursor + 1) {
+    const capture = view.last.to < view.cells.length && count(view) < count(before) ? view.last.to : null;
+    const mate = view.outcome.type === "win" && view.outcome.reason === "checkmate";
+    const check = view.check.length ? view.check[0] : null;
+    fx.current = capture !== null || check !== null || mate ? { cursor: view.cursor, capture, check, mate } : null;
   }
-  const burst = particles && burstAt.current?.cursor === view.cursor ? burstAt.current.cell : null;
+  const shown = epic && fx.current?.cursor === view.cursor ? fx.current : null;
+  // The camera part (a shake on capture, a push in on the king) moves the whole board.
+  useEffect(() => {
+    const el = svgRef.current, f = fx.current;
+    if (!epic || !el || !f || f.cursor !== view.cursor || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const anims: Animation[] = [];
+    if (f.check !== null || f.mate) {
+      const [x, y] = f.check !== null ? centre(f.check) : [(sw * S) / 2, (sh * S) / 2];
+      el.style.transformOrigin = `${((x + 10) / (sw * S + 20)) * 100}% ${((y + 10) / (sh * S + 20)) * 100}%`;
+      const z = `scale(${f.mate ? 1.2 : 1.1})`;
+      anims.push(el.animate([{ transform: "scale(1)" }, { transform: z, offset: 0.3 }, { transform: z, offset: 0.75 }, { transform: "scale(1)" }], { duration: f.mate ? 2600 : 1500, easing: "cubic-bezier(.3,.7,.2,1)" }));
+    }
+    if (f.capture !== null) {
+      anims.push(el.animate([{ transform: "translate(0,0)" }, { transform: "translate(-7px,3px)" }, { transform: "translate(6px,-4px)" }, { transform: "translate(-4px,2px)" }, { transform: "translate(2px,-1px)" }, { transform: "translate(0,0)" }], { duration: 380, easing: "ease-out", composite: "add" }));
+    }
+    return () => anims.forEach((a) => a.cancel());
+  }, [shown?.cursor, epic]); // eslint-disable-line react-hooks/exhaustive-deps
   // The squares only change with the board's shape or orientation: build them once
   // per shape, not on every hover, drag or move.
   const squares = useMemo(
@@ -378,6 +403,14 @@ export function Board({ view, pieces, art, rot, interactive, onMove, marks, coor
         <marker id="ah-dot" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="2.8" markerHeight="2.8" orient="auto">
           <circle cx="5" cy="5" r="4" fill="context-stroke" />
         </marker>
+        {epic && (
+          <linearGradient id="epic-flame" x1="0" y1="1" x2="0" y2="0">
+            <stop offset="0" stopColor="#d50000" />
+            <stop offset=".35" stopColor="#ff6d00" />
+            <stop offset=".7" stopColor="#ffc400" />
+            <stop offset="1" stopColor="#fff59d" stopOpacity="0" />
+          </linearGradient>
+        )}
       </defs>
       <rect x={-10} y={-10} width={sw * S + 20} height={sh * S + 20} rx={12} className="board-frame" />
       {squares}
@@ -498,16 +531,35 @@ export function Board({ view, pieces, art, rot, interactive, onMove, marks, coor
         })}
       </g>
 
-      {burst !== null && (() => {
-        // A one-off burst (CSS animation, about half a second), re-mounted per move.
-        const [x, y] = centre(burst);
-        const color = view.teams[view.cells[burst]?.team === 0 ? 1 : 0]?.color ?? "#ffd166";
+      {shown && (() => {
+        // Re-mounted per move; CSS runs each part once (about 1 to 2.6 s) and leaves it invisible.
+        const W = sw * S, H = sh * S;
+        const fire = (cell: number, big: boolean) => {
+          const [x, y] = centre(cell);
+          return (
+            <g transform={`translate(${x} ${y + S * 0.3}) scale(${big ? 1.5 : 1})`} className="epic-fire">
+              <circle r={S * 0.4} className="epic-wave" />
+              {FLAMES.map(([dx, k, d], i) => (
+                <g key={i} transform={`translate(${dx} 0) scale(${k})`}>
+                  <path d="M0,0 C-15,-12 -12,-34 0,-58 C12,-34 15,-12 0,0 Z" className="epic-flame" style={{ animationDelay: `${d}s` }} />
+                </g>
+              ))}
+              {EMBERS.map(([a, r], i) => <circle key={`e${i}`} r={i % 3 ? 2.5 : 4} className="epic-ember" style={{ animationDelay: `${(i % 5) * 0.05}s`, ["--dx" as string]: `${Math.cos(a) * r}px`, ["--dy" as string]: `${Math.sin(a) * r - 30}px` }} />)}
+            </g>
+          );
+        };
         return (
-          <g key={`burst${view.cursor}`} className="burst" aria-hidden transform={`translate(${x} ${y})`}>
-            {Array.from({ length: 14 }, (_, i) => {
-              const a = (i / 14) * Math.PI * 2, d = 38 + (i % 3) * 14;
-              return <circle key={i} r={i % 2 ? 5 : 7} style={{ fill: i % 3 ? color : "var(--accent)", ["--dx" as string]: `${Math.cos(a) * d}px`, ["--dy" as string]: `${Math.sin(a) * d}px` }} />;
-            })}
+          <g key={`fx${shown.cursor}`} className="epic-fx" aria-hidden>
+            {shown.capture !== null && fire(shown.capture, false)}
+            {(shown.check !== null || shown.mate) && (
+              <g className={`epic-cine${shown.mate ? " mate" : ""}`}>
+                {shown.mate && shown.check !== null && fire(shown.check, true)}
+                {shown.check !== null && (() => { const [x, y] = centre(shown.check); return <circle cx={x} cy={y} r={S * 0.6} className="epic-ring" />; })()}
+                <rect x={-10} y={-10} width={W + 20} height={H * 0.13} className="epic-bar top" />
+                <rect x={-10} y={H + 10 - H * 0.13} width={W + 20} height={H * 0.13} className="epic-bar bottom" />
+                <text x={W / 2} y={H / 2} textAnchor="middle" dominantBaseline="middle" className="epic-banner" style={{ fontSize: Math.min(W, H) * (shown.mate ? 0.13 : 0.1) }}>{t(shown.mate ? "epic.mate" : "epic.check")}</text>
+              </g>
+            )}
           </g>
         );
       })()}

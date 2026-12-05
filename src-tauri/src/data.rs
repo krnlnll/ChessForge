@@ -302,6 +302,7 @@ impl Db {
              CREATE TABLE IF NOT EXISTS repertoire (side INTEGER, pos INTEGER, mv TEXT, san TEXT, note TEXT, PRIMARY KEY(side, pos, mv));
              CREATE TABLE IF NOT EXISTS lessons (board_id TEXT, pos INTEGER, mv TEXT, san TEXT, fen TEXT, ts INTEGER, PRIMARY KEY(board_id, pos));
              CREATE TABLE IF NOT EXISTS selfbook (board_id TEXT, pos INTEGER, mv TEXT, games INTEGER, wins INTEGER, draws INTEGER, losses INTEGER, PRIMARY KEY(board_id, pos, mv));
+             CREATE TABLE IF NOT EXISTS lab_runs (id INTEGER PRIMARY KEY, ts INTEGER, kind TEXT, title TEXT, json TEXT NOT NULL);
              CREATE INDEX IF NOT EXISTS idx_games_board ON games(board_id, ts);
              CREATE INDEX IF NOT EXISTS idx_games_ts ON games(ts);
              CREATE INDEX IF NOT EXISTS idx_puzzles_open ON puzzles(board_id, solved);
@@ -550,6 +551,24 @@ impl Db {
 
     /// A random stored standard game with at least `min_plies` (id, pgn).
     /// Newest stored standard games: (PGN, result).
+    /// Engine Lab history: one finished measurement (benchmark, SPRT, league...).
+    pub fn lab_run_add(&self, kind: &str, title: &str, json: &str) -> Result<i64, String> {
+        self.conn.execute("INSERT INTO lab_runs (ts, kind, title, json) VALUES (?1, ?2, ?3, ?4)", rusqlite::params![now(), kind, title, json]).map_err(|e| e.to_string())?;
+        // Keep the newest 500.
+        self.conn.execute("DELETE FROM lab_runs WHERE id NOT IN (SELECT id FROM lab_runs ORDER BY id DESC LIMIT 500)", []).map_err(|e| e.to_string())?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Newest first: (id, ts, kind, title, json).
+    pub fn lab_runs(&self, limit: i64) -> Vec<(i64, i64, String, String, String)> {
+        let Ok(mut st) = self.conn.prepare("SELECT id, ts, kind, title, json FROM lab_runs ORDER BY id DESC LIMIT ?1") else { return vec![] };
+        st.query_map([limit], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).map(|it| it.filter_map(|x| x.ok()).collect()).unwrap_or_default()
+    }
+
+    pub fn lab_run_delete(&self, id: i64) -> Result<(), String> {
+        self.conn.execute("DELETE FROM lab_runs WHERE id=?1", [id]).map(|_| ()).map_err(|e| e.to_string())
+    }
+
     pub fn standard_games(&self, limit: i64) -> Vec<(String, String)> {
         let Ok(mut st) = self.conn.prepare("SELECT pgn, result FROM games WHERE board_id='standard' ORDER BY id DESC LIMIT ?1") else { return vec![] };
         st.query_map([limit], |r| Ok((r.get(0)?, r.get(1)?))).map(|it| it.filter_map(|x| x.ok()).collect()).unwrap_or_default()

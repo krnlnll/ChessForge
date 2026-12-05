@@ -42,7 +42,7 @@ const DEFS: &[(&str, &str, i64, &str, bool)] = &[
     ("voice", "use:voice", 1, "lan", true),
     ("emote", "use:emote", 10, "lan", true),
     // look and feel
-    ("particles", "use:particles", 1, "visual", true),
+    ("epic", "use:epic", 1, "visual", true),
     ("themeEditor", "use:themeEditor", 1, "visual", true),
     ("pieceGen", "use:pieceGen", 1, "visual", true),
     ("poster", "use:poster", 1, "visual", true),

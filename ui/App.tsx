@@ -1,6 +1,6 @@
 import { lazy, Suspense, type ComponentType, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Activity, BrainCircuit, Camera, Cpu, Database, GraduationCap, Medal, Grid2x2, Minimize2, Moon, Network, PanelLeftClose, PanelLeftOpen, Palette, Puzzle, Settings, ShieldCheck, Sun, Swords, Trophy } from "lucide-react";
-import { api, errText, newSpec, scoreText, type AnalysisView, type CatalogView, type Decision, type GameView, type LanStatus, type RtLine, type Reason, type Veil, type LegalView, type LicenseStatus, type MoveClass, type Note, type PieceView, type Puzzle as PuzzleData, type Review, type Seat, type TimeControl, type TournamentState, type BoardsView, type BugView } from "./api";
+import { api, errText, newSpec, scoreText, type AnalysisView, type CatalogView, type Decision, type GameView, type LanStatus, type RtLine, type Reason, type Veil, type LegalView, type LicenseStatus, type MoveClass, type Note, type PieceView, type Puzzle as PuzzleData, type Review, type Seat, type TimeControl, type TournamentState, type BoardsView, type BugView, type JobView } from "./api";
 import { ClockFace } from "./clock";
 import { CLS, EndCard, ReviewCard, reviewMatches } from "./review";
 import { LearnCard, LearnPanel, TeacherCard, type LearnMode } from "./learn";
@@ -119,8 +119,8 @@ export interface Prefs {
   speakMoves: boolean;
   /** Table mode: two people at one screen, the top player's name and clock face them. */
   tableMode: boolean;
-  /** Capture particles (off by default). */
-  particles: boolean;
+  /** Epic mode: fire on captures, a cinematic beat on check and mate (off by default). */
+  epic: boolean;
   /** Pieces breathe gently while idle (respects reduced motion). */
   animatedPieces: boolean;
   /** Interface zoom, percent (75-200). */
@@ -143,7 +143,7 @@ const defaultPrefs: Prefs = {
   v: PREFS_VERSION, lang: "en", theme: defaultChoice, custom: {}, pieceSet: "minimal", arrows: true, blocks: false, chat: true, showBest: true, showWorst: true,
   showPv: true, trail: true, live: false, analysisEngine: null, analysisMs: 700, analysisPower: null, analysisStyle: "default", commentator: false, delay: 500, rot: 0, coords: true, showLegal: true, animMs: 200,
   sound: true, railOpen: false, sideOpen: true, timeControl: null, reviewMs: 250, randomColors: false, teacher: false, soundProfile: "theme", colorblind: false, welcome: true, lanName: "", viewMode: "normal", streamGreen: false, board3d: false, ads: "house", adsUrl: "",
-  split: false, timeTheme: false, speakMoves: false, tableMode: false, particles: false, animatedPieces: false, zoom: 100, keys: {}, panelOrder: [], panelPinned: [], focus: false, env3d: "studio", cinemaCam: "swing", cinemaMusic: false,
+  split: false, timeTheme: false, speakMoves: false, tableMode: false, epic: false, animatedPieces: false, zoom: 100, keys: {}, panelOrder: [], panelPinned: [], focus: false, env3d: "studio", cinemaCam: "swing", cinemaMusic: false,
 };
 
 type DrawerKind = "play" | "engines" | "tournaments" | "learn" | "challenges" | "mods" | "themes" | "database" | "lan" | "settings";
@@ -243,7 +243,14 @@ export default function App() {
     api.bugState().then(setBug).catch(() => undefined);
     const un = listen<BugView>("bughouse", (e) => setBug(e.payload));
     const un2 = listen<string>("bughouse-refused", (e) => toast(errorText(e.payload), "error"));
-    return () => { un.then((f) => f()); un2.then((f) => f()); };
+    // Engine Lab jobs run in the background: say when one ends, even with the Lab closed.
+    const un3 = listen<JobView>("lab-job", (e) => {
+      const j = e.payload;
+      const kind = t(`lab.job.k.${j.kind}`);
+      if (j.state === "failed") toast(t("lab.job.toastFailed", { kind, error: j.error ?? "" }), "error");
+      else toast(t(j.state === "cancelled" ? "lab.job.toastStopped" : "lab.job.toastDone", { kind, title: j.title }));
+    });
+    return () => { un.then((f) => f()); un2.then((f) => f()); un3.then((f) => f()); };
   }, [toast]);
 
   const setPrefs = useCallback((p: Partial<Prefs>) => {
@@ -706,7 +713,12 @@ export default function App() {
     if (!view) return;
     const was = lastOutcome.current;
     lastOutcome.current = { type: view.outcome.type, plies: view.history.length, board: view.boardId };
-    if (was && was.type === "ongoing" && view.outcome.type !== "ongoing" && was.board === view.boardId && view.cursor === view.history.length && view.history.length - was.plies <= 1 && !learn && !watching) setSummary(true);
+    if (!(was && was.type === "ongoing" && view.outcome.type !== "ongoing" && was.board === view.boardId && view.cursor === view.history.length && view.history.length - was.plies <= 1 && !learn && !watching)) return;
+    // In epic mode the mate cinematic (2.6 s) plays before the summary covers the board.
+    const cine = prefs.epic && prefs.theme.background !== "eink" && view.outcome.type === "win" && view.outcome.reason === "checkmate" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    // Not cleared on the next view: later updates of the same finished game must not cancel it.
+    if (cine) window.setTimeout(() => setSummary(true), 2700);
+    else setSummary(true);
   }, [view]); // eslint-disable-line react-hooks/exhaustive-deps
   // Soft generated music while the cinematic replay runs (opt-in).
   useEffect(() => (cinema && prefs.cinemaMusic ? startAmbient() : undefined), [cinema, prefs.cinemaMusic]);
@@ -976,7 +988,7 @@ export default function App() {
 
       <main className={lab ? "main lab-host" : "main"}>
         {lab ? (
-          <Suspense fallback={<p className="dim">{t("common.loading")}</p>}><EngineLab view={view} onClose={() => setLab(false)} onError={fail} /></Suspense>
+          <Suspense fallback={<p className="dim">{t("common.loading")}</p>}><EngineLab view={view} art={(id) => art(pieces.get(id))} onClose={() => setLab(false)} onError={fail} /></Suspense>
         ) : editing ? (
           <PositionEditor catalog={catalog} view={view} pieces={pieces} art={art} rot={prefs.rot} timeControl={prefs.timeControl} initialFen={editFen}
             onClose={() => { setEditing(false); setEditFen(undefined); }}
@@ -1061,7 +1073,7 @@ export default function App() {
                         onClick={() => { const shot = photo.current?.(2); if (shot) void savePhoto(shot, toast).catch(fail); }}><Camera size={14} /></button>}
                     </Suspense>
                   ) : (
-                  <Board view={view} pieces={pieces} art={art} rot={prefs.rot} interactive={interactive || premoving} coords={prefs.coords} marks={marks} showLegal={prefs.showLegal} particles={prefs.particles}
+                  <Board view={view} pieces={pieces} art={art} rot={prefs.rot} interactive={interactive || premoving} coords={prefs.coords} marks={marks} showLegal={prefs.showLegal} epic={prefs.epic && prefs.theme.background !== "eink"}
                     legal={!interactive && premoving ? premoveHints ?? [] : undefined}
                     dropKind={interactive ? dropKind : null} onDropDone={() => setDropKind(null)}
                     onAnnotate={view.fog ? undefined : async (from, to, color) => {
@@ -1356,7 +1368,7 @@ export default function App() {
         { id: "focus", label: t("keys.focus"), group: t("palette.view"), keys: keyFor(prefs.keys, "focus"), run: () => setPrefs({ focus: !prefs.focus }) },
         { id: "flip", label: t("keys.flip"), group: t("palette.view"), keys: keyFor(prefs.keys, "flip"), run: () => setPrefs({ rot: prefs.rot === 2 ? 0 : 2 }) },
         { id: "board3d", label: t("keys.board3d"), group: t("palette.view"), keys: keyFor(prefs.keys, "board3d"), run: () => setPrefs({ board3d: !prefs.board3d }) },
-        { id: "particles", label: t("vis.particles"), group: t("palette.view"), run: () => setPrefs({ particles: !prefs.particles }) },
+        { id: "epic", label: t("vis.epic"), group: t("palette.view"), run: () => setPrefs({ epic: !prefs.epic }) },
         { id: "animated", label: t("vis.animated"), group: t("palette.view"), run: () => setPrefs({ animatedPieces: !prefs.animatedPieces }) },
         { id: "table", label: t("vis.table"), group: t("palette.view"), run: () => setPrefs({ tableMode: !prefs.tableMode }) },
         { id: "dark", label: t("palette.dark"), group: t("palette.view"), run: () => setPrefs({ theme: { ...prefs.theme, background: isDark(themes, prefs.theme) ? "mono" : "mono-dark" } }) },

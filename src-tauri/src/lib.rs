@@ -3,8 +3,10 @@ pub mod ads;
 pub mod backup;
 pub mod keeper;
 pub mod lab;
+pub mod labx;
 pub mod bughouse;
 pub mod book;
+pub mod books;
 pub mod boards;
 pub mod campaign;
 pub mod challenges;
@@ -78,6 +80,41 @@ pub fn run() {
             lab::lab_autotune,
             lab::lab_texel,
             lab::lab_texel_apply,
+            labx::lab_jobs,
+            labx::lab_job_cancel,
+            labx::lab_jobs_clear,
+            labx::lab_sprt,
+            labx::lab_league,
+            labx::lab_spsa,
+            labx::lab_epd_run,
+            labx::lab_epd_check,
+            labx::lab_disagree,
+            labx::lab_blunders,
+            labx::lab_tree,
+            labx::lab_tt,
+            labx::lab_profile_run,
+            labx::lab_eval_split,
+            labx::lab_history,
+            labx::lab_history_add,
+            labx::lab_history_delete,
+            labx::lab_save_text,
+            labx::lab_suites,
+            labx::lab_suite_save,
+            labx::lab_suite_delete,
+            labx::lab_suite_from_found,
+            labx::books_list,
+            labx::books_lines,
+            labx::books_create,
+            labx::books_rename,
+            labx::books_delete,
+            labx::books_put_lines,
+            labx::books_import_pgn,
+            labx::books_active,
+            labx::books_set_active,
+            labx::lab_profiles,
+            labx::lab_profile_save,
+            labx::lab_profile_delete,
+            labx::lab_profile_mod,
             studio::classics_list,
             studio::classics_open,
             studio::exam_start,

@@ -34,6 +34,22 @@ pub struct SearchFeatures {
     pub iir: bool,
     /// History malus: quiet moves tried before the cutoff move lose ordering credit.
     pub history_malus: bool,
+    /// Countermove: the quiet move that last refuted the opponent's move is tried early.
+    pub countermove: bool,
+    /// Continuation history: credit for a quiet move given the move just played before it.
+    pub cont_history: bool,
+    /// Correction history: the static evaluation is corrected by how wrong it was in
+    /// positions with the same pawns.
+    pub correction: bool,
+    /// Singular extension: when only the remembered move holds, it is searched one ply deeper.
+    pub singular: bool,
+    /// ProbCut: a good capture that beats beta by a margin in a shallow search cuts the node.
+    pub probcut: bool,
+    /// Hanging moves: at low depth, quiet moves that leave the moved piece attacked and
+    /// undefended are skipped.
+    pub hanging_prune: bool,
+    /// The numbers the pruning rules use (the Lab's sweep and auto-tune move them).
+    pub margins: SearchMargins,
     /// Search threads sharing one table (full-strength searches only).
     pub threads: u8,
     /// Transposition table size, MB.
@@ -49,21 +65,136 @@ pub enum MultiAlgo {
     Brs,
 }
 
+/// Tunable margins of the search. Centipawns unless noted.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SearchMargins {
+    /// Reverse futility margin per ply of depth.
+    pub rfp: i32,
+    /// Futility margin per ply of depth.
+    pub futility: i32,
+    /// Half-width of the root aspiration window.
+    pub aspiration: i32,
+    /// Late move pruning: quiet moves kept at depth d = base + 2 d^2 (count).
+    pub lmp_base: i32,
+    /// Late move reductions: after this many moves the reduction grows by one (count).
+    pub lmr_late: i32,
+    /// Null move: base reduction in plies (plus depth / 6).
+    pub null_base: i32,
+    /// ProbCut: how far above beta a capture must score.
+    pub probcut: i32,
+    /// Singular extension: margin per ply of depth below the remembered score.
+    pub singular: i32,
+}
+
+impl Default for SearchMargins {
+    fn default() -> Self {
+        SearchMargins { rfp: 85, futility: 110, aspiration: 35, lmp_base: 3, lmr_late: 8, null_base: 2, probcut: 200, singular: 2 }
+    }
+}
+
+/// One tunable margin: its key (camelCase, as the UI sends it) and range.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarginSpec {
+    pub key: &'static str,
+    pub min: i32,
+    pub max: i32,
+    pub step: i32,
+    pub default: i32,
+}
+
+pub const MARGIN_SPECS: [MarginSpec; 8] = [
+    MarginSpec { key: "rfp", min: 20, max: 300, step: 5, default: 85 },
+    MarginSpec { key: "futility", min: 20, max: 400, step: 10, default: 110 },
+    MarginSpec { key: "aspiration", min: 10, max: 200, step: 5, default: 35 },
+    MarginSpec { key: "lmpBase", min: 1, max: 12, step: 1, default: 3 },
+    MarginSpec { key: "lmrLate", min: 4, max: 20, step: 1, default: 8 },
+    MarginSpec { key: "nullBase", min: 1, max: 4, step: 1, default: 2 },
+    MarginSpec { key: "probcut", min: 50, max: 500, step: 10, default: 200 },
+    MarginSpec { key: "singular", min: 1, max: 8, step: 1, default: 2 },
+];
+
+impl SearchMargins {
+    pub fn get(&self, key: &str) -> Option<i32> {
+        Some(match key {
+            "rfp" => self.rfp,
+            "futility" => self.futility,
+            "aspiration" => self.aspiration,
+            "lmpBase" => self.lmp_base,
+            "lmrLate" => self.lmr_late,
+            "nullBase" => self.null_base,
+            "probcut" => self.probcut,
+            "singular" => self.singular,
+            _ => return None,
+        })
+    }
+
+    /// Set one margin (clamped to its range); false for an unknown key.
+    pub fn set(&mut self, key: &str, v: i32) -> bool {
+        let Some(spec) = MARGIN_SPECS.iter().find(|s| s.key == key) else { return false };
+        let v = v.clamp(spec.min, spec.max);
+        match key {
+            "rfp" => self.rfp = v,
+            "futility" => self.futility = v,
+            "aspiration" => self.aspiration = v,
+            "lmpBase" => self.lmp_base = v,
+            "lmrLate" => self.lmr_late = v,
+            "nullBase" => self.null_base = v,
+            "probcut" => self.probcut = v,
+            _ => self.singular = v,
+        }
+        true
+    }
+
+    pub fn sanitized(mut self) -> Self {
+        for s in MARGIN_SPECS {
+            let v = self.get(s.key).unwrap_or(s.default);
+            self.set(s.key, v);
+        }
+        self
+    }
+}
+
 impl Default for SearchFeatures {
     fn default() -> Self {
-        SearchFeatures { pvs: true, aspiration: true, lmr: true, null_move: true, futility: true, losing_captures: true, check_extension: true, smart_time: true, reverse_futility: true, late_move_pruning: true, iir: true, history_malus: true, threads: 1, hash_mb: 16, multi: MultiAlgo::Brs }
+        SearchFeatures {
+            pvs: true,
+            aspiration: true,
+            lmr: true,
+            null_move: true,
+            futility: true,
+            losing_captures: true,
+            check_extension: true,
+            smart_time: true,
+            reverse_futility: true,
+            late_move_pruning: true,
+            iir: true,
+            history_malus: true,
+            countermove: true,
+            cont_history: true,
+            correction: true,
+            singular: true,
+            probcut: true,
+            hanging_prune: true,
+            margins: SearchMargins::default(),
+            threads: 1,
+            hash_mb: 16,
+            multi: MultiAlgo::Brs,
+        }
     }
 }
 
 impl SearchFeatures {
     /// The search as it was before the Lab (for comparisons).
     pub fn classic() -> Self {
-        SearchFeatures { pvs: false, aspiration: false, lmr: false, null_move: false, futility: false, losing_captures: false, smart_time: false, reverse_futility: false, late_move_pruning: false, iir: false, history_malus: false, multi: MultiAlgo::Paranoid, ..Self::default() }
+        SearchFeatures { pvs: false, aspiration: false, lmr: false, null_move: false, futility: false, losing_captures: false, smart_time: false, reverse_futility: false, late_move_pruning: false, iir: false, history_malus: false, countermove: false, cont_history: false, correction: false, singular: false, probcut: false, hanging_prune: false, multi: MultiAlgo::Paranoid, ..Self::default() }
     }
     pub fn sanitized(mut self) -> Self {
         let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).clamp(1, 16) as u8;
         self.threads = self.threads.clamp(1, cores);
         self.hash_mb = self.hash_mb.clamp(1, 512);
+        self.margins = self.margins.sanitized();
         self
     }
 }
@@ -179,6 +310,23 @@ pub struct SearchStats {
     pub aspiration_fails: u64,
     pub qnodes: u64,
     pub helper_nodes: u64,
+    pub probcut_cuts: u64,
+    pub singular_extensions: u64,
+    pub hanging_prunes: u64,
+    /// Which kind of move made each beta cutoff (move-ordering quality).
+    pub cut_tt: u64,
+    pub cut_capture: u64,
+    pub cut_killer: u64,
+    pub cut_counter: u64,
+    pub cut_quiet: u64,
+    /// Position of the cutoff move in the ordered list: 2nd, 3rd to 5th, 6th or later
+    /// (the 1st is `first_move_cutoffs`).
+    pub cut_second: u64,
+    pub cut_third_to_fifth: u64,
+    pub cut_late: u64,
+    /// Table writes, and writes that pushed out another position.
+    pub tt_stores: u64,
+    pub tt_replaced: u64,
 }
 
 impl SearchStats {
@@ -200,6 +348,19 @@ impl SearchStats {
         self.iir_reductions += o.iir_reductions;
         self.aspiration_fails += o.aspiration_fails;
         self.qnodes += o.qnodes;
+        self.probcut_cuts += o.probcut_cuts;
+        self.singular_extensions += o.singular_extensions;
+        self.hanging_prunes += o.hanging_prunes;
+        self.cut_tt += o.cut_tt;
+        self.cut_capture += o.cut_capture;
+        self.cut_killer += o.cut_killer;
+        self.cut_counter += o.cut_counter;
+        self.cut_quiet += o.cut_quiet;
+        self.cut_second += o.cut_second;
+        self.cut_third_to_fifth += o.cut_third_to_fifth;
+        self.cut_late += o.cut_late;
+        self.tt_stores += o.tt_stores;
+        self.tt_replaced += o.tt_replaced;
     }
 }
 
@@ -234,8 +395,9 @@ impl SharedTt {
         }
     }
 
+    /// Write an entry; true when it replaced a different position.
     #[inline]
-    pub fn store(&self, e: TtEntry) {
+    pub fn store(&self, e: TtEntry) -> bool {
         let d = e.mv.from as u64
             | (e.mv.to as u64) << 8
             | (e.mv.promo as u64) << 16
@@ -244,8 +406,11 @@ impl SharedTt {
             | (e.depth as u8 as u64) << 48
             | (e.flag as u64) << 56;
         let s = &self.slots[e.key as usize & self.mask];
+        let old = s[1].load(Ordering::Relaxed);
+        let replaced = old != 0 && s[0].load(Ordering::Relaxed) ^ old != e.key;
         s[1].store(d, Ordering::Relaxed);
         s[0].store(e.key ^ d, Ordering::Relaxed);
+        replaced
     }
 
     pub fn clear(&self) {
@@ -255,6 +420,27 @@ impl SharedTt {
         }
     }
 
+    /// The whole table: slots, used slots, entries per depth (0..=31, deeper counted
+    /// in the last) and per bound kind (exact, lower, upper).
+    pub fn census(&self) -> TtCensus {
+        let mut c = TtCensus { slots: self.slots.len() as u64, used: 0, by_depth: vec![0; 32], exact: 0, lower: 0, upper: 0, mb: self.mb };
+        for s in &self.slots {
+            let d = s[1].load(Ordering::Relaxed);
+            if d == 0 {
+                continue;
+            }
+            c.used += 1;
+            let depth = ((d >> 48) as u8 as i8).max(0) as usize;
+            c.by_depth[depth.min(31)] += 1;
+            match (d >> 56) as u8 {
+                EXACT => c.exact += 1,
+                LOWER => c.lower += 1,
+                _ => c.upper += 1,
+            }
+        }
+        c
+    }
+
     /// Per mille of slots in use (a sample of the first thousand).
     pub fn fill_permille(&self) -> u32 {
         let n = self.slots.len().min(1000);
@@ -262,14 +448,42 @@ impl SharedTt {
     }
 }
 
+/// What the transposition table holds (the Lab's table inspector).
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TtCensus {
+    pub slots: u64,
+    pub used: u64,
+    pub by_depth: Vec<u64>,
+    pub exact: u64,
+    pub lower: u64,
+    pub upper: u64,
+    pub mb: u16,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn margins_clamp_and_round_trip() {
+        let mut m = SearchMargins::default();
+        assert!(m.set("rfp", 10_000));
+        assert_eq!(m.get("rfp"), Some(300));
+        assert!(!m.set("nope", 1));
+        for s in MARGIN_SPECS {
+            assert_eq!(SearchMargins::default().get(s.key), Some(s.default), "{}", s.key);
+        }
+        let old: SearchFeatures = serde_json::from_str(r#"{"pvs":false}"#).unwrap();
+        assert!(!old.pvs && old.singular && old.margins == SearchMargins::default(), "older saved switches load with the new defaults");
+    }
+
+    #[test]
     fn shared_table_round_trips_every_field() {
         let t = SharedTt::new(1);
         let e = TtEntry { key: 0xDEAD_BEEF_1234_5678, mv: Move { from: 200, to: 17, promo: 3, flags: 9 }, score: -29_950, depth: 42, flag: UPPER };
+        assert!(!t.store(e));
+        assert!(t.store(TtEntry { key: e.key ^ (1 << 40), ..e }), "same slot, other key: replaced");
         t.store(e);
         let g = t.probe(e.key);
         assert_eq!((g.mv, g.score, g.depth, g.flag), (e.mv, e.score, e.depth, e.flag));
@@ -310,6 +524,8 @@ pub struct Thought {
     /// (move in SAN, score in centipawns for the side to move).
     pub top: Vec<(String, i32)>,
     pub aspiration_fail: bool,
+    /// The expected line at this depth: (SAN, uci) per move.
+    pub pv: Vec<(String, String)>,
 }
 
 fn last_slot() -> &'static RwLock<LastSearch> {
@@ -322,10 +538,23 @@ impl LastSearch {
     pub fn of(engine: &str, r: &Rules, pos: &Position, res: &SearchResult, tt_fill_permille: u32) -> LastSearch {
         use crate::core::notation::{san, to_fen};
         let legal = r.legal_moves(pos);
+        let line = |moves: &[Move]| {
+            let mut p = *pos;
+            let mut out = vec![];
+            for &m in moves {
+                let l = r.legal_moves(&p);
+                if !l.contains(&m) {
+                    break;
+                }
+                out.push((san(r, &p, m, &l), r.uci(m)));
+                r.apply(&mut p, m, None);
+            }
+            out
+        };
         let thoughts = res
             .iters
             .iter()
-            .map(|it| Thought { depth: it.depth, nodes: it.nodes, millis: it.millis, top: it.top.iter().map(|&(m, s)| (san(r, pos, m, &legal), s)).collect(), aspiration_fail: it.aspiration_fail })
+            .map(|it| Thought { depth: it.depth, nodes: it.nodes, millis: it.millis, top: it.top.iter().map(|&(m, s)| (san(r, pos, m, &legal), s)).collect(), aspiration_fail: it.aspiration_fail, pv: line(&it.pv) })
             .collect();
         let mut p = *pos;
         let mut pv = vec![];

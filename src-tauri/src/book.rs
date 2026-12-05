@@ -19,6 +19,12 @@ pub struct BookLine {
     pub name: String,
     /// SAN movetext, e.g. "1. e4 e5 2. Nf3 Nc6".
     pub moves: String,
+    /// Who the line is credited to (a content creator or a player), if anyone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// "creator", "played" or "named" (see `named_book.tsv`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
 }
 
 pub fn defaults() -> Vec<BookLine> {
@@ -27,7 +33,7 @@ pub fn defaults() -> Vec<BookLine> {
         .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
         .filter_map(|l| {
             let mut p = l.splitn(3, '\t');
-            Some(BookLine { eco: p.next()?.into(), name: p.next()?.into(), moves: p.next()?.into() })
+            Some(BookLine { eco: p.next()?.into(), name: p.next()?.into(), moves: p.next()?.into(), by: None, role: None })
         })
         .collect()
 }
@@ -53,13 +59,21 @@ pub fn save(db: &crate::data::Db, lines: Vec<BookLine>) -> Result<Vec<BookLine>,
     }
     let rules = Arc::new(crate::core::standard_rules());
     for l in &lines {
-        if l.name.trim().is_empty() || l.name.len() > 120 || l.eco.len() > 8 || l.moves.len() > 2000 {
-            return Err("each book line needs a name (and a short ECO code)".into());
-        }
-        replay(&rules, l).map_err(|e| format!("book line {}: {}", l.name, e))?;
+        check_line(&rules, l)?;
     }
     db.set(KEY, &serde_json::to_string(&lines).map_err(|e| e.to_string())?)?;
     Ok(lines)
+}
+
+/// A line is valid: named, short ECO and credit, legal from the start position.
+pub fn check_line(rules: &Arc<Rules>, l: &BookLine) -> Result<(), String> {
+    if l.name.trim().is_empty() || l.name.len() > 120 || l.eco.len() > 8 || l.moves.len() > 2000 || l.by.as_ref().is_some_and(|b| b.len() > 120) {
+        return Err("each book line needs a name (and a short ECO code)".into());
+    }
+    if l.role.as_deref().is_some_and(|r| !["creator", "played", "named"].contains(&r)) {
+        return Err(format!("book line {}: unknown credit role", l.name));
+    }
+    replay(rules, l).map(|_| ()).map_err(|e| format!("book line {}: {}", l.name, e))
 }
 
 pub fn reset(db: &crate::data::Db) -> Result<Vec<BookLine>, String> {
@@ -121,9 +135,9 @@ mod tests {
         assert!(c.iter().all(|(u, _)| u == "g1f3") && c.len() == 2, "{:?}", c);
         // An illegal user line is refused with its name.
         let db = crate::data::Db::open(&std::env::temp_dir().join(format!("cf-book-{}.db", std::process::id()))).unwrap();
-        let bad = BookLine { eco: "Z00".into(), name: "Nonsense".into(), moves: "1. e4 e5 2. Ke3".into() };
+        let bad = BookLine { eco: "Z00".into(), name: "Nonsense".into(), moves: "1. e4 e5 2. Ke3".into(), by: None, role: None };
         assert!(save(&db, vec![bad]).unwrap_err().starts_with("book line Nonsense: "));
-        let mine = BookLine { eco: "C20".into(), name: "My line".into(), moves: "1. e4 e5 2. Qh5".into() };
+        let mine = BookLine { eco: "C20".into(), name: "My line".into(), moves: "1. e4 e5 2. Qh5".into(), by: None, role: None };
         assert_eq!(save(&db, vec![mine.clone()]).unwrap(), vec![mine]);
         assert_eq!(load(&db).len(), 1);
         assert_eq!(reset(&db).unwrap().len(), 20);

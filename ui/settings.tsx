@@ -129,7 +129,7 @@ type Section = "language" | "appearance" | "visual" | "board" | "gameplay" | "vi
 const FIND: Record<string, string[]> = {
   language: ["set.languageHint"],
   appearance: ["set.timeTheme", "appear.pieceSet", "appear.custom"],
-  visual: ["vis.animated", "vis.particles", "vis.focus", "vis.table", "vis.zoom", "vis.env", "vis.cam", "vis.music", "vis.eink", "keys.title", "keys.palette"],
+  visual: ["vis.animated", "vis.epic", "vis.focus", "vis.table", "vis.zoom", "vis.env", "vis.cam", "vis.music", "vis.eink", "keys.title", "keys.palette"],
   board: ["set.board3d", "set.split", "set.animation", "set.showLegal", "set.coords", "set.colorblind", "set.speakMoves", "set.maxContrast", "set.sounds", "set.soundProfile", "set.markWith", "set.bestMove"],
   gameplay: ["set.engineDelay", "set.analysisTime", "set.liveAnalysis", "set.reviewTime"],
   view: ["widget.title"],

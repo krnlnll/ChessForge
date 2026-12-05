@@ -34,6 +34,9 @@ struct Manifest {
     personalities: Vec<String>,
     #[serde(default)]
     piece_sets: Vec<String>,
+    /// Engine Lab configurations (search switches, margins, opening plan).
+    #[serde(default)]
+    lab_profiles: Vec<String>,
 }
 
 /// A piece-art set file: piece id -> SVG path inside the mod. Art only; it never
@@ -95,6 +98,7 @@ pub struct Catalog {
     pub themes: Vec<ThemeDesc>,
     pub piece_sets: Vec<PieceSetDesc>,
     pub personalities: Vec<crate::roundtable::Persona>,
+    pub lab_profiles: Vec<crate::labx::LabProfile>,
     pub mods: Vec<ModInfo>,
 }
 
@@ -244,6 +248,19 @@ impl Catalog {
                     t.source = m.id.clone();
                     info.content.push(format!("theme: {}", t.name));
                     self.themes.push(t);
+                }
+                Err(e) => info.errors.push(e),
+            }
+        }
+        for rel in &m.lab_profiles {
+            match read_json::<crate::labx::LabProfile>(dir, rel) {
+                Ok(mut p) => {
+                    p.id = format!("{}:{}", m.id, p.id);
+                    p.source = m.id.clone();
+                    p.name = p.name.chars().take(40).collect();
+                    p.features = p.features.sanitized();
+                    info.content.push(format!("engine configuration: {}", p.name));
+                    self.lab_profiles.push(p);
                 }
                 Err(e) => info.errors.push(e),
             }
