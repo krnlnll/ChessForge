@@ -43,11 +43,28 @@ engine on one thread.
 
 ## Phase 2 — evaluation: Texel tuning and NNUE
 
-(in progress)
+| test | games | TC | result | Elo | kept |
+|---|---|---|---|---|---|
+| Texel-tuned weights (fm2) vs fm1 | 46 (SPRT [0, 10]: H1) | 10+0.1 | +37 =8 −1 | +365.5 ± 154.7 | yes (`weights.txt`) |
+| net r1 (fm1 data, λ 0.5) vs fm2 | 40 (H0) | 10+0.1 | +1 =0 −39 | not estimable | no |
+| net r2 (fm2 data, λ 0.5, 40 epochs) vs fm2 | 58 (H0) | 10+0.1 | +7 =9 −42 | −242.7 ± 101.2 | no |
+| net r3b (fm2 data, λ 0.1, 12 epochs) vs fm2 | 198 (H1) | 10+0.1 | +93 =70 −35 | +104.8 ± 42.5 | yes (`net.bin`) |
+
+- Texel: Adam, full batch, 3.03 M positions, loss 0.027955 → 0.021270.
+- Net 768 → 2×256 (SCReLU) → 1, trained by the Rust CPU trainer (`chessforge-lab train`).
+  With λ 0.5 (half the target is the game result) the net memorised games: held-out loss was
+  best at epoch 4 and grew after, while training loss kept falling. λ 0.1 fixed it; the trainer
+  now scores every epoch on held-out games and keeps the best.
+- Inference 1.9× faster with identical results (exact 16/32-bit sums, one-pass accumulator
+  updates, AVX2 chosen at run time).
+- Not finished (planned for 0.3.1): r3c (24 epochs, held-out 0.005064 vs r3b 0.005349) was
+  being tested against r3b when the run was stopped; no result is claimed.
 
 ## Phase 3 — data, tuning loop, gauntlet
 
-(in progress)
+- Self-play data: `fm1-5k.bin` 3.03 M positions, `fm2-5k.bin` 8.23 M positions, 5000 nodes per
+  move, 11 games at a time (own data, no external licence). About 2.6 h of the 8 h budget used.
+- Gauntlet against limited Stockfish with the net build: not run yet (0.3.1).
 
 ## Phase 4 — endgame tables and book
 
@@ -57,7 +74,7 @@ engine on one thread.
   with the `SyzygyPath` UCI option. The 3-4-5 piece set (290 files, 940 MB) was
   downloaded from tablebase.lichess.ovh into a user folder for the tests.
 
-(measurement in progress)
+Effect in games: not measured yet (0.3.1).
 
 ## Visualizer
 
@@ -73,4 +90,6 @@ engine on one thread.
 
 ## Open decisions
 
-(filled at release)
+- 0.3.1: finish the net loop (r3c vs r3b, more data), measure Syzygy, 200-game gauntlet
+  against Stockfish UCI_Elo.
+- Never claimed: beating full-strength Stockfish.

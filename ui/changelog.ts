@@ -6,6 +6,27 @@ export interface Release { version: string; notes: Record<Lang, string[]> }
 
 export const CHANGELOG: Release[] = [
   {
+    version: "0.3.0",
+    notes: {
+      en: [
+        "ForgeMAX, a new engine for standard chess on bitboards: it beat the previous engine 40-0, and scored +66.8 ± 61.4 Elo against Stockfish limited to 2700 (100 games at 10+0.1).",
+        "Tuned evaluation (Texel, 3 million self-play positions): +365.5 ± 154.7 Elo against the untuned ForgeMAX (46 games at 10+0.1).",
+        "A built-in neural net (NNUE) trained on ForgeMAX's own games: +104.8 ± 42.5 Elo against the tuned evaluation (198 games at 10+0.1). It is 1.9x faster than before and picks AVX2 code when the processor has it.",
+        "Syzygy endgame tables: choose the folder in Engines (they are not bundled, only the path is stored).",
+        "The 3D mind view shows the net's real neurons for ForgeMAX searches, and the camera no longer resets when the data changes.",
+        "Engine matches and tuning can run up to 100 games at once, with a warning above 5 (more than 5 spoils strength readings).",
+      ],
+      es: [
+        "ForgeMAX, un motor nuevo para ajedrez estándar sobre bitboards: le ganó 40-0 al motor anterior y logró +66,8 ± 61,4 Elo contra Stockfish limitado a 2700 (100 partidas a 10+0.1).",
+        "Evaluación ajustada (Texel, 3 millones de posiciones de autojuego): +365,5 ± 154,7 Elo contra ForgeMAX sin ajustar (46 partidas a 10+0.1).",
+        "Una red neuronal integrada (NNUE) entrenada con partidas propias de ForgeMAX: +104,8 ± 42,5 Elo contra la evaluación ajustada (198 partidas a 10+0.1). Es 1,9 veces más rápida que antes y usa AVX2 si el procesador lo tiene.",
+        "Tablas de finales Syzygy: elige la carpeta en Motores (no vienen incluidas, solo se guarda la ruta).",
+        "La vista 3D de la mente muestra las neuronas reales de la red en las búsquedas de ForgeMAX, y la cámara ya no se reinicia cuando cambian los datos.",
+        "Los duelos y el ajuste del motor pueden jugar hasta 100 partidas a la vez, con aviso por encima de 5 (más de 5 falsea las mediciones de fuerza).",
+      ],
+    },
+  },
+  {
     version: "0.2.1",
     notes: {
       en: [

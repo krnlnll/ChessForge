@@ -14,8 +14,10 @@ const HELP: &str = "chessforge-lab <command> [options]
            slows the output down (unlike strength tests, where it spoils the reading).
   texel    --data <file[,file]> [--out weights.txt] [--epochs 300] [--max 2000000] [--lambda 0.5]
            Fit every hand-written evaluation weight to the positions.
-  train    --data <file[,file]> --out <net file> [--epochs 20] [--lr 0.001] [--batch 16384] [--lambda 0.5] [--max N]
-           Train the neural net (768 -> 2x256 -> 1).
+  train    --data <file[,file]> --out <net file> [--epochs 20] [--lr 0.001] [--batch 16384] [--lambda 0.5] [--max N] [--holdout 0.05]
+           Train the neural net (768 -> 2x256 -> 1). The last games (--holdout share) are kept
+           out of training; each epoch's net is scored on them and the best is written, next to
+           the hand-written evaluation's score.
   validate --data <file[,file]> [--net <file>] [--max 200000] [--lambda 0.5]
            Mean squared error on positions (the hand-written evaluation without --net).
   Common: --threads N (default: cores - 1), --no-record (keep it out of the Lab history)";
@@ -111,16 +113,39 @@ fn main() {
             record(&a, &format!("Texel tuning: loss {:.5} -> {:.5}", before, after), serde_json::json!({ "step": "texel", "positions": recs.len(), "epochs": epochs, "lambda": lambda, "before": before, "after": after, "out": out }));
         }
         Some("train") => {
-            let recs = load(&a, a.num("--max", usize::MAX));
+            let all = load(&a, a.num("--max", usize::MAX));
+            let holdout = a.num("--holdout", 0.05f64).clamp(0.0, 0.5);
+            let cut = all.len() - (all.len() as f64 * holdout) as usize;
+            let (recs, held) = all.split_at(cut);
             let out = a.get("--out").unwrap_or_else(|| die("--out is required")).to_string();
             let cfg = train::TrainCfg { epochs: a.num("--epochs", 20usize), batch: a.num("--batch", 16_384usize), lr: a.num("--lr", 0.001f32), lambda: a.num("--lambda", 0.5f32), threads, seed: a.num("--seed", 7u64) };
-            let fnet = train::train(&recs, &cfg, &stop, &|e, l, s| eprintln!("epoch {:>3}  loss {:.6}  {:.0} s", e, l, s));
-            let net = fnet.quantize();
-            std::fs::write(&out, net.to_bytes()).unwrap_or_else(|e| die(&e.to_string()));
-            let check = &recs[..recs.len().min(200_000)];
-            let loss = train::validate(check, Some(&net), &eval::initial(), cfg.lambda as f64);
-            println!("net written to {} (quantised loss {:.6} on {} positions)", out, loss, check.len());
-            record(&a, &format!("net trained: {} ({} positions, {} epochs)", out, recs.len(), cfg.epochs), serde_json::json!({ "step": "train", "out": out, "positions": recs.len(), "epochs": cfg.epochs, "lr": cfg.lr, "lambda": cfg.lambda, "loss": loss }));
+            // With held-out games, every epoch's playing net is scored on them and the best one is kept.
+            let best: std::cell::RefCell<Option<(f64, usize, Vec<u8>)>> = Default::default();
+            let fnet = train::train(recs, &cfg, &stop, &|e, l, s, f| {
+                if held.is_empty() {
+                    return eprintln!("epoch {:>3}  loss {:.6}  {:.0} s", e, l, s);
+                }
+                let net = f.quantize();
+                let v = train::validate(held, Some(&net), &eval::initial(), cfg.lambda as f64);
+                eprintln!("epoch {:>3}  loss {:.6}  held-out {:.6}  {:.0} s", e, l, v, s);
+                let mut b = best.borrow_mut();
+                if b.as_ref().is_none_or(|x| v < x.0) {
+                    *b = Some((v, e, net.to_bytes()));
+                }
+            });
+            let check = if held.is_empty() { &recs[..recs.len().min(200_000)] } else { held };
+            let (loss, epoch, bytes) = match best.into_inner() {
+                Some(b) => b,
+                None => {
+                    let net = fnet.quantize();
+                    (train::validate(check, Some(&net), &eval::initial(), cfg.lambda as f64), cfg.epochs, net.to_bytes())
+                }
+            };
+            std::fs::write(&out, bytes).unwrap_or_else(|e| die(&e.to_string()));
+            let hce = train::validate(check, None, &eval::initial(), cfg.lambda as f64);
+            let what = if held.is_empty() { "training" } else { "held-out" };
+            println!("net written to {} (epoch {}, quantised loss {:.6} vs hand-written {:.6} on {} {} positions)", out, epoch, loss, hce, check.len(), what);
+            record(&a, &format!("net trained: {} ({} positions, epoch {} of {})", out, recs.len(), epoch, cfg.epochs), serde_json::json!({ "step": "train", "out": out, "positions": recs.len(), "heldOut": held.len(), "epochs": cfg.epochs, "bestEpoch": epoch, "lr": cfg.lr, "lambda": cfg.lambda, "loss": loss, "handWritten": hce }));
         }
         Some("validate") => {
             let recs = load(&a, a.num("--max", 200_000usize));

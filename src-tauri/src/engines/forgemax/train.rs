@@ -455,7 +455,7 @@ pub struct TrainCfg {
 }
 
 /// Train a net on the positions (mini-batch Adam, learning rate dropped late).
-pub fn train(recs: &[Record], cfg: &TrainCfg, stop: &AtomicBool, report: &dyn Fn(usize, f64, f64)) -> FloatNet {
+pub fn train(recs: &[Record], cfg: &TrainCfg, stop: &AtomicBool, report: &dyn Fn(usize, f64, f64, &FloatNet)) -> FloatNet {
     let mut net = FloatNet::random(cfg.seed);
     let sizes = [INPUTS * HIDDEN, HIDDEN, 2 * HIDDEN, 1];
     let mut m: Vec<Vec<f32>> = sizes.iter().map(|&n| vec![0.0; n]).collect();
@@ -535,7 +535,7 @@ pub fn train(recs: &[Record], cfg: &TrainCfg, stop: &AtomicBool, report: &dyn Fn
             }
             adam(&mut net.b2, first.b2 * scale, &mut m[3][0], &mut v[3][0], 100.0);
         }
-        report(epoch, loss / recs.len().max(1) as f64, start.elapsed().as_secs_f64());
+        report(epoch, loss / recs.len().max(1) as f64, start.elapsed().as_secs_f64(), &net);
     }
     net
 }
@@ -586,7 +586,7 @@ mod tests {
             }
         }
         let cfg = TrainCfg { epochs: 40, batch: 64, lr: 0.01, lambda: 0.5, threads: 2, seed: 3 };
-        let net = train(&recs, &cfg, &AtomicBool::new(false), &|_, _, _| {}).quantize();
+        let net = train(&recs, &cfg, &AtomicBool::new(false), &|_, _, _, _| {}).quantize();
         let b = Board::from_fen("4k3/8/8/8/8/8/8/Q3K3 w - - 0 1").unwrap();
         assert!(net.evaluate(&net.refresh(&b), b.stm) > 200);
         let b = Board::from_fen("q3k3/8/8/8/8/8/8/4K3 w - - 0 1").unwrap();
