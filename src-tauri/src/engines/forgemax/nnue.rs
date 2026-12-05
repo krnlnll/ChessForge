@@ -72,6 +72,9 @@ impl Net {
         for x in w2.iter_mut() {
             *x = it.next().ok_or("short net")?;
         }
+        if w2.iter().any(|w| w.abs() > W2_MAX) {
+            return Err(format!("net output weights must stay within ±{}", W2_MAX));
+        }
         let tail = &bytes[bytes.len() - 4..];
         let b2 = i32::from_le_bytes([tail[0], tail[1], tail[2], tail[3]]);
         Ok(Net { w1, b1, w2, b2 })
@@ -108,24 +111,50 @@ impl Net {
     /// The accumulator after `m` (played on `b`), from the one before it.
     #[inline]
     pub fn update(&self, prev: &Accumulator, b: &Board, m: Move) -> Accumulator {
-        let mut acc = *prev;
+        #[cfg(target_arch = "x86_64")]
+        if avx2() {
+            // SAFETY: the CPU reported AVX2.
+            return unsafe { self.update_avx2(prev, b, m) };
+        }
+        self.update_plain(prev, b, m)
+    }
+
+    /// The same code compiled for AVX2 (wider vectors), chosen at run time.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    unsafe fn update_avx2(&self, prev: &Accumulator, b: &Board, m: Move) -> Accumulator {
+        self.update_plain(prev, b, m)
+    }
+
+    #[inline(always)]
+    fn update_plain(&self, prev: &Accumulator, b: &Board, m: Move) -> Accumulator {
+        let mut acc = Accumulator { v: [[0; HIDDEN]; 2] };
         let (from, to, flag) = (m.from(), m.to(), m.flag());
         let us = b.stm;
         let pc = b.mailbox[from] as usize;
         let placed = if m.is_promo() { us * 6 + m.promo_type() } else { pc };
+        let castle = flag == CASTLE_K || flag == CASTLE_Q;
         for p in 0..2 {
-            let v = &mut acc.v[p];
-            sub(v, &self.w1[feature(p, pc, from)]);
-            add(v, &self.w1[feature(p, placed, to)]);
-            if m.is_capture() {
-                let cap_sq = if flag == EP { to ^ 8 } else { to };
-                sub(v, &self.w1[feature(p, b.mailbox[cap_sq] as usize, cap_sq)]);
-            }
-            if flag == CASTLE_K || flag == CASTLE_Q {
+            let (old, v) = (&prev.v[p], &mut acc.v[p]);
+            let (a1, s1) = (&self.w1[feature(p, placed, to)], &self.w1[feature(p, pc, from)]);
+            // One pass per side: the new accumulator straight from the old one.
+            if castle {
                 let (rf, rt) = if flag == CASTLE_K { (to + 1, to - 1) } else { (to - 2, to + 1) };
                 let rook = us * 6 + ROOK_T;
-                sub(v, &self.w1[feature(p, rook, rf)]);
-                add(v, &self.w1[feature(p, rook, rt)]);
+                let (a2, s2) = (&self.w1[feature(p, rook, rt)], &self.w1[feature(p, rook, rf)]);
+                for i in 0..HIDDEN {
+                    v[i] = old[i].wrapping_add(a1[i]).wrapping_add(a2[i]).wrapping_sub(s1[i]).wrapping_sub(s2[i]);
+                }
+            } else if m.is_capture() {
+                let cap_sq = if flag == EP { to ^ 8 } else { to };
+                let s2 = &self.w1[feature(p, b.mailbox[cap_sq] as usize, cap_sq)];
+                for i in 0..HIDDEN {
+                    v[i] = old[i].wrapping_add(a1[i]).wrapping_sub(s1[i]).wrapping_sub(s2[i]);
+                }
+            } else {
+                for i in 0..HIDDEN {
+                    v[i] = old[i].wrapping_add(a1[i]).wrapping_sub(s1[i]);
+                }
             }
         }
         acc
@@ -134,14 +163,23 @@ impl Net {
     /// Centipawns for the side to move.
     #[inline]
     pub fn evaluate(&self, acc: &Accumulator, stm: usize) -> i32 {
-        let (us, them) = (&acc.v[stm], &acc.v[stm ^ 1]);
-        // (a * w) fits i32; the square needs room, so the sum is i64.
-        let mut sum: i64 = 0;
-        for i in 0..HIDDEN {
-            let a = (us[i] as i32).clamp(0, QA);
-            let c = (them[i] as i32).clamp(0, QA);
-            sum += (a * self.w2[i] as i32) as i64 * a as i64 + (c * self.w2[HIDDEN + i] as i32) as i64 * c as i64;
+        #[cfg(target_arch = "x86_64")]
+        if avx2() {
+            // SAFETY: the CPU reported AVX2.
+            return unsafe { self.evaluate_avx2(acc, stm) };
         }
+        self.evaluate_plain(acc, stm)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    unsafe fn evaluate_avx2(&self, acc: &Accumulator, stm: usize) -> i32 {
+        self.evaluate_plain(acc, stm)
+    }
+
+    #[inline(always)]
+    fn evaluate_plain(&self, acc: &Accumulator, stm: usize) -> i32 {
+        let sum = half(&acc.v[stm], &self.w2[..HIDDEN]) + half(&acc.v[stm ^ 1], &self.w2[HIDDEN..]);
         ((sum / QA as i64 + self.b2 as i64) * SCALE as i64 / (QA * QB) as i64) as i32
     }
 
@@ -199,6 +237,35 @@ impl Net {
     }
 }
 
+/// Whether this CPU has AVX2 (asked once).
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+fn avx2() -> bool {
+    static HAS: OnceLock<bool> = OnceLock::new();
+    *HAS.get_or_init(|| std::is_x86_feature_detected!("avx2"))
+}
+
+/// Output weights stay within this, so a clipped activation times a weight fits i16
+/// (255 * 127) and 128 such products times the activation again fit i32.
+pub const W2_MAX: i16 = 127;
+const LANES: usize = 128;
+
+/// One half's SCReLU sum: Σ clamp(v)² · w, exact. Written so the compiler can use
+/// 16-bit multiplies with 32-bit sums (several times faster than 64-bit math).
+#[inline(always)]
+fn half(v: &[i16; HIDDEN], w: &[i16]) -> i64 {
+    let mut total = 0i64;
+    for (vc, wc) in v.chunks_exact(LANES).zip(w.chunks_exact(LANES)) {
+        let mut s = 0i32;
+        for i in 0..LANES {
+            let a = vc[i].clamp(0, QA as i16);
+            s += (a * wc[i]) as i32 * a as i32;
+        }
+        total += s as i64;
+    }
+    total
+}
+
 /// See [`Net::view`].
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct NetView {
@@ -217,12 +284,6 @@ fn add(v: &mut [i16; HIDDEN], w: &[i16; HIDDEN]) {
     }
 }
 
-#[inline(always)]
-fn sub(v: &mut [i16; HIDDEN], w: &[i16; HIDDEN]) {
-    for i in 0..HIDDEN {
-        v[i] = v[i].wrapping_sub(w[i]);
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -241,6 +302,18 @@ mod tests {
         Net { w1, b1: std::array::from_fn(|_| r() + 40), w2: std::array::from_fn(|_| r()), b2: 77 }
     }
 
+    /// The plain 64-bit sum the fast one must equal.
+    fn reference(net: &Net, acc: &Accumulator, stm: usize) -> i32 {
+        let mut sum: i64 = 0;
+        for (p, base) in [(stm, 0), (stm ^ 1, HIDDEN)] {
+            for i in 0..HIDDEN {
+                let a = (acc.v[p][i] as i64).clamp(0, QA as i64);
+                sum += a * a * net.w2[base + i] as i64;
+            }
+        }
+        ((sum / QA as i64 + net.b2 as i64) * SCALE as i64 / (QA * QB) as i64) as i32
+    }
+
     #[test]
     fn incremental_updates_match_a_refresh() {
         let net = tiny_net();
@@ -257,6 +330,7 @@ mod tests {
             b = b.play(m);
             let fresh = net.refresh(&b);
             assert_eq!(acc.v, fresh.v, "after {}", m.uci());
+            assert_eq!(net.evaluate(&acc, b.stm), reference(&net, &acc, b.stm));
         }
         let v = net.view(&b, 12);
         assert_eq!(v.hidden.len(), 12);

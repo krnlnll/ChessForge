@@ -355,7 +355,7 @@ impl FloatNet {
         nnue::Net {
             w1: (0..INPUTS).map(|f| std::array::from_fn(|j| q(self.w1[f * HIDDEN + j], nnue::QA))).collect(),
             b1: std::array::from_fn(|j| q(self.b1[j], nnue::QA)),
-            w2: std::array::from_fn(|j| q(self.w2[j], nnue::QB)),
+            w2: std::array::from_fn(|j| q(self.w2[j], nnue::QB).clamp(-nnue::W2_MAX, nnue::W2_MAX)),
             b2: (self.b2 * (nnue::QA * nnue::QB) as f32).round() as i32,
         }
     }
