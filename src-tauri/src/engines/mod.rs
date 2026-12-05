@@ -6,6 +6,7 @@ pub mod styles;
 pub mod tablebase;
 pub mod xboard;
 pub mod uci;
+pub mod uci_server;
 
 use crate::core::rules::{Position, Rules};
 use internal::{InternalEngine, Limits, MATE};
@@ -224,6 +225,8 @@ pub struct EngineHost {
     xboard: HashMap<String, xboard::XboardEngine>,
     /// Last best score per engine and board (the style-shifting engines read it).
     last_score: HashMap<String, i32>,
+    /// The score before that (Max thinks longer when the two differ a lot).
+    prev_score: HashMap<String, i32>,
     rng: Option<Rng>,
     /// Analysis that keeps the spec's style (roundtable voices).
     keep_style: bool,
@@ -274,7 +277,9 @@ impl EngineHost {
         if input.rules.board.humans_only() {
             return Err(HUMANS_ONLY.into());
         }
-        let mut st = strength_for_elo(if analyze { None } else { spec.elo });
+        let max = !analyze && spec.style == Style::Max;
+        // Max always plays at full strength.
+        let mut st = strength_for_elo(if analyze || max { None } else { spec.elo });
         let shift_key = format!("{}@{}", spec.id, input.rules.board.id);
         let style = if analyze {
             Style::Default
@@ -297,9 +302,22 @@ impl EngineHost {
         }
         let policy = Policy { style, chaos: spec.chaos, blunder_rate: st.blunder_rate, temperature: st.temperature };
         let ranked_needed = analyze || policy.needs_ranked();
-        let depth = spec.depth.unwrap_or(64).min(st.depth);
-        let nodes = spec.nodes.unwrap_or(u64::MAX).min(st.nodes);
+        let (depth, nodes) = if max { (64, u64::MAX) } else { (spec.depth.unwrap_or(64).min(st.depth), spec.nodes.unwrap_or(u64::MAX).min(st.nodes)) };
         let r = input.rules.clone();
+        // Max: half as much time again when the position is critical (in check, or its
+        // evaluation swung since its previous move), unless the clock is already short.
+        let last = self.last_score.get(&shift_key).copied();
+        let swing = match (last, self.prev_score.get(&shift_key).copied()) {
+            (Some(a), Some(b)) => (a - b).abs() >= 60,
+            _ => false,
+        };
+        let move_time_ms = if max && spec.pressure == 0.0 && (swing || r.in_check(&input.pos, input.pos.side as usize)) { spec.move_time_ms * 3 / 2 } else { spec.move_time_ms };
+        // Max: a draw is avoided when it is better and welcome when it is worse.
+        let contempt = match last.unwrap_or(0) {
+            s if s > 100 => 30,
+            s if s < -150 => -40,
+            _ => 10,
+        };
         let legal = r.legal_moves(&input.pos);
         if legal.is_empty() {
             return Err("no legal moves".into());
@@ -322,12 +340,15 @@ impl EngineHost {
                 let neutral = analyze && !self.keep_style;
                 let tracer = self.brain.clone().map(|(sink, cap)| internal::brain::Tracer::new(r.clone(), input.pos, sink, spec.name.clone(), cap));
                 let eng = self.internal_for(&key, &r);
-                eng.configure(internal::tune::current());
+                eng.configure(if max { internal::SearchFeatures::max() } else { internal::tune::current() });
                 eng.params = if neutral { Default::default() } else if !analyze && style != spec.style { styles::eval_params(style) } else { spec.params.or_else(|| internal::tune::texel().filter(|_| spec.style == Style::Default)).unwrap_or_else(|| styles::eval_params(spec.style)) };
+                if max {
+                    eng.params.contempt = contempt;
+                }
                 eng.set_net(if spec.net { internal::net::current() } else { None });
                 eng.noise = st.noise;
                 eng.set_seed(seed);
-                let limits = Limits { max_depth: depth, max_nodes: nodes, move_time_ms: spec.move_time_ms };
+                let limits = Limits { max_depth: depth, max_nodes: nodes, move_time_ms };
                 eng.brain = tracer;
                 let res = eng.search(&input.pos, &input.history, limits, ranked_needed, stop);
                 eng.brain = None;
@@ -347,10 +368,10 @@ impl EngineHost {
                     Some(_) => return Err(VARIANT_NOTICE.into()),
                     None => e.set_option("UCI_Variant", "chess")?,
                 }
-                e.limit_strength(if analyze { None } else { spec.elo })?;
+                e.limit_strength(if analyze || max { None } else { spec.elo })?;
                 let multipv = if ranked_needed { legal.len().min(if analyze || spec.style == Style::Endgame { 64 } else { 8 }) } else { 1 } as u32;
                 let t0 = std::time::Instant::now();
-                let res = e.go(input.start_fen.as_deref(), &input.moves, spec.depth, spec.nodes, spec.move_time_ms, multipv, &stop)?;
+                let res = e.go(input.start_fen.as_deref(), &input.moves, spec.depth, spec.nodes, move_time_ms, multipv, &stop)?;
                 let name = e.name.clone();
                 let mut ranked: Vec<RankedMove> = res.lines.iter().filter_map(|l| l.pv.first().map(|m| RankedMove { uci: m.clone(), score: l.score })).collect();
                 if ranked.is_empty() || ranked[0].uci != res.bestmove {
@@ -407,7 +428,9 @@ impl EngineHost {
         let idx = if analyze { 0 } else { styles::choose(&policy, &cands, self.rng()) };
         let best_score = ranked[0].score;
         if !analyze {
-            self.last_score.insert(shift_key, best_score);
+            if let Some(old) = self.last_score.insert(shift_key.clone(), best_score) {
+                self.prev_score.insert(shift_key, old);
+            }
         }
         let chosen = ranked[idx].clone();
         let resign = !analyze && spec.resign && spec.style == Style::Endgame && best_score < spec.resign_below_cp;
@@ -415,6 +438,7 @@ impl EngineHost {
             (true, _) => String::new(),
             (_, Style::Endgame) => "Throwing on purpose (joke/trainer mode).".into(),
             (_, Style::Unpredictable) => format!("Chaos {:.0}% — for fun, not strength.", spec.chaos * 100.0),
+            (_, Style::Max) if move_time_ms > spec.move_time_ms => "Critical position: thinking longer.".into(),
             _ if style != spec.style => format!("Style shift: {:?} for now (score {}).", style, best_score),
             _ if spec.human_clock && spec.pressure > 0.5 => "Short of time: thinking less.".into(),
             _ if r.n_teams() > 2 => "Multi-player board: best-reply search, limited strength.".into(),

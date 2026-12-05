@@ -13,6 +13,7 @@ export const signed = (n: number, digits = 0) => `${n >= 0 ? "+" : "−"}${Math.
 export const SWITCH_KEYS = [
   "pvs", "aspiration", "lmr", "nullMove", "futility", "reverseFutility", "lateMovePruning", "iir", "historyMalus", "losingCaptures", "checkExtension", "smartTime",
   "countermove", "contHistory", "correction", "singular", "probcut", "hangingPrune",
+  "see", "captureHistory", "razoring", "mateDistance", "recaptureExt", "pawn7Ext", "lmrLog", "nullVerify", "qChecks", "evalCache",
 ] as const satisfies readonly (keyof SearchFeatures)[];
 export type SwitchKey = (typeof SWITCH_KEYS)[number];
 /** Note id of a switch (the Lab's notes use "lmp" for late move pruning). */
@@ -95,7 +96,7 @@ export function ConfigPicker({ label, value, onChange, lab, profiles }: { label:
       {open && (
         <div className="lab-switch-grid">
           {SWITCH_KEYS.map((k) => (
-            <label key={k} className="lab-check"><input type="checkbox" checked={!!value.features[k]} onChange={(e) => set({ [k]: e.target.checked } as Partial<SearchFeatures>)} /> {t(`lab.n.${noteOf(k)}`)}</label>
+            <label key={k} className="lab-check" title={t(`lab.risk.${k}`)}><input type="checkbox" checked={!!value.features[k]} onChange={(e) => set({ [k]: e.target.checked } as Partial<SearchFeatures>)} /> {t(`lab.n.${noteOf(k)}`)}</label>
           ))}
           <MarginInputs specs={lab.marginSpecs} value={value.features} onChange={(margins) => set({ margins })} />
         </div>
@@ -150,7 +151,7 @@ export function BookPlanPicker({ value, onChange, books, label, onError }: { val
           {books.map((b) => <option key={b.id} value={b.id}>{b.builtin ? t(`lab.book.builtin.${b.id}`) : b.name} ({num(b.lines)})</option>)}
         </select>
         <select aria-label={t("lab.book.pick")} value={value.pick} onChange={(e) => onChange({ ...value, pick: e.target.value as BookPlan["pick"], line: null })}>
-          {(["any", "gambits", "credited", "creators", "line"] as const).map((p) => <option key={p} value={p}>{t(`lab.book.pick.${p}`)}</option>)}
+          {(["any", "sound", "gambits", "credited", "creators", "line"] as const).map((p) => <option key={p} value={p}>{t(`lab.book.pick.${p}`)}</option>)}
         </select>
         <label className="lab-margin"><span>{t("lab.book.plies")}</span>
           <input type="number" min={1} max={60} value={value.maxPlies} onChange={(e) => onChange({ ...value, maxPlies: Math.min(60, Math.max(1, Number(e.target.value) || 1)) })} />
@@ -223,4 +224,4 @@ export function Note({ text, onClose }: { text: string; onClose: () => void }) {
 }
 
 /** Fill the SPRT / league settings with sensible defaults. */
-export const defaultMatch = (): import("./api").MatchSettings => ({ ms: 60, openings: defaultPlan(), maxGames: 400, workers: 0, elo0: 0, elo1: 15, seed: 1 });
+export const defaultMatch = (): import("./api").MatchSettings => ({ ms: 60, nodes: 0, openings: defaultPlan(), maxGames: 400, workers: 0, elo0: 0, elo1: 15, seed: 1 });

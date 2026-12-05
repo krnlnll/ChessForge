@@ -35,6 +35,9 @@ pub struct Contender {
     /// The anchor's program, filled in from your installed engines (never from the UI).
     #[serde(skip)]
     pub anchor_path: Option<String>,
+    /// Evaluation weights for the internal engine (None = the built-in ones).
+    #[serde(default)]
+    pub params: Option<crate::engines::internal::eval::EvalParams>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -42,6 +45,9 @@ pub struct Contender {
 pub struct MatchSettings {
     /// Thinking time per move.
     pub ms: u64,
+    /// Nodes per move instead of time (0 = use the time). Results then do not depend
+    /// on how busy the machine is.
+    pub nodes: u64,
     /// Where the starting moves come from (each played twice, colours swapped).
     pub openings: BookPlan,
     pub max_games: u32,
@@ -55,13 +61,14 @@ pub struct MatchSettings {
 
 impl Default for MatchSettings {
     fn default() -> Self {
-        MatchSettings { ms: 60, openings: BookPlan { book: books::NAMED_ID.into(), pick: Pick::Any, line: None, max_plies: 8 }, max_games: 400, workers: 0, elo0: 0.0, elo1: 15.0, seed: 1 }
+        MatchSettings { ms: 60, nodes: 0, openings: BookPlan { book: books::NAMED_ID.into(), pick: Pick::Any, line: None, max_plies: 8 }, max_games: 400, workers: 0, elo0: 0.0, elo1: 15.0, seed: 1 }
     }
 }
 
 impl MatchSettings {
     pub fn sanitized(mut self) -> Self {
         self.ms = self.ms.clamp(10, 5000);
+        self.nodes = self.nodes.min(10_000_000);
         self.max_games = (self.max_games.clamp(2, 4000) / 2) * 2;
         let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2) as u32;
         self.workers = if self.workers == 0 { cores.saturating_sub(1).max(1) } else { self.workers }.clamp(1, 16);
@@ -143,6 +150,21 @@ fn decide(current: &'static str, games: u32, llr: f64, lo: f64, hi: f64) -> &'st
     }
 }
 
+/// Elo margin (95 %) from pair results: penta[k] = pairs where the first side scored
+/// k/2 points over the two games of the pair. Pairs share an opening, so this margin
+/// is the honest one; the per-game margin assumes games are independent.
+pub fn penta_error(penta: &[u32; 5]) -> f64 {
+    let n: u32 = penta.iter().sum();
+    if n < 2 {
+        return 0.0;
+    }
+    let n = n as f64;
+    let mean = penta.iter().enumerate().map(|(k, c)| k as f64 / 4.0 * *c as f64).sum::<f64>() / n;
+    let var = penta.iter().enumerate().map(|(k, c)| (k as f64 / 4.0 - mean).powi(2) * *c as f64).sum::<f64>() / n;
+    let se = (var / n).sqrt();
+    ((elo_of(mean + 1.96 * se) - elo_of(mean - 1.96 * se)) / 2.0).min(999.0)
+}
+
 pub fn sprt(r: &Wdl, elo0: f64, elo1: f64) -> (f64, f64, f64) {
     let (lower, upper) = ((0.05f64 / 0.95).ln(), (0.95f64 / 0.05).ln());
     let n = r.games() as f64;
@@ -168,7 +190,13 @@ fn player(c: &Contender, rules: &Arc<Rules>) -> Result<Player, String> {
             e.limit_strength(c.anchor_elo)?;
             Ok(Player::Uci(Box::new(e)))
         }
-        None => Ok(Player::Internal(Box::new(InternalEngine::with_features(rules.clone(), SearchFeatures { threads: 1, ..c.features })))),
+        None => {
+            let mut e = InternalEngine::with_features(rules.clone(), SearchFeatures { threads: 1, ..c.features });
+            if let Some(p) = c.params {
+                e.params = p;
+            }
+            Ok(Player::Internal(Box::new(e)))
+        }
     }
 }
 
@@ -190,7 +218,7 @@ struct Side<'a> {
 
 /// One game from `opening` (uci moves), with adjudication: a side that sees itself
 /// 10 pawns up (or down) for 4 moves in a row wins (loses); a long quiet equal game is a draw.
-fn play(rules: &Arc<Rules>, white: Side, black: Side, opening: &[String], ms: u64, seed: u64, stop: &AtomicBool) -> Result<GameOut, String> {
+fn play(rules: &Arc<Rules>, white: Side, black: Side, opening: &[String], ms: u64, nodes: u64, seed: u64, stop: &AtomicBool) -> Result<GameOut, String> {
     let mut g = Game::new(rules.clone());
     let mut moves: Vec<String> = vec![];
     for u in opening {
@@ -224,12 +252,12 @@ fn play(rules: &Arc<Rules>, white: Side, black: Side, opening: &[String], ms: u6
             Some((u, _)) => (u, None),
             None => match s.p {
                 Player::Internal(e) => {
-                    let res = e.search(g.current(), &g.history_hashes(), Limits { max_depth: 64, max_nodes: u64::MAX, move_time_ms: ms }, false, None);
+                    let res = e.search(g.current(), &g.history_hashes(), if nodes > 0 { Limits { max_depth: 64, max_nodes: nodes, move_time_ms: u64::MAX / 4 } } else { Limits { max_depth: 64, max_nodes: u64::MAX, move_time_ms: ms } }, false, None);
                     let best = res.moves.first().ok_or("no move")?;
                     (rules.uci(best.mv), Some(best.score))
                 }
                 Player::Uci(e) => {
-                    let res = e.go(None, &moves, None, None, ms, 1, stop)?;
+                    let res = e.go(None, &moves, None, (nodes > 0).then_some(nodes), if nodes > 0 { 60_000 } else { ms }, 1, stop)?;
                     (res.bestmove.clone(), res.lines.first().map(|l| l.score))
                 }
             },
@@ -288,6 +316,7 @@ pub struct Pairing<'a> {
     pub b_lines: &'a [BookLine],
     pub openings: &'a [(String, Vec<String>)],
     pub ms: u64,
+    pub nodes: u64,
     pub seed: u64,
 }
 
@@ -318,8 +347,8 @@ pub fn run_pairs(p: &Pairing, pairs: usize, workers: usize, stop: &AtomicBool, o
                     }
                     let (_, opening) = &p.openings[i % p.openings.len()];
                     let seed = p.seed ^ (i as u64).wrapping_mul(0x9E37_79B9);
-                    let g1 = play(p.rules, Side { p: &mut pa, c: p.a, lines: p.a_lines }, Side { p: &mut pb, c: p.b, lines: p.b_lines }, opening, p.ms, seed, stop);
-                    let g2 = g1.as_ref().ok().map(|_| play(p.rules, Side { p: &mut pb, c: p.b, lines: p.b_lines }, Side { p: &mut pa, c: p.a, lines: p.a_lines }, opening, p.ms, seed ^ 1, stop));
+                    let g1 = play(p.rules, Side { p: &mut pa, c: p.a, lines: p.a_lines }, Side { p: &mut pb, c: p.b, lines: p.b_lines }, opening, p.ms, p.nodes, seed, stop);
+                    let g2 = g1.as_ref().ok().map(|_| play(p.rules, Side { p: &mut pb, c: p.b, lines: p.b_lines }, Side { p: &mut pa, c: p.a, lines: p.a_lines }, opening, p.ms, p.nodes, seed ^ 1, stop));
                     match (g1, g2) {
                         (Ok(x), Some(Ok(y))) => {
                             if !on_pair(i, x.white, 1.0 - y.white) {
@@ -349,14 +378,15 @@ pub fn run_pairs(p: &Pairing, pairs: usize, workers: usize, stop: &AtomicBool, o
 /// or the game limit is reached.
 pub fn sprt_match(ctx: &Ctx, rules: &Arc<Rules>, a: &Contender, b: &Contender, a_lines: &[BookLine], b_lines: &[BookLine], openings: &[(String, Vec<String>)], s: &MatchSettings) -> Result<serde_json::Value, String> {
     let wdl = Mutex::new(Wdl::default());
+    let penta = Mutex::new([0u32; 5]);
     let curve: Mutex<Vec<(u32, f64, f64)>> = Mutex::new(vec![]);
     let verdict: Mutex<&'static str> = Mutex::new("running");
-    let pairing = Pairing { rules, a, b, a_lines, b_lines, openings, ms: s.ms, seed: s.seed };
-    let report = |r: &Wdl, curve: &[(u32, f64, f64)], verdict: &str| {
+    let pairing = Pairing { rules, a, b, a_lines, b_lines, openings, ms: s.ms, nodes: s.nodes, seed: s.seed };
+    let report = |r: &Wdl, p: &[u32; 5], curve: &[(u32, f64, f64)], verdict: &str| {
         let (e, err) = elo(r);
         let (llr, lo, hi) = sprt(r, s.elo0, s.elo1);
         json!({ "a": a.name, "b": b.name, "wdl": r, "elo": e, "eloError": err, "llr": llr, "lower": lo, "upper": hi, "elo0": s.elo0, "elo1": s.elo1,
-                "verdict": verdict, "curve": curve, "ms": s.ms, "openingBook": s.openings.book, "maxGames": s.max_games,
+                "verdict": verdict, "penta": p, "pentaError": penta_error(p), "curve": curve, "ms": s.ms, "nodes": s.nodes, "openingBook": s.openings.book, "maxGames": s.max_games,
                 "anchor": a.anchor.is_some() || b.anchor.is_some(), "anchorElo": b.anchor_elo.or(a.anchor_elo) })
     };
     let stop = ctx.stop_flag();
@@ -364,13 +394,15 @@ pub fn sprt_match(ctx: &Ctx, rules: &Arc<Rules>, a: &Contender, b: &Contender, a
         let mut r = wdl.lock().unwrap_or_else(|e| e.into_inner());
         r.add(x);
         r.add(y);
+        let mut p = penta.lock().unwrap_or_else(|e| e.into_inner());
+        p[((x + y) * 2.0).round().clamp(0.0, 4.0) as usize] += 1;
         let (llr, lo, hi) = sprt(&r, s.elo0, s.elo1);
         let mut c = curve.lock().unwrap_or_else(|e| e.into_inner());
         c.push((r.games(), llr, elo(&r).0));
         let mut verdict = verdict.lock().unwrap_or_else(|e| e.into_inner());
         *verdict = decide(*verdict, r.games(), llr, lo, hi);
         let v = *verdict;
-        ctx.progress(r.games() as f32 / s.max_games as f32, report(&r, &c, v));
+        ctx.progress(r.games() as f32 / s.max_games as f32, report(&r, &p, &c, v));
         v == "running"
     })?;
     let r = *wdl.lock().unwrap_or_else(|e| e.into_inner());
@@ -379,7 +411,8 @@ pub fn sprt_match(ctx: &Ctx, rules: &Arc<Rules>, a: &Contender, b: &Contender, a
         v => v,
     };
     let c = curve.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    Ok(report(&r, &c, v))
+    let p = *penta.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(report(&r, &p, &c, v))
 }
 
 /// Ratings from a results table (score[i][j] = points of i against j, games[i][j]):
@@ -436,7 +469,7 @@ pub fn league(ctx: &Ctx, rules: &Arc<Rules>, players: &[Contender], lines: &[Vec
         if stop.load(Ordering::Relaxed) {
             break;
         }
-        let pairing = Pairing { rules, a: &players[i], b: &players[j], a_lines: &lines[i], b_lines: &lines[j], openings, ms: s.ms, seed: s.seed ^ (i * 31 + j) as u64 };
+        let pairing = Pairing { rules, a: &players[i], b: &players[j], a_lines: &lines[i], b_lines: &lines[j], openings, ms: s.ms, nodes: s.nodes, seed: s.seed ^ (i * 31 + j) as u64 };
         run_pairs(&pairing, pairs_each, s.workers as usize, &stop, &|_, x, y| {
             let (mut sc, mut gm) = (score.lock().unwrap_or_else(|e| e.into_inner()), games.lock().unwrap_or_else(|e| e.into_inner()));
             sc[i][j] += x + y;
@@ -505,10 +538,10 @@ pub fn spsa(ctx: &Ctx, rules: &Arc<Rules>, base: &SearchFeatures, openings: &[(S
         let delta: Vec<f64> = specs.iter().map(|_| if rng.below(2) == 0 { -1.0 } else { 1.0 }).collect();
         let plus: Vec<f64> = theta.iter().zip(&delta).map(|(t, d)| t + ck * d).collect();
         let minus: Vec<f64> = theta.iter().zip(&delta).map(|(t, d)| t - ck * d).collect();
-        let a = Contender { name: "+".into(), features: config(&plus), book: None, anchor: None, anchor_elo: None, anchor_path: None };
+        let a = Contender { name: "+".into(), features: config(&plus), book: None, anchor: None, anchor_elo: None, anchor_path: None, params: None };
         let b = Contender { name: "-".into(), features: config(&minus), ..a.clone() };
         let pts = Mutex::new((0.0f64, 0u32));
-        let pairing = Pairing { rules, a: &a, b: &b, a_lines: &[], b_lines: &[], openings, ms: s.ms, seed: s.seed ^ (k as u64).wrapping_mul(0x5851_F42D) };
+        let pairing = Pairing { rules, a: &a, b: &b, a_lines: &[], b_lines: &[], openings, ms: s.ms, nodes: s.nodes, seed: s.seed ^ (k as u64).wrapping_mul(0x5851_F42D) };
         let offset = (k * s.workers as usize) % openings.len().max(1);
         let rotated: Vec<_> = openings.iter().cycle().skip(offset).take(openings.len()).cloned().collect();
         run_pairs(&Pairing { openings: &rotated, ..pairing }, s.workers as usize, s.workers as usize, &stop, &|_, x, y| {
@@ -544,6 +577,10 @@ mod tests {
         assert!(elo(&even).0.abs() < 1e-9 && elo(&even).1 > 10.0);
         let (llr, lo, hi) = sprt(&even, 0.0, 15.0);
         assert!(llr < 0.0 && lo < 0.0 && hi > 0.0, "an even score leans to H0");
+        // Pairs that always split 1-1 have no spread; mixed pairs do.
+        assert_eq!(penta_error(&[0, 0, 50, 0, 0]), 0.0);
+        let wide = penta_error(&[10, 0, 0, 0, 10]);
+        assert!(wide > 100.0 && penta_error(&[0, 10, 0, 10, 0]) < wide);
         let strong = Wdl { w: 300, d: 100, l: 100 };
         assert!(sprt(&strong, 0.0, 15.0).0 > hi, "a big plus accepts H1");
         assert!((elo_of(0.75) - 190.85).abs() < 0.1);
@@ -575,7 +612,7 @@ mod tests {
     #[test]
     fn a_short_match_plays_both_colours_and_counts_every_game() {
         let rules = Arc::new(crate::core::standard_rules());
-        let a = Contender { name: "A".into(), features: SearchFeatures::default(), book: None, anchor: None, anchor_elo: None, anchor_path: None };
+        let a = Contender { name: "A".into(), features: SearchFeatures::default(), book: None, anchor: None, anchor_elo: None, anchor_path: None, params: None };
         let b = Contender { name: "B".into(), features: SearchFeatures::classic(), ..a.clone() };
         let openings = crate::books::openings(crate::books::named(), &BookPlan { book: books::NAMED_ID.into(), pick: Pick::Any, line: None, max_plies: 6 }, 2, 9);
         let s = MatchSettings { ms: 15, max_games: 4, workers: 2, ..MatchSettings::default() }.sanitized();
@@ -587,7 +624,7 @@ mod tests {
         let alien = Contender { book: Some(BookPlan { book: books::NAMED_ID.into(), pick: Pick::Line, line: Some("Caro-Kann Defense: Alien Gambit".into()), max_plies: 11 }), ..a.clone() };
         let mut pa = player(&alien, &rules).unwrap();
         let mut pb = player(&b, &rules).unwrap();
-        let out = play(&rules, Side { p: &mut pa, c: &alien, lines: crate::books::named() }, Side { p: &mut pb, c: &b, lines: &[] }, &[], 15, 3, &AtomicBool::new(false)).unwrap();
+        let out = play(&rules, Side { p: &mut pa, c: &alien, lines: crate::books::named() }, Side { p: &mut pb, c: &b, lines: &[] }, &[], 15, 0, 3, &AtomicBool::new(false)).unwrap();
         assert!(out.plies >= 1);
     }
 
@@ -633,10 +670,57 @@ mod strength {
             if only.as_deref().is_some_and(|o| o != name) {
                 continue;
             }
-            let a = Contender { name: "default".into(), features: d, book: None, anchor: None, anchor_elo: None, anchor_path: None };
+            let a = Contender { name: "default".into(), features: d, book: None, anchor: None, anchor_elo: None, anchor_path: None, params: None };
             let b = Contender { name: name.into(), features: other, ..a.clone() };
             let v = sprt_match(&super::super::jobs::detached(), &rules, &a, &b, &[], &[], &openings, &s).unwrap();
             println!("default vs {:<18} {} elo {:+.0} +- {:.0} llr {:.2} {}", name, v["wdl"], v["elo"].as_f64().unwrap(), v["eloError"].as_f64().unwrap(), v["llr"].as_f64().unwrap(), v["verdict"]);
+        }
+    }
+}
+
+
+/// Strength of Wave 10 against the search and evaluation Wave 9 left:
+/// `cargo test --release --lib wave10_matches -- --ignored --nocapture`
+/// (W10_ONLY=<name> runs one row; W10_GAMES sets the games per row; W10_MS the time).
+#[cfg(test)]
+mod strength10 {
+    use super::*;
+    use crate::engines::internal::eval::EvalParams;
+
+    #[test]
+    #[ignore]
+    fn wave10_matches() {
+        let rules = Arc::new(crate::core::standard_rules());
+        let games: u32 = std::env::var("W10_GAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
+        let ms: u64 = std::env::var("W10_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
+        let only = std::env::var("W10_ONLY").ok();
+        let s = MatchSettings { ms, max_games: games, workers: 0, elo0: -10.0, elo1: 10.0, ..MatchSettings::default() }.sanitized();
+        let openings = crate::books::openings(crate::books::named(), &s.openings, games as usize / 2, 13);
+        let d = SearchFeatures::default();
+        let old_eval = EvalParams { threats: 0, tempo: 0, ..EvalParams::default() };
+        let rows: Vec<(&str, SearchFeatures, Option<EvalParams>)> = vec![
+            ("wave 9", SearchFeatures::wave9(), Some(old_eval)),
+            ("wave 9 search", SearchFeatures::wave9(), None),
+            ("old eval terms", d, Some(old_eval)),
+            ("see off", SearchFeatures { see: false, ..d }, None),
+            ("capture_history off", SearchFeatures { capture_history: false, ..d }, None),
+            ("razoring off", SearchFeatures { razoring: false, ..d }, None),
+            ("recapture_ext off", SearchFeatures { recapture_ext: false, ..d }, None),
+            ("pawn7_ext off", SearchFeatures { pawn7_ext: false, ..d }, None),
+            ("lmr_log off", SearchFeatures { lmr_log: false, ..d }, None),
+            ("null_verify off", SearchFeatures { null_verify: false, ..d }, None),
+            ("q_checks on", SearchFeatures { q_checks: true, ..d }, None),
+            ("eval_cache off", SearchFeatures { eval_cache: false, ..d }, None),
+        ];
+        for (name, other, params) in rows {
+            if only.as_deref().is_some_and(|o| !o.split(',').any(|x| x == name)) {
+                continue;
+            }
+            let a = Contender { name: "default".into(), features: d, book: None, anchor: None, anchor_elo: None, anchor_path: None, params: None };
+            let b = Contender { name: name.into(), features: other, params, ..a.clone() };
+            let t = std::time::Instant::now();
+            let v = sprt_match(&super::super::jobs::detached(), &rules, &a, &b, &[], &[], &openings, &s).unwrap();
+            println!("default vs {:<20} {} elo {:+.0} +- {:.0} llr {:.2} {} ({} s)", name, v["wdl"], v["elo"].as_f64().unwrap(), v["eloError"].as_f64().unwrap(), v["llr"].as_f64().unwrap(), v["verdict"], t.elapsed().as_secs());
         }
     }
 }

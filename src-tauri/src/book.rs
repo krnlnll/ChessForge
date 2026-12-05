@@ -25,6 +25,9 @@ pub struct BookLine {
     /// "creator", "played" or "named" (see `named_book.tsv`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
+    /// The engine's evaluation after the line, centipawns for White (built-in lines).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eval: Option<i32>,
 }
 
 pub fn defaults() -> Vec<BookLine> {
@@ -33,7 +36,7 @@ pub fn defaults() -> Vec<BookLine> {
         .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
         .filter_map(|l| {
             let mut p = l.splitn(3, '\t');
-            Some(BookLine { eco: p.next()?.into(), name: p.next()?.into(), moves: p.next()?.into(), by: None, role: None })
+            Some(BookLine { eco: p.next()?.into(), name: p.next()?.into(), moves: p.next()?.into(), by: None, role: None, eval: None })
         })
         .collect()
 }
@@ -135,9 +138,9 @@ mod tests {
         assert!(c.iter().all(|(u, _)| u == "g1f3") && c.len() == 2, "{:?}", c);
         // An illegal user line is refused with its name.
         let db = crate::data::Db::open(&std::env::temp_dir().join(format!("cf-book-{}.db", std::process::id()))).unwrap();
-        let bad = BookLine { eco: "Z00".into(), name: "Nonsense".into(), moves: "1. e4 e5 2. Ke3".into(), by: None, role: None };
+        let bad = BookLine { eco: "Z00".into(), name: "Nonsense".into(), moves: "1. e4 e5 2. Ke3".into(), by: None, role: None, eval: None };
         assert!(save(&db, vec![bad]).unwrap_err().starts_with("book line Nonsense: "));
-        let mine = BookLine { eco: "C20".into(), name: "My line".into(), moves: "1. e4 e5 2. Qh5".into(), by: None, role: None };
+        let mine = BookLine { eco: "C20".into(), name: "My line".into(), moves: "1. e4 e5 2. Qh5".into(), by: None, role: None, eval: None };
         assert_eq!(save(&db, vec![mine.clone()]).unwrap(), vec![mine]);
         assert_eq!(load(&db).len(), 1);
         assert_eq!(reset(&db).unwrap().len(), 20);

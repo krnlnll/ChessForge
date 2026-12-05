@@ -1,5 +1,6 @@
 [package]
 name = "chessforge"
+default-run = "chessforge"
 version = "0.1.0"
 edition = "2021"
 description = "ChessForge — local chess studio with custom pieces, boards and engines"
@@ -7,6 +8,19 @@ description = "ChessForge — local chess studio with custom pieces, boards and 
 [lib]
 name = "chessforge_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "chessforge"
+path = "src/main.rs"
+
+# The engine alone, for other chess programs: cargo build --release --bin chessforge-engine --features engine-bin
+[[bin]]
+name = "chessforge-engine"
+path = "src/bin/chessforge-engine.rs"
+required-features = ["engine-bin"]
+
+[features]
+engine-bin = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

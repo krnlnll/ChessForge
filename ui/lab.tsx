@@ -27,7 +27,17 @@ interface LabNode { id: string; folder: FolderId; kind: Kind; links: string[]; f
 
 export const NODES: LabNode[] = [
   { id: "root", folder: "search", kind: "core", links: ["negamax", "aspiration", "smartTime", "threads", "multi"] },
-  { id: "negamax", folder: "search", kind: "core", links: ["pvs", "lmr", "nullMove", "futility", "reverseFutility", "lmp", "iir", "checkExtension", "singular", "probcut", "hangingPrune", "tt", "ordering", "quiescence"] },
+  { id: "negamax", folder: "search", kind: "core", links: ["pvs", "lmr", "nullMove", "futility", "reverseFutility", "lmp", "iir", "checkExtension", "singular", "probcut", "hangingPrune", "tt", "ordering", "quiescence", "see", "razoring", "mateDistance", "recaptureExt", "pawn7Ext"] },
+  { id: "mateDistance", folder: "search", kind: "switch", links: [], feature: "mateDistance" },
+  { id: "recaptureExt", folder: "search", kind: "switch", links: [], feature: "recaptureExt" },
+  { id: "pawn7Ext", folder: "search", kind: "switch", links: [], feature: "pawn7Ext" },
+  { id: "qChecks", folder: "search", kind: "switch", links: ["tt"], feature: "qChecks" },
+  { id: "see", folder: "pruning", kind: "switch", links: ["ordering"], feature: "see" },
+  { id: "razoring", folder: "pruning", kind: "switch", links: ["quiescence"], feature: "razoring" },
+  { id: "lmrLog", folder: "pruning", kind: "switch", links: ["lmr"], feature: "lmrLog" },
+  { id: "nullVerify", folder: "pruning", kind: "switch", links: ["nullMove"], feature: "nullVerify" },
+  { id: "captureHistory", folder: "ordering", kind: "switch", links: [], feature: "captureHistory" },
+  { id: "evalCache", folder: "eval", kind: "switch", links: [], feature: "evalCache" },
   { id: "pvs", folder: "search", kind: "switch", links: [], feature: "pvs" },
   { id: "aspiration", folder: "search", kind: "switch", links: [], feature: "aspiration" },
   { id: "checkExtension", folder: "search", kind: "switch", links: [], feature: "checkExtension" },
@@ -35,7 +45,7 @@ export const NODES: LabNode[] = [
   { id: "smartTime", folder: "search", kind: "switch", links: [], feature: "smartTime" },
   { id: "singular", folder: "search", kind: "switch", links: ["tt"], feature: "singular" },
   { id: "multi", folder: "search", kind: "resource", links: ["evaluation"] },
-  { id: "quiescence", folder: "search", kind: "core", links: ["losingCaptures", "evaluation"] },
+  { id: "quiescence", folder: "search", kind: "core", links: ["losingCaptures", "evaluation", "qChecks", "see"] },
   { id: "nullMove", folder: "pruning", kind: "switch", links: [], feature: "nullMove" },
   { id: "lmr", folder: "pruning", kind: "switch", links: ["ordering"], feature: "lmr" },
   { id: "futility", folder: "pruning", kind: "switch", links: ["evaluation"], feature: "futility" },
@@ -44,12 +54,12 @@ export const NODES: LabNode[] = [
   { id: "lmp", folder: "pruning", kind: "switch", links: ["ordering"], feature: "lateMovePruning" },
   { id: "probcut", folder: "pruning", kind: "switch", links: ["quiescence"], feature: "probcut" },
   { id: "hangingPrune", folder: "pruning", kind: "switch", links: ["evaluation"], feature: "hangingPrune" },
-  { id: "ordering", folder: "ordering", kind: "core", links: ["tt", "historyMalus", "countermove", "contHistory"] },
+  { id: "ordering", folder: "ordering", kind: "core", links: ["tt", "historyMalus", "countermove", "contHistory", "captureHistory"] },
   { id: "historyMalus", folder: "ordering", kind: "switch", links: [], feature: "historyMalus" },
   { id: "countermove", folder: "ordering", kind: "switch", links: [], feature: "countermove" },
   { id: "contHistory", folder: "ordering", kind: "switch", links: [], feature: "contHistory" },
   { id: "tt", folder: "ordering", kind: "core", links: ["hash"] },
-  { id: "evaluation", folder: "eval", kind: "core", links: ["net", "correction"] },
+  { id: "evaluation", folder: "eval", kind: "core", links: ["net", "correction", "evalCache"] },
   { id: "correction", folder: "eval", kind: "switch", links: [], feature: "correction" },
   { id: "net", folder: "eval", kind: "core", links: [] },
   { id: "threads", folder: "hardware", kind: "resource", links: ["tt"], feature: "threads" },
@@ -140,6 +150,13 @@ function metric(id: string, s: SearchStats, lab: LabView): string | null {
     case "probcut": return t("lab.m.count", { n: num(s.probcutCuts) });
     case "singular": return t("lab.m.count", { n: num(s.singularExtensions) });
     case "hangingPrune": return t("lab.m.count", { n: num(s.hangingPrunes) });
+    case "see": return t("lab.m.count", { n: num(s.seePrunes) });
+    case "razoring": return t("lab.m.count", { n: num(s.razorCuts) });
+    case "mateDistance": return t("lab.m.count", { n: num(s.mateDistanceCuts) });
+    case "recaptureExt": case "pawn7Ext": return t("lab.m.ext", { n: num(s.moveExtensions) });
+    case "nullVerify": return t("lab.m.verify", { n: num(s.nullVerifications), bad: num(s.nullRefuted) });
+    case "qChecks": return t("lab.m.count", { n: num(s.qChecks) });
+    case "evalCache": return t("lab.m.cache", { n: num(s.evalCacheHits) });
     case "countermove": return t("lab.m.cuts", { n: num(s.cutCounter), share: pct(s.cutCounter, s.betaCutoffs) });
     case "aspiration": return t("lab.m.asp", { n: num(s.aspirationFails) });
     case "ordering": return t("lab.m.order", { first: pct(s.firstMoveCutoffs, s.betaCutoffs) });

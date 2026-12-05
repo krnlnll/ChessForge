@@ -7,8 +7,8 @@ import { api, type LabProfile, type LabView, type TreeView } from "./api";
 import { choiceFrom, ConfigPicker, FenBoard, num, type ConfigChoice } from "./labkit";
 import { t } from "./i18n";
 
-const CUT = new Set(["failHigh", "ttCut", "reverseFutility", "nullMove", "probcut"]);
-const PRUNED = new Set(["lateMovePruned", "futilityPruned", "hangingPruned"]);
+const CUT = new Set(["failHigh", "ttCut", "reverseFutility", "nullMove", "probcut", "razored"]);
+const PRUNED = new Set(["lateMovePruned", "futilityPruned", "hangingPruned", "seePruned"]);
 const tone = (c: string) => (CUT.has(c) ? "cut" : PRUNED.has(c) ? "pruned" : c === "quiescence" ? "q" : c === "failLow" ? "low" : "plain");
 const score = (s: number) => (Math.abs(s) >= 30000 ? (s > 0 ? "M" : "−M") : `${s >= 0 ? "+" : "−"}${(Math.abs(s) / 100).toFixed(2)}`);
 

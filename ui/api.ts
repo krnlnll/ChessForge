@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 export type Style =
   | "default" | "aggressive" | "defensive" | "human" | "unpredictable"
-  | "endgame" | "magnus" | "fischer" | "kasparov" | "capablanca" | "romantic" | "positional";
+  | "endgame" | "magnus" | "fischer" | "kasparov" | "capablanca" | "romantic" | "positional" | "max";
 
 export type Backend = { type: "internal" } | { type: "uci"; path: string } | { type: "xboard"; path: string };
 
@@ -242,7 +242,7 @@ export interface Reach { dx: number; dy: number; moves: boolean; captures: boole
 export interface Opening { eco: string; name: string }
 export interface BookLine { eco: string; name: string; moves: string; by?: string; role?: "creator" | "played" | "named" }
 export interface BookInfo { id: string; name: string; lines: number; builtin: boolean; editable: boolean; credited: number }
-export type BookPick = "any" | "gambits" | "credited" | "creators" | "line";
+export type BookPick = "any" | "gambits" | "credited" | "creators" | "line" | "sound";
 export interface BookPlan { book: string; pick: BookPick; line: string | null; maxPlies: number }
 export interface OpeningInfo { current: Opening | null; moves: { uci: string; san: string; opening: Opening | null; book: Opening | null; games: number; wins: number; draws: number; losses: number }[] }
 export interface PgnSummary { index: number; white: string; black: string; event: string; date: string; result: string; plies: number; error: string | null }
@@ -304,9 +304,10 @@ export interface SearchFeatures {
   pvs: boolean; aspiration: boolean; lmr: boolean; nullMove: boolean; futility: boolean; losingCaptures: boolean;
   checkExtension: boolean; smartTime: boolean; reverseFutility: boolean; lateMovePruning: boolean; iir: boolean; historyMalus: boolean;
   countermove: boolean; contHistory: boolean; correction: boolean; singular: boolean; probcut: boolean; hangingPrune: boolean;
+  see: boolean; captureHistory: boolean; razoring: boolean; mateDistance: boolean; recaptureExt: boolean; pawn7Ext: boolean; lmrLog: boolean; nullVerify: boolean; qChecks: boolean; evalCache: boolean;
   margins: SearchMargins; threads: number; hashMb: number; multi: "paranoid" | "brs";
 }
-export interface SearchMargins { rfp: number; futility: number; aspiration: number; lmpBase: number; lmrLate: number; nullBase: number; probcut: number; singular: number }
+export interface SearchMargins { rfp: number; futility: number; aspiration: number; lmpBase: number; lmrLate: number; nullBase: number; probcut: number; singular: number; razor: number; lmrDiv: number }
 export interface MarginSpec { key: keyof SearchMargins; min: number; max: number; step: number; default: number }
 export interface SearchStats {
   ttProbes: number; ttHits: number; ttCutoffs: number; betaCutoffs: number; firstMoveCutoffs: number;
@@ -315,6 +316,7 @@ export interface SearchStats {
   probcutCuts: number; singularExtensions: number; hangingPrunes: number;
   cutTt: number; cutCapture: number; cutKiller: number; cutCounter: number; cutQuiet: number; cutSecond: number; cutThirdToFifth: number; cutLate: number;
   ttStores: number; ttReplaced: number;
+  seePrunes: number; razorCuts: number; mateDistanceCuts: number; moveExtensions: number; nullVerifications: number; nullRefuted: number; evalCacheHits: number; qChecks: number;
 }
 export interface LastSearch { engine: string; board: string; depth: number; nodes: number; millis: number; stats: SearchStats; ttFillPermille: number; thoughts: Thought[]; pv: string[]; fen: string; seq: number }
 export interface Thought { depth: number; nodes: number; millis: number; top: [string, number][]; aspirationFail: boolean; pv: [string, string][] }
@@ -322,11 +324,11 @@ export interface LabView { features: SearchFeatures; marginSpecs: MarginSpec[]; 
 export interface BenchRow { features: SearchFeatures; nodes: number; millis: number; nps: number; depths: number[]; moves: string[]; stats: SearchStats; cutCells: number[]; profile: [number, number, number, number] | null }
 /** Engine Lab part two: matches, jobs, probes, suites, saved configurations. */
 export interface Contender { name: string; features: SearchFeatures; book?: BookPlan | null; anchor?: string | null; anchorElo?: number | null }
-export interface MatchSettings { ms: number; openings: BookPlan; maxGames: number; workers: number; elo0: number; elo1: number; seed: number }
+export interface MatchSettings { ms: number; nodes: number; openings: BookPlan; maxGames: number; workers: number; elo0: number; elo1: number; seed: number }
 export type JobState = "queued" | "running" | "done" | "failed" | "cancelled";
 export interface JobView { id: number; kind: string; title: string; state: JobState; progress: number; queued: number; finished: number | null; result: unknown; error: string | null; runId: number | null }
 export interface Wdl { w: number; d: number; l: number }
-export interface SprtResult { a: string; b: string; wdl: Wdl; elo: number; eloError: number; llr: number; lower: number; upper: number; elo0: number; elo1: number; verdict: "running" | "h0" | "h1" | "inconclusive"; curve: [number, number, number][]; ms: number; openingBook: string; maxGames: number; anchor: boolean; anchorElo: number | null }
+export interface SprtResult { a: string; b: string; wdl: Wdl; elo: number; eloError: number; llr: number; lower: number; upper: number; elo0: number; elo1: number; verdict: "running" | "h0" | "h1" | "inconclusive"; penta?: number[]; pentaError?: number; curve: [number, number, number][]; ms: number; openingBook: string; maxGames: number; anchor: boolean; anchorElo: number | null }
 export interface LeagueResult { players: { name: string; games: number; points: number; elo: number; eloError: number }[]; score: number[][]; games: number[][]; ms: number; done: boolean }
 export interface SpsaResult { keys: (keyof SearchMargins)[]; start: number[]; values: number[]; trail: number[][]; iteration: number; iterations: number; margins: SearchMargins }
 export interface TreeNodeView { parent: number; san: string; uci: string; depth: number; alpha: number; beta: number; score: number; cause: string; reduced: number; extended: number; research: boolean; singular: boolean; order: number; children: number }

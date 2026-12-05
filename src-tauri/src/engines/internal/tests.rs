@@ -93,6 +93,96 @@ fn aggressive_eval_differs_from_default() {
     assert_ne!(d, a);
 }
 
+fn mv(e: &InternalEngine, p: &Position, uci: &str) -> Move {
+    e.rules().parse_uci(p, uci).unwrap()
+}
+
+/// Static exchange evaluation counts both sides' cheapest recaptures, x-rays included.
+#[test]
+fn see_values_exchanges() {
+    let e = eng();
+    let r = e.rules().clone();
+    let cases = [
+        ("4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1", "e4d5", 100),
+        ("4k3/2n5/8/3p4/8/8/8/3QK3 w - - 0 1", "d1d5", -800),
+        ("4k3/2n5/8/3p4/8/8/3R4/3QK3 w - - 0 1", "d2d5", -80),
+        // The queen behind the rook joins the exchange (x-ray): knight 320, rook 500.
+        ("3rk3/8/8/3n4/8/8/3R4/3QK3 w - - 0 1", "d2d5", 320),
+        ("4k3/8/8/3n4/8/8/8/3RK3 w - - 0 1", "d1d5", 320),
+        // A quiet move onto a square a pawn guards loses the piece.
+        ("4k3/8/4p3/8/8/8/8/3QK3 w - - 0 1", "d1d5", -900),
+        // The king takes an undefended pawn safely.
+        ("4k3/8/8/8/8/8/3p4/4K3 w - - 0 1", "e1d2", 100),
+    ];
+    for (fen, m, want) in cases {
+        let p = from_fen(&r, fen).unwrap();
+        assert_eq!(e.see(&p, mv(&e, &p, m)), want, "{fen} {m}");
+    }
+}
+
+/// Mirror a FEN: ranks flipped, colours swapped, the other side to move.
+fn mirror(fen: &str) -> String {
+    let f: Vec<&str> = fen.split(' ').collect();
+    let board: Vec<String> = f[0].split('/').rev().map(|row| row.chars().map(|c| if c.is_ascii_uppercase() { c.to_ascii_lowercase() } else { c.to_ascii_uppercase() }).collect()).collect();
+    let side = if f[1] == "w" { "b" } else { "w" };
+    let castle: String = if f[2] == "-" { "-".into() } else {
+        let mut c: Vec<char> = f[2].chars().map(|c| if c.is_ascii_uppercase() { c.to_ascii_lowercase() } else { c.to_ascii_uppercase() }).collect();
+        c.sort_by_key(|c| (c.is_ascii_lowercase(), *c != 'K' && *c != 'k'));
+        c.into_iter().collect()
+    };
+    let ep = if f[3] == "-" { "-".into() } else { format!("{}{}", &f[3][..1], if &f[3][1..] == "3" { "6" } else { "3" }) };
+    format!("{} {} {} {} {} {}", board.join("/"), side, castle, ep, f[4], f[5])
+}
+
+/// The evaluation sees a position and its colour-mirrored twin the same way.
+#[test]
+fn evaluation_is_colour_symmetric() {
+    let e = eng();
+    let r = e.rules().clone();
+    for fen in [
+        "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1",
+        "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+        "2r3k1/5ppp/p2q4/1p1n4/3P4/P1N2Q2/1P3PPP/2R3K1 w - - 0 25",
+        "8/5pk1/6p1/3P4/2K5/8/5PPP/8 w - - 0 40",
+        "8/8/4k3/8/8/2BN4/8/4K3 w - - 0 1",
+        "4k3/8/8/3b4/8/8/4B3/4K3 b - - 0 1",
+        "r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N1PN2/PP3PPP/R2QKB1R w KQ - 0 8",
+    ] {
+        let a = from_fen(&r, fen).unwrap();
+        let m = mirror(fen);
+        let b = from_fen(&r, &m).unwrap_or_else(|e| panic!("{m}: {e}"));
+        assert_eq!(e.static_eval(&a), e.static_eval(&b), "{fen} vs {m}");
+    }
+}
+
+/// Endgame knowledge: a bare king is driven to the edge, bishop and knight aim for
+/// the right corner, a lone minor piece cannot win.
+#[test]
+fn endgame_scaling_and_mop_up() {
+    let e = eng();
+    let r = e.rules().clone();
+    let ev = |fen: &str| e.static_eval(&from_fen(&r, fen).unwrap());
+    assert!(ev("8/8/8/3k4/8/8/8/R3K3 w - - 0 1") < ev("k7/8/8/8/8/8/8/R3K3 w - - 0 1"), "the bare king on the edge is worse for it");
+    // Dark-squared bishop: a1/h8 are the mating corners.
+    assert!(ev("7k/8/8/8/8/8/8/2B1KN2 w - - 0 1") > ev("k7/8/8/8/8/8/8/2B1KN2 w - - 0 1"));
+    assert!(ev("4k3/8/8/8/8/8/8/2B1K3 w - - 0 1").abs() < 120, "a lone bishop cannot win");
+    assert!(ev("4k3/8/8/8/8/8/8/R3K1b1 w - - 0 1") < 200, "rook against bishop is close to a draw");
+}
+
+/// The search is deterministic on one thread: the same nodes every run (the bench
+/// signature the Lab shows changes only when the search really changes).
+#[test]
+fn single_thread_search_is_deterministic() {
+    let run = || {
+        let mut e = eng();
+        let r = e.rules().clone();
+        let p = from_fen(&r, "r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N1PN2/PP3PPP/R2QKB1R w KQ - 0 8").unwrap();
+        let res = e.search(&p, &[p.hash], Limits { max_depth: 6, max_nodes: u64::MAX, move_time_ms: 600_000 }, false, None);
+        (res.nodes, r.uci(res.moves[0].mv))
+    };
+    assert_eq!(run(), run());
+}
+
 /// Speed report: `cargo test --release nps -- --nocapture --ignored`
 #[test]
 #[ignore]

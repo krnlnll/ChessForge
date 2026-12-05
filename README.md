@@ -11,6 +11,7 @@ npm run tauri dev        # run
 npm run tauri build      # installers
 cd src-tauri && cargo test --release   # Rust tests (perft, engine, styles, mods, DB, tournaments)
 npm test                 # UI unit tests
+cd src-tauri && cargo build --release --bin chessforge-engine --features engine-bin   # the engine alone, for other UCI GUIs
 ```
 
 Layout:
@@ -21,6 +22,7 @@ Layout:
 | `src-tauri/src/engines/internal/` | original engine (alpha-beta, TT, quiescence, tapered eval) |
 | `src-tauri/src/engines/styles/` | personalities as policies on top of one engine |
 | `src-tauri/src/engines/uci.rs` | adapter for external UCI engines (standard chess only) |
+| `src-tauri/src/engines/uci_server.rs` | the internal engine as a UCI program (`chessforge-engine`, standard chess) |
 | `src-tauri/src/mods.rs` | runtime mod loader |
 | `src-tauri/src/data.rs` | SQLite: games, opening book, stats, license key |
 | `src-tauri/src/tournament.rs` | round-robin / knockout runner |

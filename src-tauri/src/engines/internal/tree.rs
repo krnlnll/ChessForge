@@ -23,8 +23,10 @@ pub mod cause {
     pub const DRAW: u8 = 11;
     pub const TERMINAL: u8 = 12;
     pub const STOPPED: u8 = 13;
-    pub const NAMES: [&str; 14] = [
-        "searched", "failHigh", "failLow", "ttCut", "reverseFutility", "nullMove", "probcut", "lateMovePruned", "futilityPruned", "hangingPruned", "quiescence", "draw", "terminal", "stopped",
+    pub const SEE_PRUNED: u8 = 14;
+    pub const RAZORED: u8 = 15;
+    pub const NAMES: [&str; 16] = [
+        "searched", "failHigh", "failLow", "ttCut", "reverseFutility", "nullMove", "probcut", "lateMovePruned", "futilityPruned", "hangingPruned", "quiescence", "draw", "terminal", "stopped", "seePruned", "razored",
     ];
 }
 

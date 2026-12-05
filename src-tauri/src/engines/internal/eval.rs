@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 /// Style weights. Percent values (100 = neutral) unless noted.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct EvalParams {
     pub material: i32,
     pub pst: i32,
@@ -26,11 +26,42 @@ pub struct EvalParams {
     pub hanging: i32,
     /// Centipawns a draw is worth to the engine (negative = avoids draws).
     pub contempt: i32,
+    /// Percent: pieces attacked by something cheaper, bishop pair, rooks on open files,
+    /// passed pawns escorted by the kings (the structure terms).
+    pub threats: i32,
+    /// Centipawns for having the move.
+    pub tempo: i32,
 }
 
 impl Default for EvalParams {
     fn default() -> Self {
-        EvalParams { material: 100, pst: 100, mobility: 100, king_shield: 100, king_danger: 100, king_attack: 100, pawns: 100, check_bonus: 0, simplify: 0, hanging: 0, contempt: 0 }
+        EvalParams { material: 100, pst: 100, mobility: 100, king_shield: 100, king_danger: 100, king_attack: 100, pawns: 100, check_bonus: 0, simplify: 0, hanging: 0, contempt: 0, threats: 100, tempo: 12 }
+    }
+}
+
+/// Pawn structure results kept by pawn placement (2-team boards): the pawn score of
+/// each team and where its passed pawns stand.
+#[derive(Clone, Copy, Default)]
+struct PawnEntry {
+    key: u64,
+    score: [i32; 2],
+    passed: [[u8; 8]; 2],
+    n_passed: [u8; 2],
+}
+
+/// A small per-engine cache of pawn structures (pawns move rarely, so most
+/// positions of a search share a few structures).
+pub struct PawnCache(std::cell::RefCell<Vec<PawnEntry>>);
+
+impl Default for PawnCache {
+    fn default() -> Self {
+        PawnCache(std::cell::RefCell::new(vec![PawnEntry::default(); 4096]))
+    }
+}
+
+impl PawnCache {
+    pub fn clear(&self) {
+        self.0.borrow_mut().iter_mut().for_each(|e| *e = PawnEntry::default());
     }
 }
 
@@ -98,17 +129,47 @@ struct TeamScore {
     eg: i32,
     mobility: i32,
     pieces: i32,
+    pawns: i32,
+    /// Material of pieces other than pawns and royals.
+    npm: i32,
+    bishops: i32,
+    knights: i32,
+    /// Colour of the last bishop's cell (0 or 1).
+    bishop_colour: i32,
+    rooks: [u8; 4],
+    n_rooks: usize,
+}
+
+#[inline]
+fn mix(x: u64) -> u64 {
+    let mut z = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// Chebyshev distance between two cells.
+#[inline]
+fn dist(r: &Rules, a: usize, b: usize) -> i32 {
+    let ((ax, ay), (bx, by)) = (r.xy(a), r.xy(b));
+    (ax - bx).abs().max((ay - by).abs())
 }
 
 /// Static evaluation, centipawns, from the perspective of team `me`
 /// (me minus the average of living opponents).
 pub fn evaluate(r: &Rules, t: &EvalTables, p: &EvalParams, pos: &Position, me: usize) -> i32 {
+    evaluate_with(r, t, p, pos, me, None)
+}
+
+/// The same, reusing pawn structures from `cache` when given.
+pub fn evaluate_with(r: &Rules, t: &EvalTables, p: &EvalParams, pos: &Position, me: usize, cache: Option<&PawnCache>) -> i32 {
     let nt = t.nt;
     let mut ts = [TeamScore::default(); MAX_TEAMS];
     let mut phase = 0;
     // Pawn files per team, lateral coordinate.
     let mut pawn_files = [[0u8; MAX_LAT]; MAX_TEAMS];
     let two = r.alive_count(pos) == 2;
+    let mut pawn_key = 0u64;
     for c in 0..t.nc {
         let pc = pos.cells[c];
         if pc.is_empty() {
@@ -127,30 +188,96 @@ pub fn evaluate(r: &Rules, t: &EvalTables, p: &EvalParams, pos: &Position, me: u
         s.mg += t.mg[i] as i32;
         s.eg += t.eg[i] as i32;
         if kind.desc.role == Role::Pawn {
+            s.pawns += 1;
+            pawn_key ^= mix((c as u64) << 3 | team as u64);
             let lat = lateral(r, team, c);
             if lat < MAX_LAT {
                 pawn_files[team][lat] += 1;
             }
-        } else if !kind.desc.royal && p.mobility != 0 {
-            s.mobility += r.mobility(pos, c) as i32;
+        } else if !kind.desc.royal {
+            s.npm += kind.value;
+            match kind.desc.role {
+                Role::Bishop => {
+                    s.bishops += 1;
+                    let (x, y) = r.xy(c);
+                    s.bishop_colour = (x + y) & 1;
+                }
+                Role::Knight => s.knights += 1,
+                Role::Rook if s.n_rooks < 4 => {
+                    s.rooks[s.n_rooks] = c as u8;
+                    s.n_rooks += 1;
+                }
+                _ => {}
+            }
+            if p.mobility != 0 {
+                s.mobility += r.mobility(pos, c) as i32;
+            }
         }
     }
     let phase = phase.min(t.max_phase);
+    let mp = t.max_phase;
+    let taper = |mg: i32, eg: i32| (mg * phase + eg * (mp - phase)) / mp;
+    // Pawn structure, from the cache when this placement was seen before.
+    let structure = two && nt == 2 && p.pawns != 0;
+    let mut pe = PawnEntry::default();
+    if structure {
+        let slot = (pawn_key >> 52) as usize;
+        let hit = cache.and_then(|c| {
+            let e = c.0.borrow()[slot];
+            (e.key == pawn_key && e.key != 0).then_some(e)
+        });
+        pe = match hit {
+            Some(e) => e,
+            None => {
+                let mut e = PawnEntry { key: pawn_key, ..Default::default() };
+                for team in 0..2 {
+                    e.score[team] = pawn_terms(r, pos, team, &pawn_files, &mut e.passed[team], &mut e.n_passed[team]);
+                }
+                if let Some(c) = cache {
+                    if pawn_key != 0 {
+                        c.0.borrow_mut()[slot] = e;
+                    }
+                }
+                e
+            }
+        };
+    }
     let mut score = [0i32; MAX_TEAMS];
     for team in 0..nt {
         if !r.alive(pos, team) {
             continue;
         }
         let s = ts[team];
-        let pst = (s.mg * phase + s.eg * (t.max_phase - phase)) / t.max_phase;
-        let mob = s.mobility * (2 * phase + (t.max_phase - phase)) / t.max_phase;
+        let pst = taper(s.mg, s.eg);
+        let mob = s.mobility * (2 * phase + (mp - phase)) / mp;
         let mut v = s.material * p.material / 100 + pst * p.pst / 100 + mob * p.mobility / 100;
-        v += king_terms(r, p, pos, team, phase, t.max_phase);
-        if two && p.pawns != 0 {
-            v += pawn_terms(r, pos, team, &pawn_files) * p.pawns / 100;
+        v += king_terms(r, p, pos, team, phase, mp);
+        if structure && team < 2 {
+            v += pe.score[team] * p.pawns / 100;
+        } else if two && p.pawns != 0 {
+            let (mut pp, mut np) = ([0u8; 8], 0u8);
+            v += pawn_terms(r, pos, team, &pawn_files, &mut pp, &mut np) * p.pawns / 100;
         }
         if p.hanging != 0 {
             v -= hanging_penalty(r, pos, team) * p.hanging / 100;
+        }
+        if two && nt == 2 && p.threats != 0 {
+            let enemy = 1 - team;
+            let mut x = 0;
+            if s.bishops >= 2 {
+                x += taper(30, 50);
+            }
+            for &rc in &s.rooks[..s.n_rooks] {
+                let f = lateral(r, team, rc as usize);
+                if f < MAX_LAT && pawn_files[team][f] == 0 {
+                    x += if pawn_files[enemy][f] == 0 { taper(25, 10) } else { taper(12, 5) };
+                }
+            }
+            if structure {
+                x += passed_kings(r, pos, team, &pe.passed[team][..pe.n_passed[team] as usize], mp - phase, mp);
+            }
+            x -= threats(r, pos, team);
+            v += x * p.threats / 100;
         }
         v += variant_terms(r, pos, team);
         score[team] = v;
@@ -176,7 +303,90 @@ pub fn evaluate(r: &Rules, t: &EvalTables, p: &EvalParams, pos: &Position, me: u
             out += if side == me { -p.check_bonus } else { p.check_bonus };
         }
     }
+    if two && nt == 2 && r.board.royal_rule == crate::core::descriptor::RoyalRule::Checkmate && !r.board.antichess && !r.board.drops {
+        out = endgame_scale(r, pos, &ts, me, out);
+        out += if pos.side as usize == me { p.tempo } else { -p.tempo };
+    }
     out
+}
+
+/// Endgames: a side with no pawns and less than a minor piece more cannot win
+/// (scaled down), opposite-coloured bishops alone are drawish (halved), and a bare
+/// king is driven to the edge (the right corner with bishop and knight).
+fn endgame_scale(r: &Rules, pos: &Position, ts: &[TeamScore; MAX_TEAMS], me: usize, out: i32) -> i32 {
+    let strong = if out > 0 { me } else { 1 - me };
+    let weak = 1 - strong;
+    let (s, w) = (ts[strong], ts[weak]);
+    let mut v = out;
+    if s.pawns == 0 && s.npm - w.npm < 400 {
+        // Two knights cannot force mate at all.
+        v /= if s.knights == 2 && s.bishops == 0 && s.n_rooks == 0 && s.npm < 800 { 8 } else { 4 };
+    } else if s.npm == w.npm && s.bishops == 1 && w.bishops == 1 && s.npm == r.kinds.iter().find(|k| k.desc.role == Role::Bishop).map_or(-1, |k| k.value) && s.bishop_colour != w.bishop_colour {
+        v /= 2;
+    }
+    // Mop-up: a lone king against enough material to mate.
+    let (sk, wk) = (pos.royal[strong], pos.royal[weak]);
+    if w.pawns == 0 && w.npm == 0 && sk != NO_SQ && wk != NO_SQ && (s.npm >= 500 || (s.bishops >= 1 && s.knights >= 1)) {
+        let wk = wk as usize;
+        let (x, y) = r.xy(wk);
+        let edge = (x.min(r.w - 1 - x)).min(y.min(r.h - 1 - y));
+        let mut bonus = (3 - edge.min(3)) * 40 + (8 - dist(r, sk as usize, wk).min(8)) * 12;
+        if s.bishops == 1 && s.knights >= 1 && s.npm < 800 {
+            // Bishop and knight mate only in a corner of the bishop's colour.
+            let corners = [(0, 0), (r.w - 1, 0), (0, r.h - 1), (r.w - 1, r.h - 1)];
+            let d = corners.iter().filter(|&&(cx, cy)| (cx + cy) & 1 == s.bishop_colour).map(|&(cx, cy)| (cx - x).abs().max((cy - y).abs())).min().unwrap_or(0);
+            bonus += (7 - d.min(7)) * 25;
+        }
+        v += if strong == me { bonus } else { -bonus };
+    }
+    v
+}
+
+/// Passed pawns in the endgame: the own king near the square in front helps, the
+/// enemy king near it stops the pawn, and a piece standing in front blocks it.
+fn passed_kings(r: &Rules, pos: &Position, team: usize, passed: &[u8], eg: i32, mp: i32) -> i32 {
+    let enemy = 1 - team;
+    let (ok, ek) = (pos.royal[team], pos.royal[enemy]);
+    let extent = if r.teams[team].fwd.0 == 0 { r.h } else { r.w };
+    let f = r.teams[team].fwd;
+    let mut v = 0;
+    for &c in passed {
+        let c = c as usize;
+        let rank8 = r.rank(team, c) * 7 / (extent - 1).max(1);
+        let (x, y) = r.xy(c);
+        let Some(front) = r.cell(x + f.0, y + f.1) else { continue };
+        let w = (rank8 - 2).max(0);
+        let mut b = 0;
+        if ok != NO_SQ && ek != NO_SQ {
+            b += (5 * dist(r, ek as usize, front).min(5) - 2 * dist(r, ok as usize, front).min(5)) * w;
+        }
+        if !pos.cells[front].is_empty() {
+            b -= rank8 * rank8 * 2;
+        }
+        v += b;
+    }
+    v * eg / mp
+}
+
+/// Pieces attacked by something cheaper (a pawn on a knight, a minor on a rook...).
+fn threats(r: &Rules, pos: &Position, team: usize) -> i32 {
+    let mut pen = 0;
+    for c in 0..r.n_cells() {
+        let pc = pos.cells[c];
+        if pc.is_empty() || pc.team as usize != team {
+            continue;
+        }
+        let k = &r.kinds[pc.k()];
+        if k.desc.royal || k.desc.role == Role::Pawn || k.value < 250 {
+            continue;
+        }
+        if let Some((_, by)) = r.least_attacker(pos, c, 1 - team) {
+            if by < k.value {
+                pen += ((k.value - by) / 8).min(70);
+            }
+        }
+    }
+    pen
 }
 
 /// Variant goals: checks already given, the royal's distance to the hill, pieces in hand.
@@ -229,6 +439,7 @@ fn king_terms(r: &Rules, p: &EvalParams, pos: &Position, team: usize, phase: i32
     }
     let mut danger = 0;
     let mut attack = 0;
+    let mut attackers = 0usize;
     for dy in -2..=2 {
         for dx in -2..=2 {
             let Some(c) = r.cell(kx + dx, ky + dy) else { continue };
@@ -237,8 +448,12 @@ fn king_terms(r: &Rules, p: &EvalParams, pos: &Position, team: usize, phase: i32
                 continue;
             }
             danger += 10 + r.kinds[pc.k()].value / 60;
+            attackers += 1;
         }
     }
+    // One attacker alone rarely mates; each extra one makes the others count more.
+    const WEIGHT: [i32; 8] = [0, 50, 100, 140, 170, 190, 200, 200];
+    danger = danger * WEIGHT[attackers.min(7)] / 100;
     // Our pieces near each enemy king.
     for e in 0..r.n_teams() {
         if e == team || !r.alive(pos, e) || pos.royal[e] == NO_SQ {
@@ -259,7 +474,7 @@ fn king_terms(r: &Rules, p: &EvalParams, pos: &Position, team: usize, phase: i32
     (shield * p.king_shield / 100 - danger * p.king_danger / 100 + attack * p.king_attack / 100) * phase / max_phase
 }
 
-fn pawn_terms(r: &Rules, pos: &Position, team: usize, files: &[[u8; MAX_LAT]; MAX_TEAMS]) -> i32 {
+fn pawn_terms(r: &Rules, pos: &Position, team: usize, files: &[[u8; MAX_LAT]; MAX_TEAMS], passed_out: &mut [u8; 8], n_passed: &mut u8) -> i32 {
     let enemy = (0..r.n_teams()).find(|&e| e != team && r.alive(pos, e));
     let mut v = 0;
     let my = &files[team];
@@ -296,6 +511,10 @@ fn pawn_terms(r: &Rules, pos: &Position, team: usize, files: &[[u8; MAX_LAT]; MA
         }
         if passed {
             v += 10 + rank * rank * 3;
+            if (*n_passed as usize) < passed_out.len() {
+                passed_out[*n_passed as usize] = c as u8;
+                *n_passed += 1;
+            }
         }
     }
     v

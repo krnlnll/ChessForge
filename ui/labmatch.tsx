@@ -15,6 +15,7 @@ function MatchSettingsForm({ s, onChange, books, onError, gamesLabel }: { s: Mat
     <div className="stack tight">
       <div className="row wrap">
         <label className="lab-margin"><span>{t("lab.match.ms")}</span><input type="number" min={10} max={5000} step={10} value={s.ms} onChange={n("ms", 10, 5000)} /></label>
+        <label className="lab-margin" title={t("lab.match.nodesHint")}><span>{t("lab.match.nodes")}</span><input type="number" min={0} max={10000000} step={1000} value={s.nodes ?? 0} onChange={n("nodes", 0, 10000000)} /></label>
         <label className="lab-margin"><span>{gamesLabel}</span><input type="number" min={2} max={4000} step={2} value={s.maxGames} onChange={n("maxGames", 2, 4000)} /></label>
         <label className="lab-margin"><span>{t("lab.match.workers")}</span><input type="number" min={0} max={16} value={s.workers} onChange={n("workers", 0, 16)} /></label>
       </div>
@@ -112,6 +113,7 @@ export function SprtCard({ r }: { r: SprtResult }) {
       </div>
       <p className="small">{t(`lab.match.read.${r.verdict}`, { a: r.a, b: r.b, elo0: r.elo0, elo1: r.elo1 })}</p>
       {anchorLine && <p className="small">{anchorLine}</p>}
+      {r.penta && r.penta.some((n) => n > 0) && <p className="small mono" title={t("lab.match.pentaHint")}>{t("lab.match.penta", { p: r.penta.join(" · "), err: Math.round(r.pentaError ?? 0) })}</p>}
       <div className="lab-llr" aria-label={t("lab.match.llrAria", { llr: r.llr.toFixed(2), lo: r.lower.toFixed(2), hi: r.upper.toFixed(2) })} role="img">
         <span className="lo">H0 {r.lower.toFixed(2)}</span>
         <span className="track"><span className="mark" style={{ left: `${pos(r.llr)}%` }} /></span>

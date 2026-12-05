@@ -48,6 +48,27 @@ pub struct SearchFeatures {
     /// Hanging moves: at low depth, quiet moves that leave the moved piece attacked and
     /// undefended are skipped.
     pub hanging_prune: bool,
+    /// Static exchange evaluation: captures that lose material go last, are skipped in
+    /// quiescence, and moves to squares that lose material are pruned near the leaves.
+    pub see: bool,
+    /// Capture history: captures that refuted before are tried earlier.
+    pub capture_history: bool,
+    /// Razoring: far below alpha near the leaves, a quiescence search decides.
+    pub razoring: bool,
+    /// Mate distance pruning: no line can beat a mate already found nearer the root.
+    pub mate_distance: bool,
+    /// Recaptures on the square just captured on are searched one ply deeper (main line).
+    pub recapture_ext: bool,
+    /// A pawn reaching the rank before promotion is searched one ply deeper.
+    pub pawn7_ext: bool,
+    /// Late move reductions from a log(depth) x log(move number) table, adjusted by history.
+    pub lmr_log: bool,
+    /// Null move verified by a normal search in endgames and at high depth (zugzwang).
+    pub null_verify: bool,
+    /// Quiescence also tries quiet checking moves at its first ply.
+    pub q_checks: bool,
+    /// Evaluations and pawn structures are remembered (same answers, less work).
+    pub eval_cache: bool,
     /// The numbers the pruning rules use (the Lab's sweep and auto-tune move them).
     pub margins: SearchMargins,
     /// Search threads sharing one table (full-strength searches only).
@@ -85,11 +106,15 @@ pub struct SearchMargins {
     pub probcut: i32,
     /// Singular extension: margin per ply of depth below the remembered score.
     pub singular: i32,
+    /// Razoring margin per ply of depth.
+    pub razor: i32,
+    /// Divisor of the log x log reduction table, x100 (bigger = smaller reductions).
+    pub lmr_div: i32,
 }
 
 impl Default for SearchMargins {
     fn default() -> Self {
-        SearchMargins { rfp: 85, futility: 110, aspiration: 35, lmp_base: 3, lmr_late: 8, null_base: 2, probcut: 200, singular: 2 }
+        SearchMargins { rfp: 85, futility: 110, aspiration: 35, lmp_base: 3, lmr_late: 8, null_base: 2, probcut: 200, singular: 2, razor: 250, lmr_div: 225 }
     }
 }
 
@@ -104,7 +129,7 @@ pub struct MarginSpec {
     pub default: i32,
 }
 
-pub const MARGIN_SPECS: [MarginSpec; 8] = [
+pub const MARGIN_SPECS: [MarginSpec; 10] = [
     MarginSpec { key: "rfp", min: 20, max: 300, step: 5, default: 85 },
     MarginSpec { key: "futility", min: 20, max: 400, step: 10, default: 110 },
     MarginSpec { key: "aspiration", min: 10, max: 200, step: 5, default: 35 },
@@ -113,6 +138,8 @@ pub const MARGIN_SPECS: [MarginSpec; 8] = [
     MarginSpec { key: "nullBase", min: 1, max: 4, step: 1, default: 2 },
     MarginSpec { key: "probcut", min: 50, max: 500, step: 10, default: 200 },
     MarginSpec { key: "singular", min: 1, max: 8, step: 1, default: 2 },
+    MarginSpec { key: "razor", min: 50, max: 600, step: 10, default: 250 },
+    MarginSpec { key: "lmrDiv", min: 120, max: 400, step: 5, default: 225 },
 ];
 
 impl SearchMargins {
@@ -126,6 +153,8 @@ impl SearchMargins {
             "nullBase" => self.null_base,
             "probcut" => self.probcut,
             "singular" => self.singular,
+            "razor" => self.razor,
+            "lmrDiv" => self.lmr_div,
             _ => return None,
         })
     }
@@ -142,6 +171,8 @@ impl SearchMargins {
             "lmrLate" => self.lmr_late = v,
             "nullBase" => self.null_base = v,
             "probcut" => self.probcut = v,
+            "razor" => self.razor = v,
+            "lmrDiv" => self.lmr_div = v,
             _ => self.singular = v,
         }
         true
@@ -177,6 +208,17 @@ impl Default for SearchFeatures {
             singular: true,
             probcut: true,
             hanging_prune: true,
+            see: true,
+            capture_history: true,
+            razoring: true,
+            mate_distance: true,
+            recapture_ext: true,
+            pawn7_ext: true,
+            lmr_log: true,
+            null_verify: true,
+            // Off: 400 games at 60 ms scored -50 +- 36 with it on (SPRT H0).
+            q_checks: false,
+            eval_cache: true,
             margins: SearchMargins::default(),
             threads: 1,
             hash_mb: 16,
@@ -188,7 +230,18 @@ impl Default for SearchFeatures {
 impl SearchFeatures {
     /// The search as it was before the Lab (for comparisons).
     pub fn classic() -> Self {
-        SearchFeatures { pvs: false, aspiration: false, lmr: false, null_move: false, futility: false, losing_captures: false, smart_time: false, reverse_futility: false, late_move_pruning: false, iir: false, history_malus: false, countermove: false, cont_history: false, correction: false, singular: false, probcut: false, hanging_prune: false, multi: MultiAlgo::Paranoid, ..Self::default() }
+        SearchFeatures { pvs: false, aspiration: false, lmr: false, null_move: false, futility: false, losing_captures: false, smart_time: false, reverse_futility: false, late_move_pruning: false, iir: false, history_malus: false, countermove: false, cont_history: false, correction: false, singular: false, probcut: false, hanging_prune: false, see: false, capture_history: false, razoring: false, mate_distance: false, recapture_ext: false, pawn7_ext: false, lmr_log: false, null_verify: false, q_checks: false, eval_cache: false, multi: MultiAlgo::Paranoid, ..Self::default() }
+    }
+
+    /// The Wave 10 switches off (the search as Wave 9 left it, for comparisons).
+    pub fn wave9() -> Self {
+        SearchFeatures { see: false, capture_history: false, razoring: false, mate_distance: false, recapture_ext: false, pawn7_ext: false, lmr_log: false, null_verify: false, q_checks: false, eval_cache: false, ..Self::default() }
+    }
+
+    /// Everything on, every core but one and a big table: the "Max" style.
+    pub fn max() -> Self {
+        let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).clamp(1, 16) as u8;
+        SearchFeatures { threads: cores.saturating_sub(1).max(1), hash_mb: 256, ..Self::default() }
     }
     pub fn sanitized(mut self) -> Self {
         let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).clamp(1, 16) as u8;
@@ -327,6 +380,19 @@ pub struct SearchStats {
     /// Table writes, and writes that pushed out another position.
     pub tt_stores: u64,
     pub tt_replaced: u64,
+    /// Moves skipped because they lose material (SEE), in the search and in quiescence.
+    pub see_prunes: u64,
+    pub razor_cuts: u64,
+    pub mate_distance_cuts: u64,
+    /// Recapture and pawn-push extensions.
+    pub move_extensions: u64,
+    /// Null-move cutoffs checked by a normal search, and those the check refused.
+    pub null_verifications: u64,
+    pub null_refuted: u64,
+    /// Evaluations answered from the cache.
+    pub eval_cache_hits: u64,
+    /// Quiet checks tried in quiescence.
+    pub q_checks: u64,
 }
 
 impl SearchStats {
@@ -361,56 +427,131 @@ impl SearchStats {
         self.cut_late += o.cut_late;
         self.tt_stores += o.tt_stores;
         self.tt_replaced += o.tt_replaced;
+        self.see_prunes += o.see_prunes;
+        self.razor_cuts += o.razor_cuts;
+        self.mate_distance_cuts += o.mate_distance_cuts;
+        self.move_extensions += o.move_extensions;
+        self.null_verifications += o.null_verifications;
+        self.null_refuted += o.null_refuted;
+        self.eval_cache_hits += o.eval_cache_hits;
+        self.q_checks += o.q_checks;
     }
 }
 
+/// Entries per bucket: a position may sit in any slot of its bucket.
+pub const BUCKET: usize = 4;
+
 /// A transposition table several threads can share without locks: each slot keeps
-/// `key ^ data` and `data`, so a torn write simply fails the key check.
+/// `key ^ data` and `data`, so a torn write simply fails the key check. Slots come in
+/// buckets of four; a new position replaces the shallowest or oldest entry. The top
+/// byte keeps the bound kind (2 bits) and the search generation (6 bits).
 pub struct SharedTt {
     slots: Vec<[AtomicU64; 2]>,
+    /// Bucket count minus one.
     mask: usize,
+    generation: std::sync::atomic::AtomicU8,
     pub mb: u16,
+}
+
+#[inline]
+fn unpack(key: u64, d: u64) -> TtEntry {
+    TtEntry {
+        key,
+        mv: Move { from: d as u8, to: (d >> 8) as u8, promo: (d >> 16) as u8, flags: (d >> 24) as u8 },
+        score: (d >> 32) as u16 as i16 as i32,
+        depth: (d >> 48) as u8 as i8,
+        flag: (d >> 56) as u8 & 3,
+    }
 }
 
 impl SharedTt {
     pub fn new(mb: u16) -> SharedTt {
         let want = (mb.max(1) as usize * 1024 * 1024) / 16;
         let n = if want.is_power_of_two() { want } else { want.next_power_of_two() / 2 };
-        SharedTt { slots: (0..n).map(|_| [AtomicU64::new(0), AtomicU64::new(0)]).collect(), mask: n - 1, mb }
+        let buckets = (n / BUCKET).max(1);
+        SharedTt { slots: (0..buckets * BUCKET).map(|_| [AtomicU64::new(0), AtomicU64::new(0)]).collect(), mask: buckets - 1, generation: Default::default(), mb }
+    }
+
+    /// A new search starts: older entries become the first to go.
+    pub fn new_search(&self) {
+        let g = self.generation.load(Ordering::Relaxed);
+        self.generation.store((g + 1) & 63, Ordering::Relaxed);
+    }
+
+    #[inline]
+    fn bucket(&self, key: u64) -> usize {
+        // High bits pick the bucket (low bits already vary inside other tables).
+        ((key >> 20) as usize & self.mask) * BUCKET
+    }
+
+    /// Ask the processor to start loading a position's bucket (called right after a
+    /// move, before the child searches it).
+    #[inline]
+    pub fn prefetch(&self, key: u64) {
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            // SAFETY: a prefetch is only a hint; the pointer is in bounds of `slots`.
+            use std::arch::x86_64::{_mm_prefetch, _MM_HINT_T0};
+            _mm_prefetch(self.slots.as_ptr().add(self.bucket(key)) as *const i8, _MM_HINT_T0);
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        let _ = key;
     }
 
     #[inline]
     pub fn probe(&self, key: u64) -> TtEntry {
-        let s = &self.slots[key as usize & self.mask];
-        let d = s[1].load(Ordering::Relaxed);
-        if s[0].load(Ordering::Relaxed) ^ d != key || d == 0 {
-            return TtEntry::default();
+        let b = self.bucket(key);
+        for s in &self.slots[b..b + BUCKET] {
+            let d = s[1].load(Ordering::Relaxed);
+            if d != 0 && s[0].load(Ordering::Relaxed) ^ d == key {
+                return unpack(key, d);
+            }
         }
-        TtEntry {
-            key,
-            mv: Move { from: d as u8, to: (d >> 8) as u8, promo: (d >> 16) as u8, flags: (d >> 24) as u8 },
-            score: (d >> 32) as u16 as i16 as i32,
-            depth: (d >> 48) as u8 as i8,
-            flag: (d >> 56) as u8,
-        }
+        TtEntry::default()
     }
 
     /// Write an entry; true when it replaced a different position.
     #[inline]
     pub fn store(&self, e: TtEntry) -> bool {
+        let g = self.generation.load(Ordering::Relaxed);
         let d = e.mv.from as u64
             | (e.mv.to as u64) << 8
             | (e.mv.promo as u64) << 16
             | (e.mv.flags as u64) << 24
             | (e.score.clamp(i16::MIN as i32, i16::MAX as i32) as i16 as u16 as u64) << 32
             | (e.depth as u8 as u64) << 48
-            | (e.flag as u64) << 56;
-        let s = &self.slots[e.key as usize & self.mask];
-        let old = s[1].load(Ordering::Relaxed);
-        let replaced = old != 0 && s[0].load(Ordering::Relaxed) ^ old != e.key;
+            | ((e.flag as u64 & 3) | (g as u64) << 2) << 56;
+        let b = self.bucket(e.key);
+        // Same position, else an empty slot, else the least valuable: shallow and old.
+        let mut victim = b;
+        let mut worst = i32::MAX;
+        for i in b..b + BUCKET {
+            let s = &self.slots[i];
+            let old = s[1].load(Ordering::Relaxed);
+            if old == 0 || s[0].load(Ordering::Relaxed) ^ old == e.key {
+                if old != 0 && e.mv.is_null() {
+                    // Keep the remembered move when the new result has none.
+                    let keep = old & 0xFFFF_FFFF;
+                    let d = (d & !0xFFFF_FFFF) | keep;
+                    s[1].store(d, Ordering::Relaxed);
+                    s[0].store(e.key ^ d, Ordering::Relaxed);
+                    return false;
+                }
+                s[1].store(d, Ordering::Relaxed);
+                s[0].store(e.key ^ d, Ordering::Relaxed);
+                return false;
+            }
+            let age = ((g as i32 - ((old >> 58) as i32)) & 63) * 8;
+            let value = (old >> 48) as u8 as i8 as i32 - age;
+            if value < worst {
+                worst = value;
+                victim = i;
+            }
+        }
+        let s = &self.slots[victim];
         s[1].store(d, Ordering::Relaxed);
         s[0].store(e.key ^ d, Ordering::Relaxed);
-        replaced
+        true
     }
 
     pub fn clear(&self) {
@@ -432,7 +573,7 @@ impl SharedTt {
             c.used += 1;
             let depth = ((d >> 48) as u8 as i8).max(0) as usize;
             c.by_depth[depth.min(31)] += 1;
-            match (d >> 56) as u8 {
+            match (d >> 56) as u8 & 3 {
                 EXACT => c.exact += 1,
                 LOWER => c.lower += 1,
                 _ => c.upper += 1,
@@ -483,7 +624,13 @@ mod tests {
         let t = SharedTt::new(1);
         let e = TtEntry { key: 0xDEAD_BEEF_1234_5678, mv: Move { from: 200, to: 17, promo: 3, flags: 9 }, score: -29_950, depth: 42, flag: UPPER };
         assert!(!t.store(e));
-        assert!(t.store(TtEntry { key: e.key ^ (1 << 40), ..e }), "same slot, other key: replaced");
+        // Same bucket, other keys: they fill the bucket, then the shallowest goes.
+        for k in 1..BUCKET as u64 {
+            assert!(!t.store(TtEntry { key: e.key ^ (k << 40), depth: 50, ..e }), "free slots first");
+        }
+        assert!(t.store(TtEntry { key: e.key ^ (9 << 40), depth: 60, ..e }), "a full bucket replaces");
+        assert_eq!(t.probe(e.key).flag, 0, "the shallowest entry (depth 42) was the one replaced");
+        assert_eq!(t.probe(e.key ^ (1 << 40)).depth, 50);
         t.store(e);
         let g = t.probe(e.key);
         assert_eq!((g.mv, g.score, g.depth, g.flag), (e.mv, e.score, e.depth, e.flag));

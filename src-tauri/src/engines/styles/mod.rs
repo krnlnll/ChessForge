@@ -25,6 +25,9 @@ pub enum Style {
     Capablanca,
     Romantic,
     Positional,
+    /// Everything to win: every search technique, most cores, a big table, endgame
+    /// tables, sound book lines, a draw only when it is behind.
+    Max,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -51,6 +54,7 @@ pub fn catalog() -> Vec<StyleInfo> {
         StyleInfo { id: Kasparov, label: "Kasparov (inspired-by)", description: "Heuristic preset: dynamic king attacks and initiative. Not a model of the real player.", inspired_by: true },
         StyleInfo { id: Capablanca, label: "Capablanca (inspired-by)", description: "Heuristic preset: simplify when ahead, endgame preference, low risk. Not a model of the real player.", inspired_by: true },
         StyleInfo { id: Romantic, label: "Romantic", description: "Gambits and attacks: material counts for less, initiative, king attacks and checks for more, and draws are avoided — so it sacrifices more often. Sound or not, the search still decides.", inspired_by: false },
+        StyleInfo { id: Max, label: "Max", description: "Everything to win: every search technique that measured as a gain, all cores but one, a 256 MB table, the endgame tables, only sound book lines, more thinking time when the position is critical, and a draw is avoided when it is better and taken when it is worse.", inspired_by: false },
         StyleInfo { id: Positional, label: "Positional", description: "Piece placement, pawn structure and safety over tactics; keeps pieces on when ahead and is happy to manoeuvre.", inspired_by: false },
     ]
 }
@@ -58,7 +62,7 @@ pub fn catalog() -> Vec<StyleInfo> {
 pub fn eval_params(style: Style) -> EvalParams {
     let d = EvalParams::default();
     match style {
-        Style::Default | Style::Human | Style::Unpredictable | Style::Endgame => d,
+        Style::Default | Style::Human | Style::Unpredictable | Style::Endgame | Style::Max => d,
         Style::Aggressive => EvalParams { material: 92, king_attack: 220, king_shield: 70, check_bonus: 35, contempt: 40, mobility: 120, ..d },
         Style::Defensive => EvalParams { material: 105, king_shield: 180, king_danger: 170, king_attack: 60, hanging: 100, contempt: -15, ..d },
         Style::Magnus => EvalParams { mobility: 120, pawns: 115, contempt: 10, hanging: 40, ..d },

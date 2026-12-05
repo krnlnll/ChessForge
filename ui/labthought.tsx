@@ -133,7 +133,8 @@ export function ThoughtFlow({ last, art }: { last: LastSearch; art?: (id: string
 
 /** The switches the "worth" measurement turns off one at a time. */
 export const SWITCHES: (keyof SearchFeatures)[] = ["pvs", "aspiration", "lmr", "nullMove", "futility", "reverseFutility", "lateMovePruning", "iir", "historyMalus", "losingCaptures", "checkExtension",
-  "countermove", "contHistory", "correction", "singular", "probcut", "hangingPrune"];
+  "countermove", "contHistory", "correction", "singular", "probcut", "hangingPrune",
+  "see", "captureHistory", "razoring", "mateDistance", "recaptureExt", "pawn7Ext", "lmrLog", "nullVerify", "qChecks", "evalCache"];
 
 export interface Worth { key: keyof SearchFeatures; millis: number; nodes: number; sameMoves: number }
 

@@ -849,6 +849,51 @@ impl Rules {
         false
     }
 
+    /// The cheapest piece of team `by` that attacks `sq`: (its cell, its value).
+    /// Royal pieces count as the most valuable (they capture last in an exchange).
+    pub fn least_attacker(&self, pos: &Position, sq: usize, by: usize) -> Option<(usize, i32)> {
+        let (x, y) = self.xy(sq);
+        let mut best: Option<(usize, i32)> = None;
+        let val = |k: usize| if self.kinds[k].desc.royal { 100_000 } else { self.kinds[k].value };
+        for &(k, pi) in &self.attackers[by] {
+            let v = val(k as usize);
+            if best.is_some_and(|b| b.1 <= v) {
+                continue;
+            }
+            let pat = &self.kinds[k as usize].patterns[pi as usize];
+            for &(dx, dy) in &pat.offs[by] {
+                let hit = if pat.rider {
+                    let mut found = None;
+                    for s in 1..=pat.max as i32 {
+                        let Some(c) = self.cell(x - dx * s, y - dy * s) else { break };
+                        if c == pos.duck as usize {
+                            break;
+                        }
+                        let p = pos.cells[c];
+                        if p.is_empty() {
+                            continue;
+                        }
+                        if p.kind == k + 1 && p.team as usize == by && s as u32 >= pat.min && p.flags & F_FROZEN == 0 && self.pattern_ok(pat, p, c) {
+                            found = Some(c);
+                        }
+                        break;
+                    }
+                    found
+                } else {
+                    self.cell(x - dx, y - dy).filter(|&c| {
+                        let p = pos.cells[c];
+                        p.kind == k + 1 && p.team as usize == by && p.flags & F_FROZEN == 0 && self.pattern_ok(pat, p, c) && (pat.jumps || self.path_clear(pos, c, dx, dy))
+                    })
+                };
+                if let Some(c) = hit {
+                    best = Some((c, v));
+                    break;
+                }
+            }
+        }
+        best
+    }
+
     pub fn attacked_by_enemy(&self, pos: &Position, sq: usize, me: usize) -> bool {
         (0..self.n_teams()).any(|t| t != me && self.alive(pos, t) && self.attacked_by(pos, sq, t))
     }

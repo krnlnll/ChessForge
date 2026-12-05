@@ -2,12 +2,13 @@
   "id": "max",
   "name": "Forge Max",
   "tier": "max",
-  "description": "Full strength of the internal engine, 3 seconds a move.",
+  "description": "Everything to win: Max style (every search technique that measured as a gain, all cores but one, a 256 MB table, endgame tables, sound book lines), 3 seconds a move, thinking on your time.",
   "backend": {
     "type": "internal"
   },
-  "style": "default",
+  "style": "max",
   "elo": null,
   "moveTimeMs": 3000,
-  "useBook": true
+  "useBook": true,
+  "ponder": true
 }

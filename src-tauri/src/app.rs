@@ -1596,6 +1596,29 @@ fn default_book_pick(inner: &Inner, input: &SearchInput) -> Option<Decision> {
     })
 }
 
+/// The Max style's book: lines of the Named book the engine judged level, 16 plies at most.
+fn max_book_pick(input: &SearchInput) -> Option<Decision> {
+    let plan = crate::books::BookPlan { book: crate::books::NAMED_ID.into(), pick: crate::books::Pick::Sound, line: None, max_plies: 16 };
+    let ply = input.history.len().saturating_sub(1);
+    let (uci, line) = crate::books::pick(crate::books::named(), &plan, &input.rules, &input.pos, ply, &mut Rng::from_time())?;
+    let credit = line.by.as_ref().map(|b| format!(" ({})", b)).unwrap_or_default();
+    Some(Decision {
+        uci: uci.clone(),
+        score: line.eval.map(|e| if input.pos.side == 0 { e } else { -e }).unwrap_or(0),
+        best_score: 0,
+        mate: false,
+        ranked: vec![RankedMove { uci: uci.clone(), score: 0 }],
+        pv: vec![uci],
+        depth: 0,
+        nodes: 0,
+        millis: 0,
+        resign: false,
+        engine: "Opening book".into(),
+        note: format!("Book (Max, sound lines): {} {}{}", line.eco, line.name, credit),
+        stats: None,
+    })
+}
+
 /// Named default-book lines first; once the game leaves them, your personal book.
 pub(crate) fn book_pick(inner: &Inner, input: &SearchInput) -> Option<Decision> {
     default_book_pick(inner, input).or_else(|| personal_book_pick(inner, input)).or_else(|| crate::studio::selfbook_pick(inner, input))
@@ -1680,7 +1703,10 @@ pub async fn engine_move(state: State<'_, AppState>) -> Res<EngineMoveResult> {
         *lock(&inner.play_stop) = stop.clone();
         // Your corrections first, then your double's own moves, then the opening book.
         let personal = crate::coach::lesson_pick(&inner, &spec, &input).or_else(|| if spec.imitate { crate::coach::mirror_pick(&inner, &input) } else { None });
-        let decision = match (personal, spec.use_book, book_pick(&inner, &input)) {
+        // Max plays only the sound lines of the Named book, whatever book is active.
+        let max = spec.style == crate::engines::styles::Style::Max;
+        let book = if max { max_book_pick(&input) } else { book_pick(&inner, &input) };
+        let decision = match (personal, spec.use_book || max, book) {
             (Some(d), _, _) => d,
             (None, true, Some(d)) => d,
             _ => {

@@ -247,12 +247,13 @@ mod tests {
     #[test]
     #[ignore]
     fn bench_report() {
-        let wave8 = SearchFeatures { countermove: false, cont_history: false, correction: false, singular: false, probcut: false, hanging_prune: false, ..SearchFeatures::default() };
+        let wave8 = SearchFeatures { countermove: false, cont_history: false, correction: false, singular: false, probcut: false, hanging_prune: false, ..SearchFeatures::wave9() };
         let wave7 = SearchFeatures { reverse_futility: false, late_move_pruning: false, iir: false, history_malus: false, ..wave8 };
         let rows = [
             ("Lab (default)", bench_one(SearchFeatures::default(), 8, 15_000)),
-            ("Without the Wave 9 switches", bench_one(wave8, 8, 15_000)),
-            ("Without the Wave 8 and 9 switches", bench_one(wave7, 8, 15_000)),
+            ("Without the Wave 10 switches", bench_one(SearchFeatures::wave9(), 8, 15_000)),
+            ("Without the Wave 9 and 10 switches", bench_one(wave8, 8, 15_000)),
+            ("Without the Wave 8 to 10 switches", bench_one(wave7, 8, 15_000)),
             ("Classic", bench_one(SearchFeatures::classic(), 8, 15_000)),
         ];
         let mut out = String::from("| Search | Nodes | ms | Nodes/s | Depth per position |
