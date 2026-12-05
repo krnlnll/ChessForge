@@ -979,14 +979,21 @@ impl ForgeMax {
         let sh = Arc::new(Shared { tt: Tt::new(hash_mb), stop: AtomicBool::new(false), nodes: AtomicU64::new(0) });
         let w = Arc::new(eval::initial());
         let workers = (0..threads.max(1)).map(|i| Searcher::new(sh.clone(), w.clone(), i)).collect();
-        ForgeMax { sh, workers, w }
+        let mut e = ForgeMax { sh, workers, w };
+        // The built-in net when the program has one; the hand-written evaluation otherwise.
+        e.set_net(nnue::embedded());
+        e
     }
 
     pub fn set_threads(&mut self, n: usize) {
         let n = n.clamp(1, 256);
         while self.workers.len() < n {
             let id = self.workers.len();
-            self.workers.push(Searcher::new(self.sh.clone(), self.w.clone(), id));
+            let mut s = Searcher::new(self.sh.clone(), self.w.clone(), id);
+            // A new helper plays by the same settings as the others.
+            let first = &self.workers[0];
+            (s.net, s.contempt, s.sw, s.ext_stop) = (first.net.clone(), first.contempt, first.sw, first.ext_stop.clone());
+            self.workers.push(s);
         }
         self.workers.truncate(n);
     }

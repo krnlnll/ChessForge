@@ -224,4 +224,12 @@ export function Note({ text, onClose }: { text: string; onClose: () => void }) {
 }
 
 /** Fill the SPRT / league settings with sensible defaults. */
+/** Guidance on games at once: a strength reading needs a core per game. */
+export function WorkersNote({ workers, cores }: { workers: number; cores: number }) {
+  const n = workers || Math.min(5, Math.max(1, cores - 1));
+  if (n > cores) return <p className="error small" role="alert">{t("lab.match.workersOver", { n, c: cores })}</p>;
+  if (n > 5) return <p className="hint small">{t("lab.match.workersMany", { n })}</p>;
+  return <p className="hint small">{t("lab.match.workersAuto", { n })}</p>;
+}
+
 export const defaultMatch = (): import("./api").MatchSettings => ({ ms: 60, nodes: 0, openings: defaultPlan(), maxGames: 400, workers: 0, elo0: 0, elo1: 15, seed: 1 });

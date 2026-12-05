@@ -273,6 +273,15 @@ pub fn mind_timeline_clear(state: State<'_, AppState>) -> Res<()> {
     lock(&state.0.db).set(MIND_KEY, "[]")
 }
 
+/// What ForgeMAX's built-in net does in a position (None: no net in this build, or
+/// not a standard-chess position). Read-only, outside any search.
+#[tauri::command]
+pub fn mind_net(fen: String) -> Option<crate::engines::forgemax::nnue::NetView> {
+    let net = crate::engines::forgemax::nnue::embedded()?;
+    let b = crate::engines::forgemax::Board::from_fen(&fen).ok()?;
+    Some(net.view(&b, 24))
+}
+
 #[tauri::command]
 pub fn lab_history_delete(state: State<'_, AppState>, id: i64) -> Res<()> {
     lock(&state.0.db).lab_run_delete(id)

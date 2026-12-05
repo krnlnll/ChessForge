@@ -105,6 +105,7 @@ pub fn run() {
             labx::mind_timeline,
             labx::mind_timeline_add,
             labx::mind_timeline_clear,
+            labx::mind_net,
             labx::lab_history_delete,
             labx::lab_save_text,
             labx::lab_suites,

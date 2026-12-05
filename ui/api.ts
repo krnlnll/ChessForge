@@ -318,7 +318,7 @@ export interface SearchStats {
   ttStores: number; ttReplaced: number;
   seePrunes: number; razorCuts: number; mateDistanceCuts: number; moveExtensions: number; nullVerifications: number; nullRefuted: number; evalCacheHits: number; qChecks: number;
 }
-export interface LastSearch { engine: string; board: string; depth: number; nodes: number; millis: number; stats: SearchStats; ttFillPermille: number; thoughts: Thought[]; pv: string[]; fen: string; seq: number }
+export interface LastSearch { engine: string; board: string; depth: number; nodes: number; millis: number; stats: SearchStats; ttFillPermille: number; thoughts: Thought[]; pv: string[]; fen: string; seq: number; forgemax?: boolean }
 export interface Thought { depth: number; nodes: number; millis: number; top: [string, number][]; topUci?: string[]; aspirationFail: boolean; pv: [string, string][] }
 export interface LabView { features: SearchFeatures; marginSpecs: MarginSpec[]; defaults: SearchFeatures; classic: SearchFeatures; cores: number; last: LastSearch }
 export interface BenchRow { features: SearchFeatures; nodes: number; millis: number; nps: number; depths: number[]; moves: string[]; stats: SearchStats; cutCells: number[]; profile: [number, number, number, number] | null }
@@ -336,6 +336,9 @@ export interface TreeView { fen: string; depth: number; nodes: TreeNodeView[]; d
 export interface TtCensus { slots: number; used: number; byDepth: number[]; exact: number; lower: number; upper: number; mb: number }
 export interface TtView { census: TtCensus; stores: number; replaced: number; millis: number; nodes: number; depth: number; recommendMb: number; moveMs: number }
 export interface EvalSplit { fen: string; total: number; terms: { key: string; white: number }[] }
+/** ForgeMAX's net in a position: output (cp, side to move), strongest hidden neurons
+ *  [index, activation 0..1, share of the output -1..1], input weights [square, neuron, -1..1]. */
+export interface NetView { eval: number; hidden: [number, number, number][]; links: [number, number, number][] }
 export interface RunView { id: number; ts: number; kind: string; title: string; data: unknown }
 export interface Suite { id: string; name: string; epd: string }
 export interface LabProfile { id: string; name: string; description: string; features: SearchFeatures; book: BookPlan | null; source: string }
@@ -476,6 +479,7 @@ export const api = {
   mindTimeline: () => invoke<unknown[]>("mind_timeline"),
   mindTimelineAdd: (snap: unknown) => invoke<number>("mind_timeline_add", { snap }),
   mindTimelineClear: () => invoke<void>("mind_timeline_clear"),
+  mindNet: (fen: string) => invoke<NetView | null>("mind_net", { fen }),
   labHistoryDelete: (id: number) => invoke<void>("lab_history_delete", { id }),
   labSaveText: (path: string, text: string) => invoke<void>("lab_save_text", { path, text }),
   labSuites: () => invoke<Suite[]>("lab_suites"),

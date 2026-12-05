@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Cpu, Play, SlidersHorizontal, Sparkles } from "lucide-react";
 import { api, type BenchRow, type LabView, type MatchSettings, type SearchFeatures, type SearchMargins, type SpsaResult } from "./api";
 import { t } from "./i18n";
-import { BookPlanPicker, defaultMatch, JobList, MarginInputs, num, useBooks, useJobs } from "./labkit";
+import { BookPlanPicker, defaultMatch, JobList, MarginInputs, num, useBooks, useJobs, WorkersNote } from "./labkit";
 
 export function TuneView({ lab, onSave, onError }: { lab: LabView; onSave: (f: Partial<SearchFeatures>) => void; onError: (e: unknown) => void }) {
   const f = lab.features;
@@ -112,7 +112,7 @@ function Spsa({ lab, onSave, onError }: { lab: LabView; onSave: (f: Partial<Sear
   const start = async () => {
     try { await api.labSpsa({ ...lab.features, threads: 1 }, s, { keys, iterations }); } catch (e) { onError(e); }
   };
-  const games = iterations * Math.max(1, s.workers || Math.max(1, lab.cores - 1)) * 2;
+  const games = iterations * Math.max(1, s.workers || Math.min(5, Math.max(1, lab.cores - 1))) * 2;
   return (
     <section className="lab-section">
       <h3><Sparkles size={15} /> {t("lab.tune.spsa")}</h3>
@@ -126,8 +126,9 @@ function Spsa({ lab, onSave, onError }: { lab: LabView; onSave: (f: Partial<Sear
       <div className="row wrap">
         <label className="lab-margin"><span>{t("lab.tune.iterations")}</span><input type="number" min={5} max={2000} value={iterations} onChange={(e) => setIterations(Math.min(2000, Math.max(5, Number(e.target.value) || 5)))} /></label>
         <label className="lab-margin"><span>{t("lab.match.ms")}</span><input type="number" min={10} max={2000} step={10} value={s.ms} onChange={(e) => setS({ ...s, ms: Math.min(2000, Math.max(10, Number(e.target.value) || 10)) })} /></label>
-        <label className="lab-margin"><span>{t("lab.match.workers")}</span><input type="number" min={0} max={16} value={s.workers} onChange={(e) => setS({ ...s, workers: Math.min(16, Math.max(0, Number(e.target.value) || 0)) })} /></label>
+        <label className="lab-margin"><span>{t("lab.match.workers")}</span><input type="number" min={0} max={100} value={s.workers} onChange={(e) => setS({ ...s, workers: Math.min(100, Math.max(0, Number(e.target.value) || 0)) })} /></label>
       </div>
+      <WorkersNote workers={s.workers} cores={lab.cores} />
       <BookPlanPicker label={t("lab.match.openings")} value={s.openings} onChange={(openings) => setS({ ...s, openings })} books={books} onError={onError} />
       <div className="row wrap">
         <span className="hint small">{t("lab.tune.spsaGames", { n: num(games) })}</span>

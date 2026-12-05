@@ -2212,7 +2212,7 @@
   "lab.match.ownBookLabel": "Libro con el que juega este lado",
   "lab.match.ms": "Tiempo por jugada (ms)",
   "lab.match.maxGames": "Partidas como máximo",
-  "lab.match.workers": "Partidas a la vez (0 = auto)",
+  "lab.match.workers": "Partidas a la vez (0 = auto, hasta 100)",
   "lab.match.openings": "Aperturas de inicio",
   "lab.match.openingsHint": "Cada apertura se juega dos veces, una con cada color, para que ningún lado gane por la apertura.",
   "lab.match.elo0": "H0: ganancia de Elo como mucho",
@@ -2562,5 +2562,9 @@
   "syzygy.pick": "Elegir la carpeta Syzygy",
   "syzygy.apply": "Usar",
   "syzygy.loaded": "Tablas cargadas; ForgeMAX las usa desde su próxima jugada.",
-  "syzygy.off": "Tablas de finales desactivadas."
+  "syzygy.off": "Tablas de finales desactivadas.",
+  "lab.mind.net": "Neuronas de la red (las más fuertes)",
+  "lab.match.workersOver": "{n} partidas a la vez con {c} núcleos lógicos: los motores se quedan sin CPU y la lectura de Elo no es fiable. Úsalo solo para generar datos de self-play.",
+  "lab.match.workersMany": "{n} partidas a la vez: vale si hay un núcleo libre por partida; para medir fuerza, 5 es el valor seguro.",
+  "lab.match.workersAuto": "{n} partidas a la vez (un núcleo por partida, uno libre)."
 }

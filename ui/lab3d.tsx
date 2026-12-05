@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { api, type EvalSplit, type LastSearch } from "./api";
+import { api, type EvalSplit, type LastSearch, type NetView } from "./api";
 import { t } from "./i18n";
 import { buildGraph, snapOf, type MindGraph, type MindSnap } from "./mindgraph";
 
@@ -30,16 +30,23 @@ function label(text: string, color: string, px = 40): THREE.Sprite {
 // The camera survives the component: switching Lab tabs and coming back keeps it.
 const CAM_KEY = "cf.mind.camera";
 type Cam = { p: [number, number, number]; t: [number, number, number] };
-const HOME: Cam = { p: [-9, 7, 15], t: [6, 0, 0] };
-function loadCam(): Cam {
+const LAYER_GAP = 3.2;
+
+/** A view of the whole graph: from the front-left, a little above, far enough for every layer. */
+function homeFor(layers: number): Cam {
+  const span = Math.max(1, layers - 1) * LAYER_GAP;
+  const t: [number, number, number] = [span / 2, 0, 0];
+  const d = Math.max(9, span * 0.95);
+  return { p: [t[0] - d * 0.35, d * 0.32, d * 0.85], t };
+}
+function loadCam(): Cam | null {
   try {
     const c = JSON.parse(localStorage.getItem(CAM_KEY) ?? "null") as Cam | null;
     if (c && c.p.length === 3 && c.t.length === 3 && [...c.p, ...c.t].every(Number.isFinite)) return c;
   } catch { /* a bad saved view falls back to the default */ }
-  return HOME;
+  return null;
 }
 
-const LAYER_GAP = 3.2;
 const MAX_PULSES = 260;
 const REBUILD_MS = 300;
 
@@ -90,7 +97,11 @@ function makeScene(el: HTMLDivElement): Scene3D {
     controls.target.set(...c.t);
     controls.update();
   };
-  apply(loadCam());
+  // No saved view yet: frame the first graph that arrives.
+  const saved = loadCam();
+  let framed = saved !== null;
+  let layerCount = 10;
+  apply(saved ?? homeFor(layerCount));
   const save = () => localStorage.setItem(CAM_KEY, JSON.stringify({ p: cam.position.toArray(), t: controls.target.toArray() }));
   controls.addEventListener("end", save);
 
@@ -130,6 +141,11 @@ function makeScene(el: HTMLDivElement): Scene3D {
     data = new THREE.Group();
     scene.add(data);
     const at = place(g);
+    layerCount = g.layers.length;
+    if (!framed && g.neurons.length) {
+      framed = true;
+      apply(homeFor(layerCount));
+    }
     const inst = new THREE.InstancedMesh(sphere, neuronMat, Math.max(1, g.neurons.length));
     const m = new THREE.Matrix4(), c = new THREE.Color();
     g.neurons.forEach((n, i) => {
@@ -226,7 +242,7 @@ function makeScene(el: HTMLDivElement): Scene3D {
   raf = requestAnimationFrame(frame);
   return {
     setGraph,
-    resetView: () => { apply(HOME); save(); },
+    resetView: () => { apply(homeFor(layerCount)); save(); },
     dispose: () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
@@ -253,6 +269,7 @@ export function Thought3D({ last }: { last: LastSearch }) {
   const host = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<Scene3D | null>(null);
   const [split, setSplit] = useState<EvalSplit | null>(null);
+  const [net, setNet] = useState<NetView | null>(null);
   const [snaps, setSnaps] = useState<MindSnap[]>([]);
   const [at, setAt] = useState(-1); // -1 = live
   useEffect(() => { api.mindTimeline().then((s) => setSnaps(s as MindSnap[])).catch(() => setSnaps([])); }, []);
@@ -260,12 +277,15 @@ export function Thought3D({ last }: { last: LastSearch }) {
     if (!last.fen) return;
     let live = true;
     api.labEvalSplit([last.fen]).then((r) => { if (live) setSplit(r[0] ?? null); }).catch(() => { if (live) setSplit(null); });
+    // The real net (ForgeMAX builds that have one); null keeps the evaluation terms.
+    if (last.forgemax) api.mindNet(last.fen).then((n) => { if (live) setNet(n); }).catch(() => { if (live) setNet(null); });
+    else setNet(null);
     return () => { live = false; };
-  }, [last.fen]);
-  const liveSnap = useMemo(() => snapOf(last.engine, last.fen, last.depth, last.nodes, last.millis, last.thoughts, split), [last, split]);
+  }, [last.fen, last.forgemax]);
+  const liveSnap = useMemo(() => snapOf(last.engine, last.fen, last.depth, last.nodes, last.millis, last.thoughts, split, net), [last, split, net]);
   const shown = at >= 0 && at < snaps.length ? snaps[at] : liveSnap;
   const graph = useMemo(() => buildGraph(shown, (k) => t(`lab.eval.k.${k}`), {
-    pieces: t("lab.mind.pieces"), terms: t("lab.mind.terms"), eval: t("lab.mind.eval"), depth: (d) => t("lab.mind.depth", { d }), move: t("lab.mind.move"),
+    pieces: t("lab.mind.pieces"), terms: t("lab.mind.terms"), net: t("lab.mind.net"), eval: t("lab.mind.eval"), depth: (d) => t("lab.mind.depth", { d }), move: t("lab.mind.move"),
   }), [shown]);
 
   // The scene lives as long as the view; data changes never touch the camera.
@@ -292,7 +312,8 @@ export function Thought3D({ last }: { last: LastSearch }) {
       }
     }, REBUILD_MS);
   }, [graph]);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  // Reset the handle too: a remount (React StrictMode, tab switch) must draw again.
+  useEffect(() => () => { window.clearTimeout(timer.current); timer.current = 0; }, []);
 
   const keep = useCallback(async (s: MindSnap) => {
     lastKept = Date.now();

@@ -74,7 +74,9 @@ impl MatchSettings {
         self.nodes = self.nodes.min(10_000_000);
         self.max_games = (self.max_games.clamp(2, 4000) / 2) * 2;
         let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2) as u32;
-        self.workers = if self.workers == 0 { cores.saturating_sub(1).max(1) } else { self.workers }.clamp(1, 16);
+        // Auto: one core free and at most 5 (a strength reading needs a core per game);
+        // up to 100 when asked (the UI warns that the Elo is then unreliable).
+        self.workers = if self.workers == 0 { cores.saturating_sub(1).clamp(1, 5) } else { self.workers }.clamp(1, 100);
         self.elo0 = self.elo0.clamp(-200.0, 200.0);
         self.elo1 = self.elo1.clamp(self.elo0 + 1.0, 400.0);
         self
@@ -649,8 +651,9 @@ mod tests {
         r.add(0.5);
         r.add(0.0);
         assert_eq!(r, Wdl { w: 1, d: 1, l: 1 });
-        let s = MatchSettings { max_games: 3, elo0: 5.0, elo1: 0.0, ms: 1, workers: 99, ..MatchSettings::default() }.sanitized();
-        assert_eq!((s.max_games, s.elo1, s.ms, s.workers), (2, 6.0, 10, 16));
+        let s = MatchSettings { max_games: 3, elo0: 5.0, elo1: 0.0, ms: 1, workers: 999, ..MatchSettings::default() }.sanitized();
+        assert_eq!((s.max_games, s.elo1, s.ms, s.workers), (2, 6.0, 10, 100));
+        assert!((1..=5).contains(&MatchSettings::default().sanitized().workers));
     }
 
     #[test]

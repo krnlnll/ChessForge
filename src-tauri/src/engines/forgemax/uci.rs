@@ -40,6 +40,9 @@ struct State {
     /// The running search and its own stop flag (raised by `stop`, never cleared by the search).
     job: Option<(JoinHandle<ForgeMax>, Arc<AtomicBool>)>,
     infinite: bool,
+    /// UseNNUE, and a net loaded with EvalFile (None = the built-in one).
+    use_net: bool,
+    net_file: Option<Arc<super::nnue::Net>>,
 }
 
 impl State {
@@ -93,7 +96,7 @@ pub fn bench(depth: i32) -> (u64, u64) {
 
 pub fn run(input: impl BufRead, out: Out) {
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
-    let mut st = State { engine: Some(ForgeMax::new(64, 1)), board: Board::startpos(), history: vec![], job: None, infinite: false };
+    let mut st = State { engine: Some(ForgeMax::new(64, 1)), board: Board::startpos(), history: vec![], job: None, infinite: false, use_net: true, net_file: None };
     for line in input.lines() {
         let Ok(line) = line else { break };
         let toks: Vec<&str> = line.split_whitespace().collect();
@@ -105,6 +108,8 @@ pub fn run(input: impl BufRead, out: Out) {
                 say(&out, "option name Hash type spin default 64 min 1 max 1024");
                 say(&out, &format!("option name Threads type spin default 1 min 1 max {}", cores));
                 say(&out, "option name SyzygyPath type string default <empty>");
+                say(&out, &format!("option name UseNNUE type check default {}", super::nnue::embedded().is_some()));
+                say(&out, "option name EvalFile type string default <built-in>");
                 say(&out, "uciok");
             }
             "isready" => say(&out, "readyok"),
@@ -119,6 +124,26 @@ pub fn run(input: impl BufRead, out: Out) {
                         Ok(n) if n > 0 => say(&out, &format!("info string endgame tables up to {} pieces", n)),
                         Ok(_) => {}
                         Err(e) => say(&out, &format!("info string {}", e)),
+                    }
+                    continue;
+                }
+                if matches!(name.as_deref(), Some("usennue") | Some("evalfile")) {
+                    if name.as_deref() == Some("usennue") {
+                        st.use_net = text.eq_ignore_ascii_case("true");
+                    } else if text.is_empty() || text == "<built-in>" {
+                        st.net_file = None;
+                    } else {
+                        match std::fs::read(&text).map_err(|e| e.to_string()).and_then(|b| super::nnue::Net::from_bytes(&b)) {
+                            Ok(n) => st.net_file = Some(Arc::new(n)),
+                            Err(e) => say(&out, &format!("info string {}: {}", text, e)),
+                        }
+                    }
+                    let net = if st.use_net { st.net_file.clone().or_else(super::nnue::embedded) } else { None };
+                    if st.use_net && net.is_none() {
+                        say(&out, "info string no net: the hand-written evaluation plays");
+                    }
+                    if let Some(e) = st.engine.as_mut() {
+                        e.set_net(net);
                     }
                     continue;
                 }

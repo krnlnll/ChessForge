@@ -5,11 +5,11 @@ import { useEffect, useState } from "react";
 import { Flag, Play, Plus, Swords, Trash2, Trophy } from "lucide-react";
 import { api, type BookPlan, type Contender, type EngineSpec, type JobView, type LabView, type LeagueResult, type MatchSettings, type SprtResult } from "./api";
 import { t } from "./i18n";
-import { BookPlanPicker, choiceFrom, ConfigPicker, defaultMatch, defaultPlan, JobList, num, signed, useBooks, useJobs, useProfiles, type ConfigChoice } from "./labkit";
+import { BookPlanPicker, choiceFrom, ConfigPicker, defaultMatch, defaultPlan, JobList, num, signed, WorkersNote, useBooks, useJobs, useProfiles, type ConfigChoice } from "./labkit";
 
 const contender = (c: ConfigChoice, ownBook: boolean, plan: BookPlan | null): Contender => ({ name: c.name, features: c.features, book: ownBook ? plan ?? c.book : c.book });
 
-function MatchSettingsForm({ s, onChange, books, onError, gamesLabel }: { s: MatchSettings; onChange: (s: MatchSettings) => void; books: import("./api").BookInfo[]; onError: (e: unknown) => void; gamesLabel: string }) {
+function MatchSettingsForm({ s, onChange, books, onError, gamesLabel, cores }: { cores: number; s: MatchSettings; onChange: (s: MatchSettings) => void; books: import("./api").BookInfo[]; onError: (e: unknown) => void; gamesLabel: string }) {
   const n = (k: keyof MatchSettings, min: number, max: number) => (e: React.ChangeEvent<HTMLInputElement>) => onChange({ ...s, [k]: Math.min(max, Math.max(min, Number(e.target.value) || min)) });
   return (
     <div className="stack tight">
@@ -17,8 +17,9 @@ function MatchSettingsForm({ s, onChange, books, onError, gamesLabel }: { s: Mat
         <label className="lab-margin"><span>{t("lab.match.ms")}</span><input type="number" min={10} max={5000} step={10} value={s.ms} onChange={n("ms", 10, 5000)} /></label>
         <label className="lab-margin" title={t("lab.match.nodesHint")}><span>{t("lab.match.nodes")}</span><input type="number" min={0} max={10000000} step={1000} value={s.nodes ?? 0} onChange={n("nodes", 0, 10000000)} /></label>
         <label className="lab-margin"><span>{gamesLabel}</span><input type="number" min={2} max={4000} step={2} value={s.maxGames} onChange={n("maxGames", 2, 4000)} /></label>
-        <label className="lab-margin"><span>{t("lab.match.workers")}</span><input type="number" min={0} max={16} value={s.workers} onChange={n("workers", 0, 16)} /></label>
+        <label className="lab-margin"><span>{t("lab.match.workers")}</span><input type="number" min={0} max={100} value={s.workers} onChange={n("workers", 0, 100)} /></label>
       </div>
+      <WorkersNote workers={s.workers} cores={cores} />
       <BookPlanPicker label={t("lab.match.openings")} value={s.openings} onChange={(openings) => onChange({ ...s, openings })} books={books} onError={onError} />
       <p className="hint small">{t("lab.match.openingsHint")}</p>
     </div>
@@ -75,7 +76,7 @@ export function MatchesView({ lab, onError }: { lab: LabView; onError: (e: unkno
           )}
         </div>
       </div>
-      <MatchSettingsForm s={s} onChange={setS} books={books} onError={onError} gamesLabel={t("lab.match.maxGames")} />
+      <MatchSettingsForm s={s} onChange={setS} books={books} onError={onError} gamesLabel={t("lab.match.maxGames")} cores={lab.cores} />
       <div className="row wrap">
         <label className="lab-margin"><span>{t("lab.match.elo0")}</span><input type="number" min={-200} max={200} value={s.elo0} onChange={(e) => setS({ ...s, elo0: Number(e.target.value) || 0 })} /></label>
         <label className="lab-margin"><span>{t("lab.match.elo1")}</span><input type="number" min={-199} max={400} value={s.elo1} onChange={(e) => setS({ ...s, elo1: Number(e.target.value) || 0 })} /></label>
@@ -163,7 +164,7 @@ export function LeagueView({ lab, onError }: { lab: LabView; onError: (e: unknow
         ))}
         <button className="btn small" disabled={players.length >= 8} onClick={() => setPlayers([...players, choiceFrom("defaults", lab, profiles)])}><Plus size={14} /> {t("lab.league.add")}</button>
       </div>
-      <MatchSettingsForm s={s} onChange={setS} books={books} onError={onError} gamesLabel={t("lab.match.maxGames")} />
+      <MatchSettingsForm s={s} onChange={setS} books={books} onError={onError} gamesLabel={t("lab.match.maxGames")} cores={lab.cores} />
       <div className="row wrap">
         <label className="lab-margin"><span>{t("lab.league.pairs")}</span><input type="number" min={1} max={200} value={pairs} onChange={(e) => setPairs(Math.min(200, Math.max(1, Number(e.target.value) || 1)))} /></label>
         <span className="hint small">{t("lab.league.total", { n: (players.length * (players.length - 1)) / 2 * pairs * 2 })}</span>

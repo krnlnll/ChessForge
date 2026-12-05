@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildGraph, fenPieces, MAX_EDGES, MAX_NEURONS, type MindSnap } from "./mindgraph";
 
-const labels = { pieces: "P", terms: "T", eval: "E", depth: (d: number) => `D${d}`, move: "M" };
+const labels = { pieces: "P", terms: "T", net: "N", eval: "E", depth: (d: number) => `D${d}`, move: "M" };
 const START = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
 describe("mind graph", () => {
@@ -31,6 +31,22 @@ describe("mind graph", () => {
     expect(g.edges.some((e) => e.a === e4 && e.b === d4 && e.hot)).toBe(true);
     const out = g.neurons.findIndex((n) => n.layer === 5);
     expect(g.edges.some((e) => e.a === d4 && e.b === out && e.hot)).toBe(true);
+  });
+
+  it("draws the net's neurons fed by the pieces' real weights when there is a net", () => {
+    const s: MindSnap = {
+      engine: "x", fen: START, depth: 1, nodes: 1, millis: 1, evalTotal: 0, evalTerms: [["pst", 5]],
+      net: { eval: 35, hidden: [[7, 0.9, 1], [3, 0.4, -0.5]], links: [[12, 7, 0.8], [52, 3, -1]] },
+      thoughts: [{ depth: 1, top: [["e4", 30]], topUci: ["e2e4"] }],
+    };
+    const g = buildGraph(s, (k) => k, labels);
+    expect(g.layers).toEqual(["P", "N", "E", "D1", "M"]);
+    const pawn = g.neurons.findIndex((n) => n.square === 12);
+    const n7 = g.neurons.findIndex((n) => n.label === "#7");
+    const ev = g.neurons.findIndex((n) => n.layer === 2);
+    expect(g.edges.some((e) => e.a === pawn && e.b === n7 && e.w === 0.8)).toBe(true);
+    expect(g.edges.some((e) => e.a === n7 && e.b === ev && e.w === 1)).toBe(true);
+    expect(g.neurons[g.neurons.findIndex((n) => n.label === "#3")].value).toBeLessThan(0);
   });
 
   it("stays within its caps", () => {

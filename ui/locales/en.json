@@ -2212,7 +2212,7 @@
   "lab.match.ownBookLabel": "Book this side plays from",
   "lab.match.ms": "Time per move (ms)",
   "lab.match.maxGames": "Games at most",
-  "lab.match.workers": "Games at once (0 = auto)",
+  "lab.match.workers": "Games at once (0 = auto, up to 100)",
   "lab.match.openings": "Starting openings",
   "lab.match.openingsHint": "Each opening is played twice, once with each colour, so neither side gains from the opening.",
   "lab.match.elo0": "H0: Elo gain at most",
@@ -2562,5 +2562,9 @@
   "syzygy.pick": "Choose the Syzygy folder",
   "syzygy.apply": "Use",
   "syzygy.loaded": "Tables loaded; ForgeMAX uses them from its next move.",
-  "syzygy.off": "Endgame tables off."
+  "syzygy.off": "Endgame tables off.",
+  "lab.mind.net": "Net neurons (strongest)",
+  "lab.match.workersOver": "{n} games at once on {c} logical cores: the engines starve for CPU and the Elo reading is not reliable. Use this only to produce self-play data.",
+  "lab.match.workersMany": "{n} games at once: fine if the machine has a free core per game; for strength tests 5 is the safe default.",
+  "lab.match.workersAuto": "{n} games at once (one core per game, one left free)."
 }

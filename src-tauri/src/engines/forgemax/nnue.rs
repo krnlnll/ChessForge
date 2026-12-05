@@ -5,6 +5,17 @@
 //! Weights are trained by `train.rs` from ForgeMAX's own self-play games.
 use super::bitboard::*;
 use super::board::*;
+use std::sync::{Arc, OnceLock};
+
+/// The net built into the program: `net.bin` beside this file (empty until one is
+/// trained and has beaten the hand-written evaluation in a match).
+static EMBEDDED: &[u8] = include_bytes!("net.bin");
+
+/// The built-in net, read once (None when the program has none).
+pub fn embedded() -> Option<Arc<Net>> {
+    static NET: OnceLock<Option<Arc<Net>>> = OnceLock::new();
+    NET.get_or_init(|| if EMBEDDED.is_empty() { None } else { Net::from_bytes(EMBEDDED).ok().map(Arc::new) }).clone()
+}
 
 pub const INPUTS: usize = 768;
 pub const HIDDEN: usize = 256;
@@ -134,6 +145,47 @@ impl Net {
         ((sum / QA as i64 + self.b2 as i64) * SCALE as i64 / (QA * QB) as i64) as i32
     }
 
+    /// What the net does in a position, for the mind view: the `k` hidden neurons (of
+    /// the side to move's half) that add the most to the output, each with its
+    /// activation (0..1) and its share of the output (-1..1 of the largest), and the
+    /// strongest real input weights into them (square, neuron, weight scaled to -1..1).
+    pub fn view(&self, b: &Board, k: usize) -> NetView {
+        let acc = self.refresh(b);
+        let us = b.stm;
+        let mut hidden: Vec<(usize, f32, f32)> = (0..HIDDEN)
+            .map(|i| {
+                let a = (acc.v[us][i] as i32).clamp(0, QA) as f32 / QA as f32;
+                (i, a, a * a * self.w2[i] as f32)
+            })
+            .collect();
+        hidden.sort_by(|x, y| y.2.abs().total_cmp(&x.2.abs()));
+        hidden.truncate(k);
+        let top = hidden.first().map_or(1.0, |h| h.2.abs()).max(1e-6);
+        let mut links = vec![];
+        let mut occ = b.occ();
+        while occ != 0 {
+            let sq = pop(&mut occ);
+            let f = feature(us, b.mailbox[sq] as usize, sq);
+            for &(i, _, _) in &hidden {
+                links.push((sq as u8, i as u16, self.w1[f][i] as f32));
+            }
+        }
+        // Keep the strongest few per neuron, so the drawing stays readable.
+        links.sort_by(|x, y| y.2.abs().total_cmp(&x.2.abs()));
+        let mut per = std::collections::HashMap::new();
+        links.retain(|l| {
+            let n = per.entry(l.1).or_insert(0);
+            *n += 1;
+            *n <= 4
+        });
+        let wmax = links.iter().map(|l| l.2.abs()).fold(1e-6, f32::max);
+        NetView {
+            eval: self.evaluate(&acc, us),
+            hidden: hidden.into_iter().map(|(i, a, c)| (i as u16, a, c / top)).collect(),
+            links: links.into_iter().map(|(s, i, w)| (s, i, w / wmax)).collect(),
+        }
+    }
+
     /// Hidden activations (0..1) of both halves, side to move first: for the mind view.
     pub fn activations(&self, acc: &Accumulator, stm: usize) -> Vec<f32> {
         let mut out = Vec::with_capacity(2 * HIDDEN);
@@ -145,6 +197,17 @@ impl Net {
         }
         out
     }
+}
+
+/// See [`Net::view`].
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct NetView {
+    /// The net's output, centipawns for the side to move.
+    pub eval: i32,
+    /// (neuron, activation 0..1, share of the output -1..1).
+    pub hidden: Vec<(u16, f32, f32)>,
+    /// (square a1 = 0, neuron, input weight -1..1).
+    pub links: Vec<(u8, u16, f32)>,
 }
 
 #[inline(always)]
@@ -195,6 +258,10 @@ mod tests {
             let fresh = net.refresh(&b);
             assert_eq!(acc.v, fresh.v, "after {}", m.uci());
         }
+        let v = net.view(&b, 12);
+        assert_eq!(v.hidden.len(), 12);
+        assert_eq!(v.eval, net.evaluate(&acc, b.stm));
+        assert!(v.links.iter().all(|l| l.2.abs() <= 1.0) && v.links.len() <= 12 * 4);
         let bytes = net.to_bytes();
         let back = Net::from_bytes(&bytes).unwrap();
         assert_eq!(back.evaluate(&acc, b.stm), net.evaluate(&acc, b.stm));

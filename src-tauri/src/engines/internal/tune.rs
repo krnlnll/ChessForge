@@ -659,6 +659,8 @@ pub struct LastSearch {
     pub fen: String,
     /// Counter that grows with each search (the UI draws a new point when it changes).
     pub seq: u64,
+    /// Searched by ForgeMAX (whose net, if any, the mind view may show).
+    pub forgemax: bool,
 }
 
 /// One depth of the search, ready for the Lab.
@@ -715,7 +717,7 @@ impl LastSearch {
             pv.push(san(r, &p, m, &l));
             r.apply(&mut p, m, None);
         }
-        LastSearch { engine: engine.to_string(), board: r.board.id.clone(), depth: res.depth, nodes: res.nodes, millis: res.millis, stats: res.stats, tt_fill_permille, thoughts, pv, fen: to_fen(r, pos).unwrap_or_default(), seq: 0 }
+        LastSearch { engine: engine.to_string(), board: r.board.id.clone(), depth: res.depth, nodes: res.nodes, millis: res.millis, stats: res.stats, tt_fill_permille, thoughts, pv, fen: to_fen(r, pos).unwrap_or_default(), seq: 0, forgemax: false }
     }
 }
 
@@ -746,7 +748,7 @@ impl LastSearch {
             })
             .collect();
         let pv = thoughts.last().map(|t| t.pv.iter().map(|(s, _)| s.clone()).collect()).unwrap_or_default();
-        LastSearch { engine: engine.to_string(), board: r.board.id.clone(), depth: thoughts.last().map_or(0, |t| t.depth), nodes, millis, stats: SearchStats::default(), tt_fill_permille, thoughts, pv, fen: to_fen(r, pos).unwrap_or_default(), seq: 0 }
+        LastSearch { engine: engine.to_string(), board: r.board.id.clone(), depth: thoughts.last().map_or(0, |t| t.depth), nodes, millis, stats: SearchStats::default(), tt_fill_permille, thoughts, pv, fen: to_fen(r, pos).unwrap_or_default(), seq: 0, forgemax: true }
     }
 }
 

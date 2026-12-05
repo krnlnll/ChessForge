@@ -2,7 +2,7 @@
 // connections. Every connection stands for something real: a piece that a candidate
 // move moves, an evaluation term adding into the evaluation, a move that stays a
 // candidate from one depth to the next, the chosen line. Pure data: no three.js here.
-import type { EvalSplit, Thought } from "./api";
+import type { EvalSplit, NetView, Thought } from "./api";
 
 export interface MindNeuron {
   layer: number;
@@ -27,6 +27,8 @@ export interface MindSnap {
   thoughts: Pick<Thought, "depth" | "top" | "topUci">[];
   evalTerms: [string, number][];
   evalTotal: number;
+  /** ForgeMAX's net, when the build has one: replaces the evaluation terms. */
+  net?: NetView | null;
   version?: string;
   ts?: number;
 }
@@ -58,8 +60,9 @@ export function fenPieces(fen: string): { square: number; piece: string }[] {
 }
 
 /** A compact snapshot of a search for the timeline. */
-export function snapOf(engine: string, fen: string, depth: number, nodes: number, millis: number, thoughts: Thought[], split: EvalSplit | null): MindSnap {
+export function snapOf(engine: string, fen: string, depth: number, nodes: number, millis: number, thoughts: Thought[], split: EvalSplit | null, net: NetView | null = null): MindSnap {
   return {
+    net,
     engine, fen, depth, nodes, millis,
     thoughts: thoughts.slice(-DEPTH_LAYERS).map((t) => ({ depth: t.depth, top: t.top.slice(0, CANDIDATES), topUci: (t.topUci ?? []).slice(0, CANDIDATES) })),
     evalTerms: split ? split.terms.filter((x) => x.white !== 0).map((x) => [x.key, x.white] as [string, number]) : [],
@@ -68,11 +71,12 @@ export function snapOf(engine: string, fen: string, depth: number, nodes: number
 }
 
 /**
- * Layers, from the board to the decision: the pieces (input), the evaluation terms,
+ * Layers, from the board to the decision: the pieces (input), the evaluation terms
+ * (or, with a net, its strongest hidden neurons and their real input weights),
  * the static evaluation, one layer per search depth (its candidate moves), and the
  * move played. Activations are scores squashed to -1..1 for the side to move.
  */
-export function buildGraph(s: MindSnap, termName: (key: string) => string, labels: { pieces: string; terms: string; eval: string; depth: (d: number) => string; move: string }): MindGraph {
+export function buildGraph(s: MindSnap, termName: (key: string) => string, labels: { pieces: string; terms: string; net: string; eval: string; depth: (d: number) => string; move: string }): MindGraph {
   const neurons: MindNeuron[] = [];
   const edges: MindEdge[] = [];
   const layers: string[] = [];
@@ -91,14 +95,26 @@ export function buildGraph(s: MindSnap, termName: (key: string) => string, label
     bySquare.set(p.square, add({ layer: 0, label: p.piece, value: mine ? 0.8 : -0.8, hot: false, square: p.square }));
   }
 
-  // Evaluation terms (White's view in the split, turned to the side to move).
-  layers.push(labels.terms);
-  const terms = s.evalTerms.map(([k, v]) => add({ layer: 1, label: termName(k), value: squash(stm(v)), hot: false, square: -1 }));
-  const material = s.evalTerms.findIndex(([k]) => k === "material");
-  if (material >= 0) for (const i of bySquare.values()) link(i, terms[material], neurons[i].value * 0.4);
-  layers.push(labels.eval);
-  const ev = add({ layer: 2, label: labels.eval, value: squash(stm(s.evalTotal)), hot: false, square: -1 });
-  s.evalTerms.forEach(([, v], k) => link(terms[k], ev, squash(stm(v))));
+  let ev: number;
+  if (s.net && s.net.hidden.length) {
+    // The net: its strongest hidden neurons, fed by the pieces through their real weights.
+    layers.push(labels.net);
+    const hid = new Map<number, number>();
+    for (const [idx, act, share] of s.net.hidden) hid.set(idx, add({ layer: 1, label: `#${idx}`, value: Math.sign(share) * Math.max(act, Math.abs(share)), hot: false, square: -1 }));
+    for (const [square, idx, w] of s.net.links) link(bySquare.get(square) ?? -1, hid.get(idx) ?? -1, w);
+    layers.push(labels.eval);
+    ev = add({ layer: 2, label: labels.eval, value: squash(s.net.eval), hot: false, square: -1 });
+    for (const [idx, , share] of s.net.hidden) link(hid.get(idx) ?? -1, ev, share);
+  } else {
+    // Evaluation terms (White's view in the split, turned to the side to move).
+    layers.push(labels.terms);
+    const terms = s.evalTerms.map(([k, v]) => add({ layer: 1, label: termName(k), value: squash(stm(v)), hot: false, square: -1 }));
+    const material = s.evalTerms.findIndex(([k]) => k === "material");
+    if (material >= 0) for (const i of bySquare.values()) link(i, terms[material], neurons[i].value * 0.4);
+    layers.push(labels.eval);
+    ev = add({ layer: 2, label: labels.eval, value: squash(stm(s.evalTotal)), hot: false, square: -1 });
+    s.evalTerms.forEach(([, v], k) => link(terms[k], ev, squash(stm(v))));
+  }
 
   // One layer per depth: its candidate moves; the first is the move chosen at that depth.
   let prev: Map<string, number> = new Map();
