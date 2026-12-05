@@ -1,8 +1,8 @@
 {
   "id": "max",
-  "name": "Forge Max",
+  "name": "ForgeMAX",
   "tier": "max",
-  "description": "Everything to win: Max style (every search technique that measured as a gain, all cores but one, a 256 MB table, endgame tables, sound book lines), 3 seconds a move, thinking on your time.",
+  "description": "Everything to win: the ForgeMAX style (the dedicated bitboard engine in standard chess, all cores but one, a 256 MB table, endgame tables, sound book lines), 3 seconds a move, thinking on your time.",
   "backend": {
     "type": "internal"
   },

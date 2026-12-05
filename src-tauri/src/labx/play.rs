@@ -38,6 +38,9 @@ pub struct Contender {
     /// Evaluation weights for the internal engine (None = the built-in ones).
     #[serde(default)]
     pub params: Option<crate::engines::internal::eval::EvalParams>,
+    /// Extra UCI options for the anchor (name, value), from the command-line runner only.
+    #[serde(skip)]
+    pub uci_options: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -138,7 +141,7 @@ pub const MIN_SPRT_GAMES: u32 = 32;
 
 /// The SPRT verdict after another pair. A verdict is final: pairs still being played
 /// when it was reached only add games. Before MIN_SPRT_GAMES nothing is decided.
-fn decide(current: &'static str, games: u32, llr: f64, lo: f64, hi: f64) -> &'static str {
+pub fn decide(current: &'static str, games: u32, llr: f64, lo: f64, hi: f64) -> &'static str {
     if current != "running" || games < MIN_SPRT_GAMES {
         current
     } else if llr >= hi {
@@ -178,6 +181,21 @@ pub fn sprt(r: &Wdl, elo0: f64, elo1: f64) -> (f64, f64, f64) {
     (n * (s1 - s0) * (2.0 * s - s0 - s1) / (2.0 * var), lower, upper)
 }
 
+/// The same test on pair results (pentanomial): each pair shares an opening, so its
+/// two games are not independent; the per-pair variance is the honest one.
+pub fn sprt_penta(penta: &[u32; 5], elo0: f64, elo1: f64) -> (f64, f64, f64) {
+    let (lower, upper) = ((0.05f64 / 0.95).ln(), (0.95f64 / 0.05).ln());
+    let n: u32 = penta.iter().sum();
+    if n < 2 {
+        return (0.0, lower, upper);
+    }
+    let n = n as f64;
+    let mean = penta.iter().enumerate().map(|(k, c)| k as f64 / 4.0 * *c as f64).sum::<f64>() / n;
+    let var = (penta.iter().enumerate().map(|(k, c)| (k as f64 / 4.0 - mean).powi(2) * *c as f64).sum::<f64>() / n).max(1e-4);
+    let (s0, s1) = (expected(elo0), expected(elo1));
+    (n * (s1 - s0) * (2.0 * mean - s0 - s1) / (2.0 * var), lower, upper)
+}
+
 enum Player {
     Internal(Box<InternalEngine>),
     Uci(Box<UciEngine>),
@@ -188,6 +206,9 @@ fn player(c: &Contender, rules: &Arc<Rules>) -> Result<Player, String> {
         Some(path) => {
             let mut e = UciEngine::start(path)?;
             e.limit_strength(c.anchor_elo)?;
+            for (n, v) in &c.uci_options {
+                e.set_option(n, v)?;
+            }
             Ok(Player::Uci(Box::new(e)))
         }
         None => {
@@ -216,9 +237,24 @@ struct Side<'a> {
     lines: &'a [BookLine],
 }
 
+/// How long each move may take: a fixed time, a fixed node count, or game clocks.
+#[derive(Debug, Clone, Copy)]
+pub struct Tc {
+    pub ms: u64,
+    /// Nodes per move instead of the time (0 = use the time).
+    pub nodes: u64,
+    /// Clocks: (base ms, increment ms) per side. A side that overruns its clock loses.
+    pub clock: Option<(u64, u64)>,
+}
+
+/// Time a clock may overrun before the side loses on time (process and pipe latency).
+const CLOCK_MARGIN_MS: u64 = 50;
+
 /// One game from `opening` (uci moves), with adjudication: a side that sees itself
 /// 10 pawns up (or down) for 4 moves in a row wins (loses); a long quiet equal game is a draw.
-fn play(rules: &Arc<Rules>, white: Side, black: Side, opening: &[String], ms: u64, nodes: u64, seed: u64, stop: &AtomicBool) -> Result<GameOut, String> {
+fn play(rules: &Arc<Rules>, white: Side, black: Side, opening: &[String], tc: Tc, seed: u64, stop: &AtomicBool) -> Result<GameOut, String> {
+    let Tc { ms, nodes, clock } = tc;
+    let mut left = [clock.map_or(0, |c| c.0); 2];
     let mut g = Game::new(rules.clone());
     let mut moves: Vec<String> = vec![];
     for u in opening {
@@ -248,20 +284,36 @@ fn play(rules: &Arc<Rules>, white: Side, black: Side, opening: &[String], ms: u6
         let s = &mut sides[side];
         let ply = g.moves.len();
         let from_book = s.c.book.as_ref().and_then(|plan| books::pick(s.lines, plan, rules, g.current(), ply, &mut rng));
+        let started = std::time::Instant::now();
         let (uci, score) = match from_book {
             Some((u, _)) => (u, None),
             None => match s.p {
                 Player::Internal(e) => {
-                    let res = e.search(g.current(), &g.history_hashes(), if nodes > 0 { Limits { max_depth: 64, max_nodes: nodes, move_time_ms: u64::MAX / 4 } } else { Limits { max_depth: 64, max_nodes: u64::MAX, move_time_ms: ms } }, false, None);
+                    let limits = match clock {
+                        Some((_, inc)) => Limits { max_depth: 64, max_nodes: u64::MAX, move_time_ms: (left[side] / 25 + inc * 3 / 4).min(left[side].saturating_sub(30)).max(5) },
+                        None if nodes > 0 => Limits { max_depth: 64, max_nodes: nodes, move_time_ms: u64::MAX / 4 },
+                        None => Limits { max_depth: 64, max_nodes: u64::MAX, move_time_ms: ms },
+                    };
+                    let res = e.search(g.current(), &g.history_hashes(), limits, false, None);
                     let best = res.moves.first().ok_or("no move")?;
                     (rules.uci(best.mv), Some(best.score))
                 }
                 Player::Uci(e) => {
-                    let res = e.go(None, &moves, None, (nodes > 0).then_some(nodes), if nodes > 0 { 60_000 } else { ms }, 1, stop)?;
+                    let res = match clock {
+                        Some((_, inc)) => e.go_clock(&moves, left[0], left[1], inc, stop)?,
+                        None => e.go(None, &moves, None, (nodes > 0).then_some(nodes), if nodes > 0 { 60_000 } else { ms }, 1, stop)?,
+                    };
                     (res.bestmove.clone(), res.lines.first().map(|l| l.score))
                 }
             },
         };
+        if let Some((_, inc)) = clock {
+            let used = started.elapsed().as_millis() as u64;
+            if used > left[side] + CLOCK_MARGIN_MS {
+                return end(if side == 0 { 0.0 } else { 1.0 }, &g, "lost on time");
+            }
+            left[side] = left[side].saturating_sub(used) + inc;
+        }
         if g.play_uci(&uci).is_err() {
             // An engine that plays an illegal move loses.
             return end(if side == 0 { 0.0 } else { 1.0 }, &g, "illegal move");
@@ -318,11 +370,13 @@ pub struct Pairing<'a> {
     pub ms: u64,
     pub nodes: u64,
     pub seed: u64,
+    /// Game clocks (base ms, increment ms) instead of a time per move.
+    pub clock: Option<(u64, u64)>,
 }
 
 /// Play pairs `0..pairs` on `workers` threads (pair i uses opening i, A white then
 /// black). `on_pair(i, a_score_as_white, a_score_as_black)` returns false to stop.
-pub fn run_pairs(p: &Pairing, pairs: usize, workers: usize, stop: &AtomicBool, on_pair: &(dyn Fn(usize, f64, f64) -> bool + Sync)) -> Result<(), String> {
+pub fn run_pairs(p: &Pairing, pairs: usize, workers: usize, stop: &AtomicBool, on_pair: &(dyn Fn(usize, f64, f64, [&str; 2]) -> bool + Sync)) -> Result<(), String> {
     let next = AtomicUsize::new(0);
     let halt = AtomicBool::new(false);
     let first_err: Mutex<Option<String>> = Mutex::new(None);
@@ -347,11 +401,11 @@ pub fn run_pairs(p: &Pairing, pairs: usize, workers: usize, stop: &AtomicBool, o
                     }
                     let (_, opening) = &p.openings[i % p.openings.len()];
                     let seed = p.seed ^ (i as u64).wrapping_mul(0x9E37_79B9);
-                    let g1 = play(p.rules, Side { p: &mut pa, c: p.a, lines: p.a_lines }, Side { p: &mut pb, c: p.b, lines: p.b_lines }, opening, p.ms, p.nodes, seed, stop);
-                    let g2 = g1.as_ref().ok().map(|_| play(p.rules, Side { p: &mut pb, c: p.b, lines: p.b_lines }, Side { p: &mut pa, c: p.a, lines: p.a_lines }, opening, p.ms, p.nodes, seed ^ 1, stop));
+                    let g1 = play(p.rules, Side { p: &mut pa, c: p.a, lines: p.a_lines }, Side { p: &mut pb, c: p.b, lines: p.b_lines }, opening, Tc { ms: p.ms, nodes: p.nodes, clock: p.clock }, seed, stop);
+                    let g2 = g1.as_ref().ok().map(|_| play(p.rules, Side { p: &mut pb, c: p.b, lines: p.b_lines }, Side { p: &mut pa, c: p.a, lines: p.a_lines }, opening, Tc { ms: p.ms, nodes: p.nodes, clock: p.clock }, seed ^ 1, stop));
                     match (g1, g2) {
                         (Ok(x), Some(Ok(y))) => {
-                            if !on_pair(i, x.white, 1.0 - y.white) {
+                            if !on_pair(i, x.white, 1.0 - y.white, [&x.reason, &y.reason]) {
                                 halt.store(true, Ordering::Relaxed);
                             }
                         }
@@ -381,7 +435,7 @@ pub fn sprt_match(ctx: &Ctx, rules: &Arc<Rules>, a: &Contender, b: &Contender, a
     let penta = Mutex::new([0u32; 5]);
     let curve: Mutex<Vec<(u32, f64, f64)>> = Mutex::new(vec![]);
     let verdict: Mutex<&'static str> = Mutex::new("running");
-    let pairing = Pairing { rules, a, b, a_lines, b_lines, openings, ms: s.ms, nodes: s.nodes, seed: s.seed };
+    let pairing = Pairing { rules, a, b, a_lines, b_lines, openings, ms: s.ms, nodes: s.nodes, seed: s.seed, clock: None };
     let report = |r: &Wdl, p: &[u32; 5], curve: &[(u32, f64, f64)], verdict: &str| {
         let (e, err) = elo(r);
         let (llr, lo, hi) = sprt(r, s.elo0, s.elo1);
@@ -390,7 +444,7 @@ pub fn sprt_match(ctx: &Ctx, rules: &Arc<Rules>, a: &Contender, b: &Contender, a
                 "anchor": a.anchor.is_some() || b.anchor.is_some(), "anchorElo": b.anchor_elo.or(a.anchor_elo) })
     };
     let stop = ctx.stop_flag();
-    run_pairs(&pairing, s.max_games as usize / 2, s.workers as usize, &stop, &|_, x, y| {
+    run_pairs(&pairing, s.max_games as usize / 2, s.workers as usize, &stop, &|_, x, y, _| {
         let mut r = wdl.lock().unwrap_or_else(|e| e.into_inner());
         r.add(x);
         r.add(y);
@@ -469,8 +523,8 @@ pub fn league(ctx: &Ctx, rules: &Arc<Rules>, players: &[Contender], lines: &[Vec
         if stop.load(Ordering::Relaxed) {
             break;
         }
-        let pairing = Pairing { rules, a: &players[i], b: &players[j], a_lines: &lines[i], b_lines: &lines[j], openings, ms: s.ms, nodes: s.nodes, seed: s.seed ^ (i * 31 + j) as u64 };
-        run_pairs(&pairing, pairs_each, s.workers as usize, &stop, &|_, x, y| {
+        let pairing = Pairing { rules, a: &players[i], b: &players[j], a_lines: &lines[i], b_lines: &lines[j], openings, ms: s.ms, nodes: s.nodes, seed: s.seed ^ (i * 31 + j) as u64, clock: None };
+        run_pairs(&pairing, pairs_each, s.workers as usize, &stop, &|_, x, y, _| {
             let (mut sc, mut gm) = (score.lock().unwrap_or_else(|e| e.into_inner()), games.lock().unwrap_or_else(|e| e.into_inner()));
             sc[i][j] += x + y;
             sc[j][i] += 2.0 - x - y;
@@ -538,13 +592,13 @@ pub fn spsa(ctx: &Ctx, rules: &Arc<Rules>, base: &SearchFeatures, openings: &[(S
         let delta: Vec<f64> = specs.iter().map(|_| if rng.below(2) == 0 { -1.0 } else { 1.0 }).collect();
         let plus: Vec<f64> = theta.iter().zip(&delta).map(|(t, d)| t + ck * d).collect();
         let minus: Vec<f64> = theta.iter().zip(&delta).map(|(t, d)| t - ck * d).collect();
-        let a = Contender { name: "+".into(), features: config(&plus), book: None, anchor: None, anchor_elo: None, anchor_path: None, params: None };
+        let a = Contender { name: "+".into(), features: config(&plus), book: None, anchor: None, anchor_elo: None, anchor_path: None, params: None, uci_options: vec![] };
         let b = Contender { name: "-".into(), features: config(&minus), ..a.clone() };
         let pts = Mutex::new((0.0f64, 0u32));
-        let pairing = Pairing { rules, a: &a, b: &b, a_lines: &[], b_lines: &[], openings, ms: s.ms, nodes: s.nodes, seed: s.seed ^ (k as u64).wrapping_mul(0x5851_F42D) };
+        let pairing = Pairing { rules, a: &a, b: &b, a_lines: &[], b_lines: &[], openings, ms: s.ms, nodes: s.nodes, seed: s.seed ^ (k as u64).wrapping_mul(0x5851_F42D), clock: None };
         let offset = (k * s.workers as usize) % openings.len().max(1);
         let rotated: Vec<_> = openings.iter().cycle().skip(offset).take(openings.len()).cloned().collect();
-        run_pairs(&Pairing { openings: &rotated, ..pairing }, s.workers as usize, s.workers as usize, &stop, &|_, x, y| {
+        run_pairs(&Pairing { openings: &rotated, ..pairing }, s.workers as usize, s.workers as usize, &stop, &|_, x, y, _| {
             let mut p = pts.lock().unwrap_or_else(|e| e.into_inner());
             p.0 += x + y;
             p.1 += 2;
@@ -612,7 +666,7 @@ mod tests {
     #[test]
     fn a_short_match_plays_both_colours_and_counts_every_game() {
         let rules = Arc::new(crate::core::standard_rules());
-        let a = Contender { name: "A".into(), features: SearchFeatures::default(), book: None, anchor: None, anchor_elo: None, anchor_path: None, params: None };
+        let a = Contender { name: "A".into(), features: SearchFeatures::default(), book: None, anchor: None, anchor_elo: None, anchor_path: None, params: None, uci_options: vec![] };
         let b = Contender { name: "B".into(), features: SearchFeatures::classic(), ..a.clone() };
         let openings = crate::books::openings(crate::books::named(), &BookPlan { book: books::NAMED_ID.into(), pick: Pick::Any, line: None, max_plies: 6 }, 2, 9);
         let s = MatchSettings { ms: 15, max_games: 4, workers: 2, ..MatchSettings::default() }.sanitized();
@@ -624,7 +678,7 @@ mod tests {
         let alien = Contender { book: Some(BookPlan { book: books::NAMED_ID.into(), pick: Pick::Line, line: Some("Caro-Kann Defense: Alien Gambit".into()), max_plies: 11 }), ..a.clone() };
         let mut pa = player(&alien, &rules).unwrap();
         let mut pb = player(&b, &rules).unwrap();
-        let out = play(&rules, Side { p: &mut pa, c: &alien, lines: crate::books::named() }, Side { p: &mut pb, c: &b, lines: &[] }, &[], 15, 0, 3, &AtomicBool::new(false)).unwrap();
+        let out = play(&rules, Side { p: &mut pa, c: &alien, lines: crate::books::named() }, Side { p: &mut pb, c: &b, lines: &[] }, &[], Tc { ms: 15, nodes: 0, clock: None }, 3, &AtomicBool::new(false)).unwrap();
         assert!(out.plies >= 1);
     }
 
@@ -670,7 +724,7 @@ mod strength {
             if only.as_deref().is_some_and(|o| o != name) {
                 continue;
             }
-            let a = Contender { name: "default".into(), features: d, book: None, anchor: None, anchor_elo: None, anchor_path: None, params: None };
+            let a = Contender { name: "default".into(), features: d, book: None, anchor: None, anchor_elo: None, anchor_path: None, params: None, uci_options: vec![] };
             let b = Contender { name: name.into(), features: other, ..a.clone() };
             let v = sprt_match(&super::super::jobs::detached(), &rules, &a, &b, &[], &[], &openings, &s).unwrap();
             println!("default vs {:<18} {} elo {:+.0} +- {:.0} llr {:.2} {}", name, v["wdl"], v["elo"].as_f64().unwrap(), v["eloError"].as_f64().unwrap(), v["llr"].as_f64().unwrap(), v["verdict"]);
@@ -716,7 +770,7 @@ mod strength10 {
             if only.as_deref().is_some_and(|o| !o.split(',').any(|x| x == name)) {
                 continue;
             }
-            let a = Contender { name: "default".into(), features: d, book: None, anchor: None, anchor_elo: None, anchor_path: None, params: None };
+            let a = Contender { name: "default".into(), features: d, book: None, anchor: None, anchor_elo: None, anchor_path: None, params: None, uci_options: vec![] };
             let b = Contender { name: name.into(), features: other, params, ..a.clone() };
             let t = std::time::Instant::now();
             let v = sprt_match(&super::super::jobs::detached(), &rules, &a, &b, &[], &[], &openings, &s).unwrap();

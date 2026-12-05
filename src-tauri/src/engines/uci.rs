@@ -202,6 +202,25 @@ impl UciEngine {
     }
 
     pub fn go(&mut self, start_fen: Option<&str>, moves: &[String], depth: Option<u32>, nodes: Option<u64>, movetime: u64, multipv: u32, stop: &AtomicBool) -> Result<UciResult, String> {
+        let mut go = String::from("go");
+        if let Some(d) = depth {
+            go.push_str(&format!(" depth {}", d));
+        }
+        if let Some(n) = nodes {
+            go.push_str(&format!(" nodes {}", n));
+        }
+        go.push_str(&format!(" movetime {}", movetime.max(10)));
+        self.go_line(start_fen, moves, &go, movetime, multipv, stop)
+    }
+
+    /// A search with game clocks (ms): the engine plans its own time.
+    pub fn go_clock(&mut self, moves: &[String], wtime: u64, btime: u64, inc: u64, stop: &AtomicBool) -> Result<UciResult, String> {
+        let go = format!("go wtime {} btime {} winc {} binc {}", wtime.max(1), btime.max(1), inc, inc);
+        self.go_line(None, moves, &go, wtime.max(btime), 1, stop)
+    }
+
+    /// Send `position` and the `go` line, then wait for `bestmove` (at most `budget` + 15 s).
+    fn go_line(&mut self, start_fen: Option<&str>, moves: &[String], go: &str, budget: u64, multipv: u32, stop: &AtomicBool) -> Result<UciResult, String> {
         self.set_option("MultiPV", &multipv.max(1).to_string())?;
         self.ready()?;
         let mut pos = match start_fen {
@@ -213,16 +232,8 @@ impl UciEngine {
             pos.push_str(&moves.join(" "));
         }
         self.send(&pos)?;
-        let mut go = String::from("go");
-        if let Some(d) = depth {
-            go.push_str(&format!(" depth {}", d));
-        }
-        if let Some(n) = nodes {
-            go.push_str(&format!(" nodes {}", n));
-        }
-        go.push_str(&format!(" movetime {}", movetime.max(10)));
-        self.send(&go)?;
-        let deadline = Instant::now() + Duration::from_millis(movetime + 15_000);
+        self.send(go)?;
+        let deadline = Instant::now() + Duration::from_millis(budget + 15_000);
         let mut res = UciResult::default();
         let mut sent_stop = false;
         loop {

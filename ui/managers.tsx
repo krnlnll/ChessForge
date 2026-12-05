@@ -129,9 +129,47 @@ export function EnginesPanel({ catalog, onChange, onError }: { catalog: CatalogV
       <hr className="divider" />
       <DetectEngines onChange={onChange} onError={onError} />
       <hr className="divider" />
+      <SyzygyCard onError={onError} />
+      <hr className="divider" />
       <ForgeNetCard catalog={catalog} onChange={onChange} onError={onError} />
       <hr className="divider" />
       <LessonsList onError={onError} />
+    </div>
+  );
+}
+
+/** Folder of Syzygy endgame tables for ForgeMAX. Only the path is stored; the tables
+ *  are the user's own download (never bundled). */
+function SyzygyCard({ onError }: { onError: (e: unknown) => void }) {
+  const [path, setPath] = useState("");
+  const [saved, setSaved] = useState<string | null>(null);
+  useEffect(() => {
+    api.settingsGet().then((s) => setPath(s.syzygyPath ?? "")).catch(onError);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  async function apply(p: string) {
+    try {
+      await api.settingsSet("syzygyPath", p.trim());
+      setPath(p.trim());
+      setSaved(p.trim() ? t("syzygy.loaded") : t("syzygy.off"));
+    } catch (e) {
+      setSaved(null);
+      onError(e);
+    }
+  }
+  async function browse() {
+    const p = await open({ multiple: false, directory: true, title: t("syzygy.pick") });
+    if (typeof p === "string") await apply(p);
+  }
+  return (
+    <div className="stack tight">
+      <div className="section-title"><h3>{t("syzygy.title")}</h3></div>
+      <p className="hint">{t("syzygy.hint")}</p>
+      <div className="row">
+        <input className="grow mono" value={path} onChange={(e) => { setPath(e.target.value); setSaved(null); }} placeholder={t("syzygy.placeholder")} aria-label={t("syzygy.path")} />
+        <button className="btn icon" data-tip={t("engines.browse")} aria-label={t("syzygy.pick")} onClick={browse}><FolderOpen size={16} /></button>
+        <button className="btn" onClick={() => apply(path)}>{t("syzygy.apply")}</button>
+      </div>
+      {saved && <p className="ok small">✔ {saved}</p>}
     </div>
   );
 }

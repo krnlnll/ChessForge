@@ -319,7 +319,7 @@ export interface SearchStats {
   seePrunes: number; razorCuts: number; mateDistanceCuts: number; moveExtensions: number; nullVerifications: number; nullRefuted: number; evalCacheHits: number; qChecks: number;
 }
 export interface LastSearch { engine: string; board: string; depth: number; nodes: number; millis: number; stats: SearchStats; ttFillPermille: number; thoughts: Thought[]; pv: string[]; fen: string; seq: number }
-export interface Thought { depth: number; nodes: number; millis: number; top: [string, number][]; aspirationFail: boolean; pv: [string, string][] }
+export interface Thought { depth: number; nodes: number; millis: number; top: [string, number][]; topUci?: string[]; aspirationFail: boolean; pv: [string, string][] }
 export interface LabView { features: SearchFeatures; marginSpecs: MarginSpec[]; defaults: SearchFeatures; classic: SearchFeatures; cores: number; last: LastSearch }
 export interface BenchRow { features: SearchFeatures; nodes: number; millis: number; nps: number; depths: number[]; moves: string[]; stats: SearchStats; cutCells: number[]; profile: [number, number, number, number] | null }
 /** Engine Lab part two: matches, jobs, probes, suites, saved configurations. */
@@ -473,6 +473,9 @@ export const api = {
   labEvalSplit: (fens: string[]) => invoke<EvalSplit[]>("lab_eval_split", { fens }),
   labHistory: (limit: number) => invoke<RunView[]>("lab_history", { limit }),
   labHistoryAdd: (kind: string, title: string, data: unknown) => invoke<number>("lab_history_add", { kind, title, data }),
+  mindTimeline: () => invoke<unknown[]>("mind_timeline"),
+  mindTimelineAdd: (snap: unknown) => invoke<number>("mind_timeline_add", { snap }),
+  mindTimelineClear: () => invoke<void>("mind_timeline_clear"),
   labHistoryDelete: (id: number) => invoke<void>("lab_history_delete", { id }),
   labSaveText: (path: string, text: string) => invoke<void>("lab_save_text", { path, text }),
   labSuites: () => invoke<Suite[]>("lab_suites"),

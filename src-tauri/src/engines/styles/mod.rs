@@ -54,7 +54,7 @@ pub fn catalog() -> Vec<StyleInfo> {
         StyleInfo { id: Kasparov, label: "Kasparov (inspired-by)", description: "Heuristic preset: dynamic king attacks and initiative. Not a model of the real player.", inspired_by: true },
         StyleInfo { id: Capablanca, label: "Capablanca (inspired-by)", description: "Heuristic preset: simplify when ahead, endgame preference, low risk. Not a model of the real player.", inspired_by: true },
         StyleInfo { id: Romantic, label: "Romantic", description: "Gambits and attacks: material counts for less, initiative, king attacks and checks for more, and draws are avoided — so it sacrifices more often. Sound or not, the search still decides.", inspired_by: false },
-        StyleInfo { id: Max, label: "Max", description: "Everything to win: every search technique that measured as a gain, all cores but one, a 256 MB table, the endgame tables, only sound book lines, more thinking time when the position is critical, and a draw is avoided when it is better and taken when it is worse.", inspired_by: false },
+        StyleInfo { id: Max, label: "ForgeMAX", description: "Everything to win. In standard chess it is ForgeMAX, the dedicated engine (bitboards, all cores but one, a 256 MB table); on other boards, the generic engine with every technique that measured as a gain. Both use the endgame tables, only sound book lines, more time when the position is critical, and avoid a draw when better and take it when worse.", inspired_by: false },
         StyleInfo { id: Positional, label: "Positional", description: "Piece placement, pawn structure and safety over tactics; keeps pieces on when ahead and is happy to manoeuvre.", inspired_by: false },
     ]
 }

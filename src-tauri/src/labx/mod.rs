@@ -220,6 +220,59 @@ pub fn lab_history_add(state: State<'_, AppState>, kind: String, title: String, 
     lock(&state.0.db).lab_run_add(&kind, &title, &text)
 }
 
+/// The app's database file in its usual place (for the command-line tools, which
+/// record their results in the Lab's history). None when the app was never run.
+pub fn default_db_path() -> Option<std::path::PathBuf> {
+    let base = if cfg!(target_os = "windows") {
+        std::env::var_os("APPDATA").map(std::path::PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("Library/Application Support"))
+    } else {
+        std::env::var_os("XDG_DATA_HOME").map(std::path::PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share")))
+    }?;
+    let p = base.join("dev.chessforge.app").join("chessforge.db");
+    p.exists().then_some(p)
+}
+
+/// Add a command-line result to the Lab's history (kind "match" or "pipeline").
+pub fn record_cli(kind: &str, title: &str, data: &Value) -> Result<i64, String> {
+    let path = default_db_path().ok_or("no app database found (run the app once)")?;
+    crate::data::Db::open(&path)?.lab_run_add(kind, title, &data.to_string())
+}
+
+/// The mind view's timeline: compact snapshots of searches (and later of the net),
+/// each stamped with the app version and the time, newest last.
+const MIND_KEY: &str = "mind.timeline";
+const MIND_MAX: usize = 150;
+
+#[tauri::command]
+pub fn mind_timeline(state: State<'_, AppState>) -> Vec<Value> {
+    lock(&state.0.db).get(MIND_KEY).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+/// Keep one snapshot (at most 24 KB; the oldest go past 150).
+#[tauri::command]
+pub fn mind_timeline_add(state: State<'_, AppState>, snap: Value) -> Res<usize> {
+    if !snap.is_object() || snap.to_string().len() > 24_000 {
+        return Err("that snapshot is too large to keep".into());
+    }
+    let db = lock(&state.0.db);
+    let mut all: Vec<Value> = db.get(MIND_KEY).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let mut snap = snap;
+    snap["version"] = Value::from(env!("CARGO_PKG_VERSION"));
+    snap["ts"] = Value::from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0));
+    all.push(snap);
+    let drop = all.len().saturating_sub(MIND_MAX);
+    all.drain(..drop);
+    db.set(MIND_KEY, &Value::from(all.clone()).to_string())?;
+    Ok(all.len())
+}
+
+#[tauri::command]
+pub fn mind_timeline_clear(state: State<'_, AppState>) -> Res<()> {
+    lock(&state.0.db).set(MIND_KEY, "[]")
+}
+
 #[tauri::command]
 pub fn lab_history_delete(state: State<'_, AppState>, id: i64) -> Res<()> {
     lock(&state.0.db).lab_run_delete(id)

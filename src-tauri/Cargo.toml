@@ -19,11 +19,24 @@ name = "chessforge-engine"
 path = "src/bin/chessforge-engine.rs"
 required-features = ["engine-bin"]
 
+# Engine-vs-engine matches with an SPRT: cargo build --release --bin chessforge-match --features engine-bin
+[[bin]]
+name = "chessforge-match"
+path = "src/bin/chessforge-match.rs"
+required-features = ["engine-bin"]
+
+# ForgeMAX's learning loop (self-play data, Texel tuning, net training): cargo build --release --bin chessforge-lab --features engine-bin
+[[bin]]
+name = "chessforge-lab"
+path = "src/bin/chessforge-lab.rs"
+required-features = ["engine-bin"]
+
 [features]
 engine-bin = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+cc = "1"
 
 [dependencies]
 tauri = { version = "2", features = [] }

@@ -1,0 +1,27 @@
+{
+  "a": ".baselines/w10.exe",
+  "b": "C:/Users/pn771/Downloads/stockfish-windows-x86-64-avx2/stockfish/stockfish-windows-x86-64-avx2.exe",
+  "bElo": 2200,
+  "concurrency": 5,
+  "elo": 70.43650362227247,
+  "elo0": 0.0,
+  "elo1": 5.0,
+  "eloError": 67.48012417181143,
+  "games": 100,
+  "llr": 0.3152834411387153,
+  "penta": [
+    7,
+    1,
+    23,
+    3,
+    16
+  ],
+  "seconds": 462,
+  "tc": "10+0.1 s",
+  "verdict": "running",
+  "wdl": {
+    "d": 4,
+    "l": 38,
+    "w": 58
+  }
+}

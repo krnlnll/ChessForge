@@ -96,26 +96,32 @@ function tone(score: number): string {
   return `color-mix(in oklab, ${x >= 0 ? "var(--cb-best)" : "var(--cb-worst)"} ${p}%, var(--g-400))`;
 }
 
+// The 3D view's camera outlives the card: it stays where you left it.
+const cam3 = { rot: [0.6, -0.35] as [number, number], zoom: 1, pan: [0, 0] as [number, number] };
+
 export function BrainCard({ view }: { view: GameView }) {
   const [watch, setWatch] = useState("off");
   const [cap, setCap] = useState(300);
   const [snap, setSnap] = useState<BrainSnapshot | null>(null);
   const [mode3d, setMode3d] = useState(false);
-  const [rot, setRot] = useState<[number, number]>([0.6, -0.35]);
-  const drag = useRef<{ x: number; y: number; r: [number, number] } | null>(null);
-  // Slow turn while the engine thinks (not with reduced motion, not while dragging).
+  const [rot, setRotState] = useState<[number, number]>(cam3.rot);
+  const [zoom, setZoomState] = useState(cam3.zoom);
+  const [pan, setPanState] = useState<[number, number]>(cam3.pan);
+  const setRot = (f: [number, number] | ((r: [number, number]) => [number, number])) => setRotState((r) => (cam3.rot = typeof f === "function" ? f(r) : f));
+  const setPan = (p: [number, number]) => setPanState((cam3.pan = p));
+  const drag = useRef<{ x: number; y: number; r: [number, number]; p: [number, number]; pan: boolean } | null>(null);
+  const svg3 = useRef<SVGSVGElement | null>(null);
+  // The wheel zooms (a non-passive listener, so the page does not scroll instead).
   useEffect(() => {
-    if (!mode3d || !snap || snap.done || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    let raf = 0;
-    let last = performance.now();
-    const step = (now: number) => {
-      if (!drag.current) setRot(([y, p]) => [y + (now - last) * 0.00025, p]);
-      last = now;
-      raf = requestAnimationFrame(step);
+    const el = svg3.current;
+    if (!el) return;
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      setZoomState((z) => (cam3.zoom = Math.max(0.4, Math.min(5, z * Math.exp(-e.deltaY * 0.0015)))));
     };
-    raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
-  }, [mode3d, snap?.done, snap === null]); // eslint-disable-line react-hooks/exhaustive-deps
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  });
   useEffect(() => {
     const un = listen<BrainSnapshot>("brain", (e) => setSnap(e.payload));
     return () => { un.then((f) => f()); };
@@ -157,16 +163,23 @@ export function BrainCard({ view }: { view: GameView }) {
         const fade = (z: number) => Math.max(0.25, Math.min(1, 0.75 - z / SIZE));
         return (
           <>
-            <svg className={`brain brain3d${snap.done ? "" : " live"}`} viewBox={`0 0 ${SIZE} ${SIZE}`} role="img" tabIndex={0}
+            <svg ref={svg3} className={`brain brain3d${snap.done ? "" : " live"}`} viewBox={`0 0 ${SIZE} ${SIZE}`} role="img" tabIndex={0}
+              onContextMenu={(e) => e.preventDefault()}
               aria-label={`${t("brain.aria", { n: snap.nodes.length, line: snap.nodes.filter((n) => n.pv && n.ply > 0).map((n) => n.san).join(" ") })} ${t("brain.rotate")}`}
-              onPointerDown={(e) => { (e.target as Element).setPointerCapture?.(e.pointerId); drag.current = { x: e.clientX, y: e.clientY, r: rot }; }}
-              onPointerMove={(e) => { const d = drag.current; if (d) setRot([d.r[0] + (e.clientX - d.x) * 0.01, Math.max(-1.4, Math.min(1.4, d.r[1] + (e.clientY - d.y) * 0.01))]); }}
+              onPointerDown={(e) => { (e.target as Element).setPointerCapture?.(e.pointerId); drag.current = { x: e.clientX, y: e.clientY, r: rot, p: pan, pan: e.button === 2 || e.shiftKey }; }}
+              onPointerMove={(e) => {
+                const d = drag.current;
+                if (!d) return;
+                if (d.pan) setPan([d.p[0] + (e.clientX - d.x) / zoom, d.p[1] + (e.clientY - d.y) / zoom]);
+                else setRot([d.r[0] + (e.clientX - d.x) * 0.01, Math.max(-1.4, Math.min(1.4, d.r[1] + (e.clientY - d.y) * 0.01))]);
+              }}
               onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}
               onKeyDown={(e) => {
                 const k: Record<string, [number, number]> = { ArrowLeft: [-0.15, 0], ArrowRight: [0.15, 0], ArrowUp: [0, -0.15], ArrowDown: [0, 0.15] };
                 const d = k[e.key];
                 if (d) { e.preventDefault(); setRot(([y, p]) => [y + d[0], Math.max(-1.4, Math.min(1.4, p + d[1]))]); }
               }}>
+              <g transform={`translate(${SIZE / 2} ${SIZE / 2}) scale(${zoom}) translate(${pan[0] - SIZE / 2} ${pan[1] - SIZE / 2})`}>
               {snap.nodes.map((n) => {
                 if (n.parent === null) return null;
                 const a = pr.get(n.parent), b = pr.get(n.id);
@@ -185,6 +198,7 @@ export function BrainCard({ view }: { view: GameView }) {
                   </g>
                 );
               })}
+              </g>
             </svg>
             <p className="hint small">{t("brain.stats", { engine: snap.engine, depth: snap.depth, searched: snap.nodesSearched.toLocaleString(), drawn: snap.nodes.length, cap: snap.cap })}{snap.capped ? ` ${t("brain.capped")}` : ""}</p>
             <p className="hint small">{t("brain.legend")} {t("brain.rotate")}</p>

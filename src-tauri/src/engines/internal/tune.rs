@@ -670,6 +670,8 @@ pub struct Thought {
     pub millis: u64,
     /// (move in SAN, score in centipawns for the side to move).
     pub top: Vec<(String, i32)>,
+    /// The same moves in uci (from and to squares), for views that draw them.
+    pub top_uci: Vec<String>,
     pub aspiration_fail: bool,
     /// The expected line at this depth: (SAN, uci) per move.
     pub pv: Vec<(String, String)>,
@@ -701,7 +703,7 @@ impl LastSearch {
         let thoughts = res
             .iters
             .iter()
-            .map(|it| Thought { depth: it.depth, nodes: it.nodes, millis: it.millis, top: it.top.iter().map(|&(m, s)| (san(r, pos, m, &legal), s)).collect(), aspiration_fail: it.aspiration_fail, pv: line(&it.pv) })
+            .map(|it| Thought { depth: it.depth, nodes: it.nodes, millis: it.millis, top: it.top.iter().map(|&(m, s)| (san(r, pos, m, &legal), s)).collect(), top_uci: it.top.iter().map(|&(m, _)| r.uci(m)).collect(), aspiration_fail: it.aspiration_fail, pv: line(&it.pv) })
             .collect();
         let mut p = *pos;
         let mut pv = vec![];
@@ -714,6 +716,37 @@ impl LastSearch {
             r.apply(&mut p, m, None);
         }
         LastSearch { engine: engine.to_string(), board: r.board.id.clone(), depth: res.depth, nodes: res.nodes, millis: res.millis, stats: res.stats, tt_fill_permille, thoughts, pv, fen: to_fen(r, pos).unwrap_or_default(), seq: 0 }
+    }
+}
+
+/// One finished depth of another engine, moves in uci: (depth, nodes, ms, top, pv).
+pub type UciIter = (u32, u64, u64, Vec<(String, i32)>, Vec<String>);
+
+impl LastSearch {
+    /// The Lab's record of a search by an engine that speaks uci moves (ForgeMAX).
+    pub fn of_uci(engine: &str, r: &Rules, pos: &Position, iters: &[UciIter], nodes: u64, millis: u64, tt_fill_permille: u32) -> LastSearch {
+        use crate::core::notation::{san, to_fen};
+        let find = |p: &Position, u: &str| r.legal_moves(p).into_iter().find(|&m| r.uci(m) == u);
+        let line = |moves: &[String]| {
+            let mut p = *pos;
+            let mut out = vec![];
+            for u in moves {
+                let Some(m) = find(&p, u) else { break };
+                out.push((san(r, &p, m, &r.legal_moves(&p)), u.clone()));
+                r.apply(&mut p, m, None);
+            }
+            out
+        };
+        let legal = r.legal_moves(pos);
+        let thoughts: Vec<Thought> = iters
+            .iter()
+            .map(|(depth, n, ms, top, pv)| {
+                let top: Vec<(Move, i32)> = top.iter().filter_map(|(u, s)| find(pos, u).map(|m| (m, *s))).collect();
+                Thought { depth: *depth, nodes: *n, millis: *ms, top: top.iter().map(|&(m, s)| (san(r, pos, m, &legal), s)).collect(), top_uci: top.iter().map(|&(m, _)| r.uci(m)).collect(), aspiration_fail: false, pv: line(pv) }
+            })
+            .collect();
+        let pv = thoughts.last().map(|t| t.pv.iter().map(|(s, _)| s.clone()).collect()).unwrap_or_default();
+        LastSearch { engine: engine.to_string(), board: r.board.id.clone(), depth: thoughts.last().map_or(0, |t| t.depth), nodes, millis, stats: SearchStats::default(), tt_fill_permille, thoughts, pv, fen: to_fen(r, pos).unwrap_or_default(), seq: 0 }
     }
 }
 

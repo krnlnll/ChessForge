@@ -1,0 +1,1 @@
+# ForgeMAX evaluation weights: none tuned yet (the starting shapes in eval.rs are used).

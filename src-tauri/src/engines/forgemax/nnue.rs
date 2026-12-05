@@ -1,0 +1,202 @@
+//! ForgeMAX's neural evaluation (NNUE): 768 inputs (piece, colour, square) seen from
+//! each side, a hidden layer per side (HIDDEN neurons, SCReLU), one output. The
+//! hidden layer is kept up to date move by move (an "accumulator"), so a new
+//! position costs a few vector additions instead of a full pass.
+//! Weights are trained by `train.rs` from ForgeMAX's own self-play games.
+use super::bitboard::*;
+use super::board::*;
+
+pub const INPUTS: usize = 768;
+pub const HIDDEN: usize = 256;
+/// Quantisation: hidden values are scaled by QA, output weights by QB.
+pub const QA: i32 = 255;
+pub const QB: i32 = 64;
+/// Output in centipawns = raw * SCALE.
+pub const SCALE: i32 = 400;
+
+/// The net in its playing (integer) form.
+pub struct Net {
+    pub w1: Vec<[i16; HIDDEN]>,
+    pub b1: [i16; HIDDEN],
+    /// Output weights: the side to move's half first, then the other side's.
+    pub w2: [i16; 2 * HIDDEN],
+    pub b2: i32,
+}
+
+/// Input index of a piece seen from `persp` (each side sees the board from its own end).
+#[inline(always)]
+pub fn feature(persp: usize, pc: usize, sq: usize) -> usize {
+    let (color, t) = (pc / 6, pc % 6);
+    if persp == WHITE {
+        color * 384 + t * 64 + sq
+    } else {
+        (color ^ 1) * 384 + t * 64 + (sq ^ 56)
+    }
+}
+
+#[derive(Clone, Copy)]
+#[repr(align(64))]
+pub struct Accumulator {
+    pub v: [[i16; HIDDEN]; 2],
+}
+
+impl Net {
+    pub fn from_bytes(bytes: &[u8]) -> Result<Net, String> {
+        let need = (INPUTS * HIDDEN + HIDDEN + 2 * HIDDEN) * 2 + 4;
+        if bytes.len() != need {
+            return Err(format!("net file has {} bytes, expected {}", bytes.len(), need));
+        }
+        let mut it = bytes.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]));
+        let mut w1 = vec![[0i16; HIDDEN]; INPUTS];
+        for row in w1.iter_mut() {
+            for x in row.iter_mut() {
+                *x = it.next().ok_or("short net")?;
+            }
+        }
+        let mut b1 = [0i16; HIDDEN];
+        for x in b1.iter_mut() {
+            *x = it.next().ok_or("short net")?;
+        }
+        let mut w2 = [0i16; 2 * HIDDEN];
+        for x in w2.iter_mut() {
+            *x = it.next().ok_or("short net")?;
+        }
+        let tail = &bytes[bytes.len() - 4..];
+        let b2 = i32::from_le_bytes([tail[0], tail[1], tail[2], tail[3]]);
+        Ok(Net { w1, b1, w2, b2 })
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity((INPUTS * HIDDEN + 3 * HIDDEN) * 2 + 4);
+        for row in &self.w1 {
+            for x in row {
+                out.extend_from_slice(&x.to_le_bytes());
+            }
+        }
+        for x in self.b1.iter().chain(self.w2.iter()) {
+            out.extend_from_slice(&x.to_le_bytes());
+        }
+        out.extend_from_slice(&self.b2.to_le_bytes());
+        out
+    }
+
+    /// The accumulator of a position from scratch.
+    pub fn refresh(&self, b: &Board) -> Accumulator {
+        let mut acc = Accumulator { v: [self.b1, self.b1] };
+        let mut occ = b.occ();
+        while occ != 0 {
+            let sq = pop(&mut occ);
+            let pc = b.mailbox[sq] as usize;
+            for p in 0..2 {
+                add(&mut acc.v[p], &self.w1[feature(p, pc, sq)]);
+            }
+        }
+        acc
+    }
+
+    /// The accumulator after `m` (played on `b`), from the one before it.
+    #[inline]
+    pub fn update(&self, prev: &Accumulator, b: &Board, m: Move) -> Accumulator {
+        let mut acc = *prev;
+        let (from, to, flag) = (m.from(), m.to(), m.flag());
+        let us = b.stm;
+        let pc = b.mailbox[from] as usize;
+        let placed = if m.is_promo() { us * 6 + m.promo_type() } else { pc };
+        for p in 0..2 {
+            let v = &mut acc.v[p];
+            sub(v, &self.w1[feature(p, pc, from)]);
+            add(v, &self.w1[feature(p, placed, to)]);
+            if m.is_capture() {
+                let cap_sq = if flag == EP { to ^ 8 } else { to };
+                sub(v, &self.w1[feature(p, b.mailbox[cap_sq] as usize, cap_sq)]);
+            }
+            if flag == CASTLE_K || flag == CASTLE_Q {
+                let (rf, rt) = if flag == CASTLE_K { (to + 1, to - 1) } else { (to - 2, to + 1) };
+                let rook = us * 6 + ROOK_T;
+                sub(v, &self.w1[feature(p, rook, rf)]);
+                add(v, &self.w1[feature(p, rook, rt)]);
+            }
+        }
+        acc
+    }
+
+    /// Centipawns for the side to move.
+    #[inline]
+    pub fn evaluate(&self, acc: &Accumulator, stm: usize) -> i32 {
+        let (us, them) = (&acc.v[stm], &acc.v[stm ^ 1]);
+        // (a * w) fits i32; the square needs room, so the sum is i64.
+        let mut sum: i64 = 0;
+        for i in 0..HIDDEN {
+            let a = (us[i] as i32).clamp(0, QA);
+            let c = (them[i] as i32).clamp(0, QA);
+            sum += (a * self.w2[i] as i32) as i64 * a as i64 + (c * self.w2[HIDDEN + i] as i32) as i64 * c as i64;
+        }
+        ((sum / QA as i64 + self.b2 as i64) * SCALE as i64 / (QA * QB) as i64) as i32
+    }
+
+    /// Hidden activations (0..1) of both halves, side to move first: for the mind view.
+    pub fn activations(&self, acc: &Accumulator, stm: usize) -> Vec<f32> {
+        let mut out = Vec::with_capacity(2 * HIDDEN);
+        for p in [stm, stm ^ 1] {
+            for &x in acc.v[p].iter() {
+                let a = (x as i32).clamp(0, QA) as f32 / QA as f32;
+                out.push(a * a);
+            }
+        }
+        out
+    }
+}
+
+#[inline(always)]
+fn add(v: &mut [i16; HIDDEN], w: &[i16; HIDDEN]) {
+    for i in 0..HIDDEN {
+        v[i] = v[i].wrapping_add(w[i]);
+    }
+}
+
+#[inline(always)]
+fn sub(v: &mut [i16; HIDDEN], w: &[i16; HIDDEN]) {
+    for i in 0..HIDDEN {
+        v[i] = v[i].wrapping_sub(w[i]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tiny_net() -> Net {
+        // A deterministic made-up net: enough to check the bookkeeping, not to play.
+        let mut s = 12345u64;
+        let mut r = || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            ((s % 61) as i16) - 30
+        };
+        let w1 = (0..INPUTS).map(|_| std::array::from_fn(|_| r())).collect();
+        Net { w1, b1: std::array::from_fn(|_| r() + 40), w2: std::array::from_fn(|_| r()), b2: 77 }
+    }
+
+    #[test]
+    fn incremental_updates_match_a_refresh() {
+        let net = tiny_net();
+        let mut b = Board::from_fen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1").unwrap();
+        let mut acc = net.refresh(&b);
+        for i in 0..60 {
+            let moves = b.legal_moves();
+            if moves.is_empty() {
+                break;
+            }
+            // Prefer castling, captures and promotions to exercise every update path.
+            let m = moves.iter().copied().find(|m| m.flag() == CASTLE_K || m.flag() == CASTLE_Q || m.flag() == EP || m.is_promo()).unwrap_or(moves[(i * 7 + b.key as usize) % moves.len()]);
+            acc = net.update(&acc, &b, m);
+            b = b.play(m);
+            let fresh = net.refresh(&b);
+            assert_eq!(acc.v, fresh.v, "after {}", m.uci());
+        }
+        let bytes = net.to_bytes();
+        let back = Net::from_bytes(&bytes).unwrap();
+        assert_eq!(back.evaluate(&acc, b.stm), net.evaluate(&acc, b.stm));
+    }
+}

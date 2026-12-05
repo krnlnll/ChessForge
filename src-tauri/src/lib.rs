@@ -69,6 +69,12 @@ pub fn run() {
             coach::start_scheduler(app.handle().clone(), inner.clone());
             keeper::start(app.handle().clone(), inner.clone());
             lab::load(&inner);
+            // Syzygy tables from the folder the user chose (never bundled).
+            if let Some(path) = app::lock(&inner.db).get("syzygyPath").filter(|p| !p.trim().is_empty()) {
+                if let Err(e) = engines::forgemax::syzygy::set_path(&path) {
+                    eprintln!("endgame tables: {}", e);
+                }
+            }
             app.manage(app::AppState(inner));
             Ok(())
         })
@@ -96,6 +102,9 @@ pub fn run() {
             labx::lab_eval_split,
             labx::lab_history,
             labx::lab_history_add,
+            labx::mind_timeline,
+            labx::mind_timeline_add,
+            labx::mind_timeline_clear,
             labx::lab_history_delete,
             labx::lab_save_text,
             labx::lab_suites,

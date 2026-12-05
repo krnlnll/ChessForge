@@ -15,6 +15,8 @@ move sounds) is original work made for ChessForge.
 | Default opening book (20 lines) | Same data set: 20 rows copied verbatim from `eco.tsv` (a test checks each row) | CC0-1.0 | bundled as `src-tauri/src/book.tsv`; editable per profile in the app |
 | Named opening book (500 lines) | Same data set: 500 rows copied verbatim from `eco.tsv`; the "by" column (creator / player credits such as Witty Alien for the Alien Gambit, Eric Rosen for the Stafford Gambit) is a ChessForge annotation, not part of the data set | CC0-1.0 (rows); annotations are ChessForge's own | bundled as `src-tauri/src/named_book.tsv`; copy it in the Engine Lab to edit |
 | `gifenc` | npm `gifenc` 1.0.3 | MIT | animated GIF export |
+| Fathom (Syzygy table reader) | https://github.com/jdart1/Fathom, © Ronald de Man, basil00, Jon Dart; vendored in `src-tauri/vendor/fathom` with its `LICENSE` | MIT | ForgeMAX reads Syzygy endgame tables from a folder the user chooses |
+| `cc` crate | crates.io `cc` 1.x | MIT OR Apache-2.0 | builds Fathom at compile time |
 | Tauri updater + process plugins | crates.io `tauri-plugin-updater`, `tauri-plugin-process` 2.x; npm `@tauri-apps/plugin-updater`, `@tauri-apps/plugin-process` | MIT OR Apache-2.0 | opt-in signed updates from krnlnll/ChessReleases Releases, restart after install |
 
 Fonts are packaged into the app, so it never contacts Google Fonts at runtime.
@@ -26,3 +28,9 @@ No chess.com, lichess or other third-party piece sets, logos or sprites are used
 ## three.js (optional 3D board)
 
 - Package `three` 0.181.2 (npm), **MIT** license, © three.js authors. Used only by the optional 3D board (`ui/Board3D.tsx`), loaded on demand. The piece shapes are simple original geometry made in code.
+
+## Syzygy endgame tables (not bundled)
+
+The tables are never shipped with ChessForge. The user downloads them (for
+example the 3-4-5 piece set, about 1 GB, from https://tablebase.lichess.ovh/tables/standard/)
+and chooses the folder in Engines; only the path is stored.

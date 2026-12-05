@@ -1,0 +1,35 @@
+{
+  "a": ".baselines/fm1.exe",
+  "b": "C:/Users/pn771/Downloads/stockfish-windows-x86-64-avx2/stockfish/stockfish-windows-x86-64-avx2.exe",
+  "bElo": 2700,
+  "concurrency": 5,
+  "elo": 66.82477700555239,
+  "elo0": 0.0,
+  "elo1": 5.0,
+  "eloError": 61.38289525275918,
+  "endings": {
+    "A won: adjudicated loss": 1,
+    "A won: adjudicated win": 53,
+    "B won: adjudicated loss": 27,
+    "B won: adjudicated win": 8,
+    "draw: adjudicated draw": 10,
+    "draw: move limit": 1
+  },
+  "games": 100,
+  "llr": 0.35654549306582634,
+  "penta": [
+    3,
+    7,
+    23,
+    2,
+    15
+  ],
+  "seconds": 612,
+  "tc": "10+0.1 s",
+  "verdict": "running",
+  "wdl": {
+    "d": 11,
+    "l": 35,
+    "w": 54
+  }
+}

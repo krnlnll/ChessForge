@@ -6,7 +6,7 @@ pub mod styles;
 pub mod tablebase;
 pub mod xboard;
 pub mod uci;
-pub mod uci_server;
+pub mod forgemax;
 
 use crate::core::rules::{Position, Rules};
 use internal::{InternalEngine, Limits, MATE};
@@ -232,6 +232,30 @@ pub struct EngineHost {
     keep_style: bool,
     /// Brain map: where to send search snapshots and how many nodes to draw (None = off).
     pub brain: Option<(internal::brain::BrainSink, usize)>,
+    /// ForgeMAX (standard chess, Max style): made on first use, kept for its table and histories.
+    forgemax: Option<forgemax::ForgeMax>,
+}
+
+/// The ForgeMAX board for a position: replayed from the game's moves (so it knows
+/// the earlier positions for repetitions), or from the FEN alone.
+fn forgemax_board(r: &Rules, input: &SearchInput) -> Option<(forgemax::Board, Vec<u64>)> {
+    let fen = crate::core::notation::to_fen(r, &input.pos)?;
+    let mut b = match &input.start_fen {
+        Some(f) => forgemax::Board::from_fen(f).ok()?,
+        None => forgemax::Board::startpos(),
+    };
+    let mut hist = vec![];
+    for u in &input.moves {
+        let Some(m) = b.parse_uci(u) else { break };
+        hist.push(b.key);
+        b = b.play(m);
+    }
+    let same = |a: &str, c: &str| a.split_whitespace().take(4).eq(c.split_whitespace().take(4));
+    if same(&b.fen(), &fen) {
+        Some((b, hist))
+    } else {
+        forgemax::Board::from_fen(&fen).ok().map(|b| (b, vec![]))
+    }
 }
 
 impl EngineHost {
@@ -333,7 +357,30 @@ impl EngineHost {
             }
         }
         let mut stats = None;
+        let forge = if max && r.standard && matches!(spec.backend, Backend::Internal) { forgemax_board(&r, input) } else { None };
         let (mut ranked, pv, d, n, ms, name) = match &spec.backend {
+            Backend::Internal if forge.is_some() => {
+                let (b, hist) = forge.expect("checked");
+                let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
+                let eng = self.forgemax.get_or_insert_with(|| forgemax::ForgeMax::new(256, cores.saturating_sub(1).max(1)));
+                eng.set_contempt(contempt);
+                eng.set_stop(stop.clone());
+                let rep = eng.go(&b, &hist, forgemax::Limits::movetime(move_time_ms), &mut |_| {});
+                eng.set_stop(None);
+                let iters: Vec<internal::tune::UciIter> = rep.iters.iter().map(|it| (it.depth as u32, it.nodes, it.ms, it.top.iter().map(|(m, s)| (m.uci(), *s)).collect(), it.pv.iter().map(|m| m.uci()).collect())).collect();
+                internal::tune::record_last(internal::tune::LastSearch::of_uci(&spec.name, &r, &input.pos, &iters, rep.nodes, rep.ms, eng.sh.tt.hashfull()));
+                let pv: Vec<String> = rep.pv.iter().map(|m| m.uci()).collect();
+                if let Some((sink, cap)) = &self.brain {
+                    sink(internal::brain::from_lines(&r, &input.pos, &[(pv.clone(), rep.score)], "ForgeMAX".into(), rep.depth as u32, rep.nodes, *cap));
+                }
+                let mut ranked = vec![RankedMove { uci: rep.best.uci(), score: rep.score }];
+                for (m, s) in rep.iters.last().map(|it| it.top.clone()).unwrap_or_default() {
+                    if m != rep.best {
+                        ranked.push(RankedMove { uci: m.uci(), score: s });
+                    }
+                }
+                (ranked, pv, rep.depth as u32, rep.nodes, rep.ms, "ForgeMAX".to_string())
+            }
             Backend::Internal => {
                 let key = format!("{}@{}", spec.id, r.board.id);
                 let seed = self.rng().next_u64();

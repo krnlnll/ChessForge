@@ -1,0 +1,27 @@
+{
+  "a": ".baselines/fm1.exe",
+  "b": ".baselines/w10.exe",
+  "bElo": null,
+  "concurrency": 5,
+  "elo": 1199.8261952903774,
+  "elo0": 0.0,
+  "elo1": 5.0,
+  "eloError": 0.0,
+  "games": 40,
+  "llr": 714.3312508251439,
+  "penta": [
+    0,
+    0,
+    0,
+    0,
+    20
+  ],
+  "seconds": 166,
+  "tc": "10+0.1 s",
+  "verdict": "h1",
+  "wdl": {
+    "d": 0,
+    "l": 0,
+    "w": 40
+  }
+}
