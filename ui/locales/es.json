@@ -1401,7 +1401,7 @@
   "ana.powerElo": "Nivel {elo}",
   "ana.style": "Estilo del análisis",
   "ana.styleNeutral": "Neutral (por defecto)",
-  "ana.powerHint": "Potencia: cuánto calcula el análisis, como un motor de ese ELO pero sin errores a propósito, así las flechas muestran lo que encontraría ese nivel. Estilo: juzga las posiciones con los pesos de ese estilo (un análisis agresivo prefiere ataques). Máxima + Neutral es el análisis normal.",
+  "ana.powerHint": "Potencia: cuánto calcula el análisis, como un motor de ese ELO pero sin errores a propósito, así las flechas muestran lo que encontraría ese nivel. Estilo: juzga las posiciones con los pesos de ese estilo (un análisis agresivo prefiere ataques). Máxima + Neutral es el análisis normal; en ajedrez estándar usa ForgeMAX, que da la mejor jugada y su línea (sin peor jugada).",
   "ana.styleUci": "El estilo solo cambia el juicio del motor interno; un motor UCI externo analiza de forma neutral.",
   "ana.why": "Por qué:",
   "ana.engineWhy": "Por qué {san}:",

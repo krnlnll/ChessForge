@@ -1401,7 +1401,7 @@
   "ana.powerElo": "Level {elo}",
   "ana.style": "Analysis style",
   "ana.styleNeutral": "Neutral (default)",
-  "ana.powerHint": "Power: how deep the analysis looks, like an engine at that ELO but without deliberate mistakes, so the arrows show what that level would find. Style: judges positions with that style's weights (an aggressive analysis prefers attacks). Maximum + Neutral is the normal analysis.",
+  "ana.powerHint": "Power: how deep the analysis looks, like an engine at that ELO but without deliberate mistakes, so the arrows show what that level would find. Style: judges positions with that style's weights (an aggressive analysis prefers attacks). Maximum + Neutral is the normal analysis; in standard chess it uses ForgeMAX, which gives the best move and its line (no worst move).",
   "ana.styleUci": "The style only changes the internal engine's judgement; an external UCI engine analyses neutrally.",
   "ana.why": "Why:",
   "ana.engineWhy": "Why {san}:",

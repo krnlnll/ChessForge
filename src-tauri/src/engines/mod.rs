@@ -357,13 +357,15 @@ impl EngineHost {
             }
         }
         let mut stats = None;
-        let forge = if max && r.standard && matches!(spec.backend, Backend::Internal) { forgemax_board(&r, input) } else { None };
+        // ForgeMAX plays Max and analyses standard chess at full power (no level cap).
+        let full_analysis = analyze && spec.depth.is_none() && spec.nodes.is_none();
+        let forge = if (max || full_analysis) && r.standard && matches!(spec.backend, Backend::Internal) { forgemax_board(&r, input) } else { None };
         let (mut ranked, pv, d, n, ms, name) = match &spec.backend {
             Backend::Internal if forge.is_some() => {
                 let (b, hist) = forge.expect("checked");
                 let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
                 let eng = self.forgemax.get_or_insert_with(|| forgemax::ForgeMax::new(256, cores.saturating_sub(1).max(1)));
-                eng.set_contempt(contempt);
+                eng.set_contempt(if analyze { 0 } else { contempt });
                 eng.set_stop(stop.clone());
                 let rep = eng.go(&b, &hist, forgemax::Limits::movetime(move_time_ms), &mut |_| {});
                 eng.set_stop(None);
@@ -374,7 +376,9 @@ impl EngineHost {
                     sink(internal::brain::from_lines(&r, &input.pos, &[(pv.clone(), rep.score)], "ForgeMAX".into(), rep.depth as u32, rep.nodes, *cap));
                 }
                 let mut ranked = vec![RankedMove { uci: rep.best.uci(), score: rep.score }];
-                for (m, s) in rep.iters.last().map(|it| it.top.clone()).unwrap_or_default() {
+                // Other root moves only have bounds from zero-window searches: fine for picking
+                // among them in play, not as exact scores in an analysis.
+                for (m, s) in rep.iters.last().filter(|_| !analyze).map(|it| it.top.clone()).unwrap_or_default() {
                     if m != rep.best {
                         ranked.push(RankedMove { uci: m.uci(), score: s });
                     }
