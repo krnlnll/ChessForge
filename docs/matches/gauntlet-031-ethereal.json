@@ -1,0 +1,35 @@
+{
+  "a": ".baselines/fm031.exe",
+  "b": "C:/Users/pn771/Desktop/Motores/Ethereal-avx.exe",
+  "bElo": null,
+  "concurrency": 5,
+  "elo": -315.34816622613187,
+  "elo0": 0.0,
+  "elo1": 5.0,
+  "eloError": 65.68329504459936,
+  "endings": {
+    "B won: adjudicated loss": 30,
+    "B won: adjudicated win": 40,
+    "B won: lost on time": 2,
+    "draw: adjudicated draw": 22,
+    "draw: move limit": 1,
+    "draw: threefold repetition": 5
+  },
+  "games": 100,
+  "llr": -5.149830739485146,
+  "penta": [
+    26,
+    20,
+    4,
+    0,
+    0
+  ],
+  "seconds": 597,
+  "tc": "10+0.1 s",
+  "verdict": "running",
+  "wdl": {
+    "d": 28,
+    "l": 72,
+    "w": 0
+  }
+}

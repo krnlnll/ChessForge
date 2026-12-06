@@ -1,0 +1,36 @@
+{
+  "a": ".baselines/fm031.exe",
+  "b": "C:/Users/pn771/Desktop/Motores/Obsidian160-avx2.exe",
+  "bElo": null,
+  "concurrency": 5,
+  "elo": -636.4258428105996,
+  "elo0": 0.0,
+  "elo1": 5.0,
+  "eloError": 344.13530223803957,
+  "endings": {
+    "A won: adjudicated win": 1,
+    "B won: adjudicated loss": 71,
+    "B won: adjudicated win": 14,
+    "B won: checkmate": 9,
+    "B won: lost on time": 2,
+    "draw: adjudicated draw": 2,
+    "draw: threefold repetition": 1
+  },
+  "games": 100,
+  "llr": -21.191067151996066,
+  "penta": [
+    46,
+    3,
+    1,
+    0,
+    0
+  ],
+  "seconds": 536,
+  "tc": "10+0.1 s",
+  "verdict": "running",
+  "wdl": {
+    "d": 3,
+    "l": 96,
+    "w": 1
+  }
+}

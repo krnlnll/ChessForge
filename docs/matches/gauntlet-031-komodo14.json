@@ -1,0 +1,36 @@
+{
+  "a": ".baselines/fm031.exe",
+  "b": "C:/Users/pn771/Desktop/Motores/komodo_141_komodo_dragon_2/komodo-14.1-64bit-bmi2.exe",
+  "bElo": null,
+  "concurrency": 5,
+  "elo": -363.1989285946751,
+  "elo0": 0.0,
+  "elo1": 5.0,
+  "eloError": 115.74300927019917,
+  "endings": {
+    "A won: adjudicated win": 6,
+    "B won: adjudicated loss": 40,
+    "B won: adjudicated win": 35,
+    "B won: checkmate": 4,
+    "B won: lost on time": 5,
+    "draw: adjudicated draw": 6,
+    "draw: threefold repetition": 4
+  },
+  "games": 100,
+  "llr": -3.118905800583695,
+  "penta": [
+    37,
+    7,
+    3,
+    3,
+    0
+  ],
+  "seconds": 522,
+  "tc": "10+0.1 s",
+  "verdict": "running",
+  "wdl": {
+    "d": 10,
+    "l": 84,
+    "w": 6
+  }
+}

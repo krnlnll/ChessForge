@@ -1,0 +1,37 @@
+{
+  "a": ".baselines/fm031.exe",
+  "b": "C:/Users/pn771/Desktop/Motores/stockfish-windows-x86-64-universal/stockfish/stockfish-windows-x86-64-universal.exe",
+  "bElo": null,
+  "concurrency": 5,
+  "elo": -308.2392449972791,
+  "elo0": 0.0,
+  "elo1": 5.0,
+  "eloError": 54.44206276920852,
+  "endings": {
+    "A won: adjudicated win": 9,
+    "B won: adjudicated loss": 106,
+    "B won: adjudicated win": 44,
+    "B won: checkmate": 1,
+    "draw: adjudicated draw": 28,
+    "draw: move limit": 9,
+    "draw: stalemate": 1,
+    "draw: threefold repetition": 2
+  },
+  "games": 200,
+  "llr": -6.839333617264936,
+  "penta": [
+    56,
+    33,
+    9,
+    1,
+    1
+  ],
+  "seconds": 1196,
+  "tc": "10+0.1 s",
+  "verdict": "running",
+  "wdl": {
+    "d": 40,
+    "l": 151,
+    "w": 9
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "a": ".baselines/fm4nn.exe",
+  "b": ".baselines/fm4nn.exe",
+  "bElo": null,
+  "concurrency": 5,
+  "elo": 24.36033165250981,
+  "elo0": 0.0,
+  "elo1": 10.0,
+  "eloError": 18.198457659655478,
+  "endings": {
+    "A won: adjudicated loss": 17,
+    "A won: adjudicated win": 131,
+    "B won: adjudicated loss": 32,
+    "B won: adjudicated win": 74,
+    "draw: 50-move rule": 1,
+    "draw: adjudicated draw": 233,
+    "draw: insufficient material": 4,
+    "draw: move limit": 6,
+    "draw: stalemate": 1,
+    "draw: threefold repetition": 101
+  },
+  "games": 600,
+  "llr": 2.2669625092214454,
+  "penta": [
+    9,
+    63,
+    124,
+    85,
+    19
+  ],
+  "seconds": 3607,
+  "tc": "10+0.1 s",
+  "verdict": "running",
+  "wdl": {
+    "d": 346,
+    "l": 106,
+    "w": 148
+  }
+}

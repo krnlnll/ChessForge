@@ -1,0 +1,38 @@
+{
+  "a": ".baselines/fm031.exe",
+  "b": ".baselines/fm031.exe",
+  "bElo": null,
+  "concurrency": 5,
+  "elo": -0.0,
+  "elo0": 0.0,
+  "elo1": 5.0,
+  "eloError": 18.19363662104049,
+  "endings": {
+    "A won: adjudicated loss": 5,
+    "A won: adjudicated win": 62,
+    "A won: checkmate": 1,
+    "B won: adjudicated loss": 30,
+    "B won: adjudicated win": 37,
+    "B won: lost on time": 1,
+    "draw: adjudicated draw": 175,
+    "draw: move limit": 5,
+    "draw: threefold repetition": 84
+  },
+  "games": 400,
+  "llr": -0.1453170548769839,
+  "penta": [
+    4,
+    42,
+    107,
+    44,
+    3
+  ],
+  "seconds": 2339,
+  "tc": "10+0.1 s",
+  "verdict": "running",
+  "wdl": {
+    "d": 264,
+    "l": 68,
+    "w": 68
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "a": ".baselines/fm031.exe",
+  "b": "C:/Users/pn771/Desktop/Motores/berserk-14-avx2.exe",
+  "bElo": null,
+  "concurrency": 5,
+  "elo": -726.9379885767722,
+  "elo0": 0.0,
+  "elo1": 5.0,
+  "eloError": 302.2327725349874,
+  "endings": {
+    "B won: adjudicated loss": 61,
+    "B won: adjudicated win": 32,
+    "B won: checkmate": 4,
+    "draw: adjudicated draw": 3
+  },
+  "games": 100,
+  "llr": -49.86523729489184,
+  "penta": [
+    47,
+    3,
+    0,
+    0,
+    0
+  ],
+  "seconds": 479,
+  "tc": "10+0.1 s",
+  "verdict": "running",
+  "wdl": {
+    "d": 3,
+    "l": 97,
+    "w": 0
+  }
+}

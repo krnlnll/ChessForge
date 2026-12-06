@@ -6,6 +6,25 @@ export interface Release { version: string; notes: Record<Lang, string[]> }
 
 export const CHANGELOG: Release[] = [
   {
+    version: "0.3.1",
+    notes: {
+      en: [
+        "Analysis at full power in standard chess now uses ForgeMAX: the best move and its line (no worst move). Capped levels and variants keep the internal engine.",
+        "Gauntlet at 10+0.1: ForgeMAX is below the top engines (-308 Elo against Stockfish limited to 3190 in 200 games; -315 against Ethereal, -363 against Komodo 14.1, and far below Berserk, Obsidian and Dragon 2). It is not a rival for full-strength Stockfish.",
+        "Syzygy tables made no measurable difference at this time control (0.0 ± 18.2 Elo in 400 games); they stay because they are exact when they apply.",
+        "A second net (r3c) scored +24.4 ± 18.2 Elo over the shipped one in 600 games: not proven, so the shipped net stays.",
+        "The net trainer now scores every epoch on games kept out of training and keeps the best one.",
+      ],
+      es: [
+        "El análisis a máxima potencia en ajedrez estándar ahora usa ForgeMAX: la mejor jugada y su línea (sin peor jugada). Los niveles limitados y las variantes siguen con el motor interno.",
+        "Prueba a 10+0.1: ForgeMAX queda por debajo de los motores top (-308 Elo contra Stockfish limitado a 3190 en 200 partidas; -315 contra Ethereal, -363 contra Komodo 14.1 y muy por debajo de Berserk, Obsidian y Dragon 2). No es rival de Stockfish a plena fuerza.",
+        "Las tablas Syzygy no dieron diferencia medible a este ritmo (0,0 ± 18,2 Elo en 400 partidas); se quedan porque son exactas cuando aplican.",
+        "Una segunda red (r3c) sacó +24,4 ± 18,2 Elo sobre la incluida en 600 partidas: sin prueba suficiente, se mantiene la actual.",
+        "El entrenador de la red ahora puntúa cada época con partidas apartadas del entrenamiento y guarda la mejor.",
+      ],
+    },
+  },
+  {
     version: "0.3.0",
     notes: {
       en: [
